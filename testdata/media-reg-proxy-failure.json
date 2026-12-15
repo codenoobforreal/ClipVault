@@ -1,0 +1,59 @@
+{
+  "Timestamp": "2026-12-16T01:08:47.5278054+08:00",
+  "App": "ClipVault 0.1.0 (M0)",
+  "VideoPath": "C:\\project\\clipvault\\testdata\\clip_4k_h264.mp4",
+  "LibmpvPath": "C:\\project\\clipvault\\runtime\\libmpv\\win-x64\\libmpv-2.dll",
+  "MpvApiVersion": "2.5",
+  "Passed": true,
+  "TotalMs": 2881,
+  "Checks": [
+    {
+      "Name": "libmpv 初始化",
+      "Passed": true,
+      "Detail": "client API 2.5；C:\\project\\clipvault\\runtime\\libmpv\\win-x64\\libmpv-2.dll"
+    },
+    {
+      "Name": "原片加载",
+      "Passed": true,
+      "Detail": "加载耗时 232 ms；时长 12.000s；MP4 · H.264 High · 3840×2160 · 30 fps · yuv420p · 13.3 Mbps · 19.0 MB · 音频 AAC 48 kHz 1 ch"
+    },
+    {
+      "Name": "切换前原片正常播放",
+      "Passed": true,
+      "Detail": "0.67s → 1.27s，pause=False，label=暂停"
+    },
+    {
+      "Name": "代理生成失败自动回退原片",
+      "Passed": true,
+      "Detail": "选择 720p（经 ComboBox，ffmpeg 指向不存在的路径）→ 32 ms 后回退；档位=原始（原片 · 硬解），下拉选中=source，代理状态=\"代理生成失败，已回退原片\"，状态栏=\"代理生成失败：未找到 ffmpeg.exe\"，播放源=原片，播放源文件未变=True，代理文件=未生成"
+    },
+    {
+      "Name": "回退后原片继续播放且保持硬解",
+      "Passed": true,
+      "Detail": "位置 1.43s → 2.23s，pause=False，渲染 3840×2160，hwdec-current=d3d11va，label=暂停"
+    },
+    {
+      "Name": "mpv 运行日志无 error/fatal",
+      "Passed": true,
+      "Detail": "0 条错误日志"
+    }
+  ],
+  "Metrics": {
+    "selftest_mode": "proxy-failure",
+    "requested_proxy_height": 720,
+    "effective_proxy_height": 720,
+    "expected_proxy_path": "C:\\project\\clipvault\\.artifacts\\verify-clipvault\\roots\\final-dev-pf\\proxies\\12f4fba-414701406cef897d_720p.mp4",
+    "fallback_ms": 32,
+    "fallback_proxy_status": "代理生成失败，已回退原片",
+    "fallback_status_text": "代理生成失败：未找到 ffmpeg.exe",
+    "fallback_proxy_exists": false,
+    "fallback_pos_before_s": 1.267,
+    "fallback_pos_after_s": 2.233,
+    "fallback_hwdec_current": "d3d11va",
+    "mpv_error_log_count": 0
+  },
+  "Errors": [],
+  "RelevantMpvLogs": [
+    "[info] Using hardware decoding (d3d11va)."
+  ]
+}

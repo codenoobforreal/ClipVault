@@ -76,6 +76,7 @@ public partial class MainWindow : Window
     private string? _selfTestM3Video;
     private string? _selfTestM4Video;
     private string? _selfTestM5Video;
+    private string? _selfTestMediaVideo;
     private int _selfTestM5Count = 1000;
     private string? _selfTestReportPath;
     private bool _selfTestProxyFailure;
@@ -200,6 +201,16 @@ public partial class MainWindow : Window
                 _selfTestM5Video = a["--selftest-m5=".Length..];
                 continue;
             }
+            if (a == "--selftest-media" && i + 1 < args.Length)
+            {
+                _selfTestMediaVideo = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-media=", StringComparison.Ordinal))
+            {
+                _selfTestMediaVideo = a["--selftest-media=".Length..];
+                continue;
+            }
             if (a == "--selftest-m5-count" && i + 1 < args.Length && int.TryParse(args[++i], out var m5Count))
             {
                 _selfTestM5Count = m5Count;
@@ -237,7 +248,12 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_selfTestM5Video != null)
+        if (_selfTestMediaVideo != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-media-report.json");
+            _ = RunMediaSelfTestAsync(_selfTestMediaVideo, reportPath);
+        }
+        else if (_selfTestM5Video != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m5-report.json");
             _ = RunM5SelfTestAsync(_selfTestM5Video, reportPath);

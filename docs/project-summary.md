@@ -1,7 +1,7 @@
 # ClipVault 项目方案
 
 > 记录时间：2026-12-15
-> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端（绿色打包、大批量导入压测）已完成，结果见 `docs/m0-report.md`–`docs/m5-report.md`。macOS 构建（M5 剩余部分）暂缓。
+> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端（绿色打包、大批量导入压测）已完成，结果见 `docs/m0-report.md`–`docs/m5-report.md`。macOS 构建（M5 剩余部分）暂缓。架构评审后的首个深化项（媒体进程 module）已完成，见 `docs/media-process-module.md`。
 
 ---
 

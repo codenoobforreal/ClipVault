@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 
 namespace ClipVault.Media;
@@ -78,36 +76,20 @@ public sealed class MediaInfo
 /// <summary>ffprobe JSON 探测：只读取文件本身的技术参数。</summary>
 public static class MediaProbe
 {
-    public static async Task<MediaInfo> ProbeAsync(string ffprobePath, string file, CancellationToken ct = default)
+    public static async Task<MediaInfo> ProbeAsync(
+        string ffprobePath, string file, CancellationToken ct = default, IMediaProcess? process = null)
     {
         if (string.IsNullOrEmpty(ffprobePath) || !File.Exists(ffprobePath))
             throw new InvalidOperationException("未找到 ffprobe.exe");
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = ffprobePath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (var a in new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file })
-            psi.ArgumentList.Add(a);
+        var args = new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file };
+        var res = await (process ?? SystemMediaProcess.Instance)
+            .RunAsync(ffprobePath, args, ct: ct).ConfigureAwait(false);
+        res.EnsureSuccess();
+        if (string.IsNullOrWhiteSpace(res.Stdout))
+            throw new InvalidOperationException($"ffprobe 未返回输出（退出码 {res.ExitCode}）：{file}");
 
-        using var proc = new Process { StartInfo = psi };
-        proc.Start();
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        var stdout = await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-
-        if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-            throw new InvalidOperationException($"ffprobe 失败（退出码 {proc.ExitCode}）：{Truncate(stderr.Trim(), 200)}");
-
-        return Parse(file, stdout);
+        return Parse(file, res.Stdout);
     }
 
     public static MediaInfo Parse(string file, string json)
@@ -251,5 +233,4 @@ public static class MediaProbe
         return 0;
     }
 
-    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
 }

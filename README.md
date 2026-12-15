@@ -1,6 +1,6 @@
 # ClipVault
 
-ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端绿色打包/大批量导入压测：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选、丢失原片重定位、备份导出与导入重建、关键帧裁剪点、缩略图时间轴、无损裁剪、多段无损合并/重编码合并、系统播放器兜底、含 FFmpeg/libmpv/SQLite 的绿色目录与事务化批量入库。剩余 macOS 构建见 [docs/project-summary.md](docs/project-summary.md)。
+ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端绿色打包/大批量导入压测：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选、丢失原片重定位、备份导出与导入重建、关键帧裁剪点、缩略图时间轴、无损裁剪、多段无损合并/重编码合并、系统播放器兜底、含 FFmpeg/libmpv/SQLite 的绿色目录与事务化批量入库。FFmpeg/FFprobe 进程调用已收进统一的媒体进程 module（真实进程与 fake runner 双 adapter，见 [docs/media-process-module.md](docs/media-process-module.md)）。剩余 macOS 构建见 [docs/project-summary.md](docs/project-summary.md)。
 
 ## 当前状态
 
@@ -16,8 +16,8 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 | 剪辑台：关键帧时间轴 + 缩略图条、无损裁剪、多段无损/重编码合并、剪辑中代理预览、系统播放器兜底 | 已完成（M4） |
 | 绿色目录打包（含 ffmpeg、libmpv、版本清单与打包校验） | 已完成（M5 Windows） |
 | 大批量导入性能压测与单事务批量入库 | 已完成（M5 Windows） |
+| 媒体进程 module：FFmpeg/FFprobe 统一进程 seam、进度解析、取消杀进程树与临时输出原子提交 | 已完成（架构深化） |
 | macOS 构建（VideoToolbox、NSView、签名公证） | 未开始（暂缓） |
-| macOS 构建、大批量导入压测 | 计划 M5 |
 
 ## 环境要求
 
@@ -61,7 +61,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    点击工具栏 **剪辑**（或媒体库条目详情的 **剪辑**）进入剪辑台：时间轴变为带缩略图条的关键帧时间轴，右侧面板用「起点 = 播放头（吸附）」「终点 = 播放头（吸附）」设置裁剪点并「添加片段」；片段按列表顺序导出，单段走无损裁剪，多段参数一致走无损合并，参数不一致自动重编码合并并明确标注。剪辑中仍可切换 720p/1080p/480p 代理预览；「系统播放器打开原片」或应用内播放失败时使用系统默认播放器兜底。
 
-5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 20 项检查，M2 搜索/重定位自测 22 项、M3 备份/导入自测 11 项、M4 剪辑台自测 17 项、M5 压测自测 11 项（默认 1000 条合成条目 + 20 个真实小视频）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 的导出/夹具写入临时目录并在结束时清理。
+5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 20 项检查，M2 搜索/重定位自测 22 项、M3 备份/导入自测 11 项、M4 剪辑台自测 17 项、M5 压测自测 11 项（默认 1000 条合成条目 + 20 个真实小视频）、媒体进程 module 自测 11 项（3 项真实 adapter + 8 项 fake adapter）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
 
    ```bash
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
@@ -70,6 +70,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json
+   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json
    ```
 
    | 参数 | 作用 |
@@ -81,6 +82,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    | `--selftest-m4 <视频>` | M4 自测（17 项：剪辑台、关键帧吸附与校验、缩略图条缓存、片段增删、剪辑中 720p 代理预览、单段无损裁剪、参数一致无损合并、参数不一致重编码合并、导出取消、真实外部播放器进程、退出剪辑台、系统播放器自动兜底） |
    | `--selftest-m5 <视频>` | M5 压测自测（11 项：1000 条合成批量入库/去重、元数据与 FTS、搜索与分页、状态刷新、备份导出/重建导入、20 个真实小视频界面批量入库） |
    | `--selftest-m5-count <N>` | 调整 M5 压测合成条目数（默认 1000，允许 100–20000） |
+   | `--selftest-media <视频>` | 媒体进程 module 自测（11 项：真实 ffmpeg 进度解析/非零退出/取消杀进程树；fake adapter 驱动探测、关键帧、代理、缩略图、剪辑单段裁剪；MediaTempFile 原子提交与清理） |
    | `--start-edit` | 与启动视频参数一起使用：打开视频并自动进入剪辑台（GUI 截图用） |
    | `--selftest-proxy-height <高度>` | 指定自测的代理档位，取值为 480、720 或 1080，默认 720 |
    | `--selftest-proxy-failure` | 运行 6 项失败回退检查：代理生成失败后回到原片并保持播放 |
@@ -149,13 +151,13 @@ ClipVault/
 | `src/ClipVault/Backup/` | `.mblib` 备份模型、导出、校验与导入编排 |
 | `src/ClipVault/Editing/` | 剪辑模型、关键帧吸附校验、片段探测、无损裁剪/合并/重编码导出 |
 | `src/ClipVault/Library/` | SQLite 媒体库存储、条目模型、搜索、重定位与系统默认播放器 |
-| `src/ClipVault/Media/` | FFprobe 探测、关键帧列表、快速指纹、代理服务与缩略图条服务 |
+| `src/ClipVault/Media/` | 媒体进程 module（`MediaProcess.cs`，FFmpeg/FFprobe 统一 seam）、FFprobe 探测、关键帧列表、快速指纹、代理与缩略图条服务 |
 | `src/ClipVault/Playback/` | libmpv P/Invoke 和播放器封装 |
 | `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |
 | `src/ClipVault/Views/` | 主窗口、媒体库视图、剪辑台与各里程碑 `--selftest*` 自测 |
 | `src/ClipVault/Config/` | `config.json` 读写 |
 | `scripts/` | 测试视频生成脚本和绿色打包脚本 |
-| `testdata/` | M0–M5 自测与回归 JSON 记录；`*.mp4` 由脚本重建 |
+| `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |
 | `.agents/skills/verify-clipvault/` | 项目验证技能与特性地图 |
@@ -170,6 +172,7 @@ ClipVault/
 - [docs/m3-report.md](docs/m3-report.md)：M3 `.mblib` 备份导出与导入重建实现、自测结果与已知限制。
 - [docs/m4-report.md](docs/m4-report.md)：M4 剪辑台（无损裁剪/合并、缩略图条、代理预览、系统播放器兜底）实现、自测结果与已知限制。
 - [docs/m5-report.md](docs/m5-report.md)：M5 Windows 绿色打包与大批量导入压测的结果、指标与已知限制（macOS 暂缓）。
+- [docs/media-process-module.md](docs/media-process-module.md)：架构深化——媒体进程 module 的 interface、双 adapter、自测结果与已知限制。
 - [AGENTS.md](AGENTS.md)：协作 agent 使用的命令和仓库约定。
 - [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md)：验证命令与证据规范。
 - [runtime/libmpv/README.md](runtime/libmpv/README.md)：libmpv 二进制放置说明。
