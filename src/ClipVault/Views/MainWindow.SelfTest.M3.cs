@@ -260,20 +260,19 @@ public partial class MainWindow
                 $"新增 {sumReloc.Created}，自动重绑定 {relocOutcome.Relocation?.Relocated.Count ?? 0} 条，仍丢失 {relocOutcome.Relocation?.MissingRemaining}；B 新路径={relocB?.FilePath}，状态={relocB?.StatusText}");
 
             // ---------- 界面导出备份 ----------
-            ShowLibraryView();
-            LibraryView.PageSize = 200;
-            LibraryView.UseStore(source);
-            var vm = LibraryView.ViewModel;
+            var m3Ui = new FakeLibraryWorkspaceUi();
+            var ws = NewLibraryWorkspace(m3Ui);
+            ws.PageSize = 200;
+            ws.UseStore(source);
+            var vm = ws.ViewModel;
             string uiExportPath = Path.Combine(backupDir, "ui-export.mblib");
             bool exportPickerCalled = false;
-            LibraryView.ExportPathOverride = () =>
+            m3Ui.OnPickExportPath = () =>
             {
                 exportPickerCalled = true;
                 return Task.FromResult<string?>(uiExportPath);
             };
-            BackupExportResult? uiExport;
-            try { uiExport = await LibraryView.ExportBackupAsync(); }
-            finally { LibraryView.ExportPathOverride = null; }
+            BackupExportResult? uiExport = await ws.ExportBackupAsync();
             var uiArchive = BackupService.ReadArchive(uiExportPath);
             bool uiExportOk = exportPickerCalled && uiExport != null && uiExport.EntryCount == 2
                 && File.Exists(uiExportPath) && uiArchive.Library.Entries.Count == 2
@@ -284,24 +283,22 @@ public partial class MainWindow
             // ---------- 界面合并导入 + 自动扫描重绑定 ----------
             var uiStore = new LibraryStore(Path.Combine(tempDir, "ui-store.db"));
             uiStore.Initialize();
-            LibraryView.UseStore(uiStore);
-            vm = LibraryView.ViewModel;
+            ws.UseStore(uiStore);
+            vm = ws.ViewModel;
             bool importPathCalled = false, folderPickerCalls = false;
             int folderCalls = 0;
-            LibraryView.ImportPathOverride = () =>
+            m3Ui.OnPickImportPath = () =>
             {
                 importPathCalled = true;
                 return Task.FromResult<string?>(backupPath);
             };
-            LibraryView.FolderPickerOverride = () =>
+            m3Ui.OnPickFolder = _ =>
             {
                 folderPickerCalls = true;
                 folderCalls++;
                 return Task.FromResult<string?>(targetDir);
             };
-            ImportOutcome outcomeMerge;
-            try { outcomeMerge = await LibraryView.ImportBackupAsync(ImportMode.Merge); }
-            finally { LibraryView.ImportPathOverride = null; LibraryView.FolderPickerOverride = null; }
+            ImportOutcome outcomeMerge = await ws.ImportBackupAsync(ImportMode.Merge);
             var uiEntB = uiStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
             bool uiMergeOk = importPathCalled && folderPickerCalls && folderCalls == 1
                 && outcomeMerge.Completed && outcomeMerge.Summary != null
@@ -316,20 +313,19 @@ public partial class MainWindow
 
             // ---------- 界面重建导入：对话框取消 ----------
             bool cancelImportPathCalled = false;
-            LibraryView.ImportPathOverride = () =>
+            m3Ui.OnPickImportPath = () =>
             {
                 cancelImportPathCalled = true;
                 return Task.FromResult<string?>(backupPath);
             };
+            m3Ui.OnPickFolder = null;
             string cancelDialogText = "";
-            ConfirmDialog.OpenedHook = d =>
+            m3Ui.OnConfirm = (message, label) =>
             {
-                cancelDialogText = d.Message;
-                Dispatcher.UIThread.Post(() => d.ClickCancel(), DispatcherPriority.Background);
+                cancelDialogText = message;
+                return Task.FromResult(false);
             };
-            ImportOutcome outcomeCancel;
-            try { outcomeCancel = await LibraryView.ImportBackupAsync(ImportMode.Replace); }
-            finally { ConfirmDialog.OpenedHook = null; LibraryView.ImportPathOverride = null; }
+            ImportOutcome outcomeCancel = await ws.ImportBackupAsync(ImportMode.Replace);
             bool replaceCancelOk = !outcomeCancel.Completed && !cancelImportPathCalled
                 && uiStore.CountEntries() == 2 && cancelDialogText.Contains("清空重建媒体库")
                 && outcomeCancel.Message.Contains("已取消");
@@ -340,24 +336,22 @@ public partial class MainWindow
             bool confirmImportPathCalled = false;
             int confirmFolderCalls = 0;
             string confirmDialogText = "";
-            LibraryView.ImportPathOverride = () =>
+            m3Ui.OnPickImportPath = () =>
             {
                 confirmImportPathCalled = true;
                 return Task.FromResult<string?>(backupPath);
             };
-            LibraryView.FolderPickerOverride = () =>
+            m3Ui.OnPickFolder = _ =>
             {
                 confirmFolderCalls++;
                 return Task.FromResult<string?>(targetDir);
             };
-            ConfirmDialog.OpenedHook = d =>
+            m3Ui.OnConfirm = (message, label) =>
             {
-                confirmDialogText = d.Message;
-                Dispatcher.UIThread.Post(() => d.ClickConfirm(), DispatcherPriority.Background);
+                confirmDialogText = message;
+                return Task.FromResult(true);
             };
-            ImportOutcome outcomeReplace;
-            try { outcomeReplace = await LibraryView.ImportBackupAsync(ImportMode.Replace); }
-            finally { ConfirmDialog.OpenedHook = null; LibraryView.ImportPathOverride = null; LibraryView.FolderPickerOverride = null; }
+            ImportOutcome outcomeReplace = await ws.ImportBackupAsync(ImportMode.Replace);
             var finalB = uiStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
             var finalA = uiStore.Search(new EntryQuery { Code = "A-4K-001" }).Entries.FirstOrDefault();
             bool uiReplaceOk = confirmImportPathCalled && confirmFolderCalls == 1
@@ -385,11 +379,8 @@ public partial class MainWindow
             try
             {
                 ConfirmDialog.OpenedHook = null;
-                LibraryView.ExportPathOverride = null;
-                LibraryView.ImportPathOverride = null;
-                LibraryView.FolderPickerOverride = null;
-                LibraryView.PageSize = 200;
-                LibraryView.UseStore(AppServices.Library);
+                LibraryView.Workspace.PageSize = 200;
+                LibraryView.Workspace.UseStore(AppServices.Library);
                 ShowPlayerView();
             }
             catch (Exception ex)

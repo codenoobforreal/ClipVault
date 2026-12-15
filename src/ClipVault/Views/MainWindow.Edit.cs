@@ -67,7 +67,7 @@ public partial class MainWindow
     {
         if (!entry.IsOnline && !File.Exists(entry.FilePath))
         {
-            LibraryView.SetDetailMessage("原片处于丢失状态，无法进入剪辑台：" + entry.FilePath);
+            LibraryView.Workspace.SetDetailMessage("原片处于丢失状态，无法进入剪辑台：" + entry.FilePath);
             return false;
         }
         ShowPlayerView();

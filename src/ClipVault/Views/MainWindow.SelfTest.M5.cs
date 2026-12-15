@@ -275,10 +275,10 @@ public partial class MainWindow
             // ---------- 8. 真实视频经界面入口批量入库（并行探测 + 批量事务） ----------
             var uiStore = new LibraryStore(Path.Combine(tempDir, "ui.db"));
             uiStore.Initialize();
-            LibraryView.UseStore(uiStore);
-            var lvm = LibraryView.ViewModel;
+            LibraryView.Workspace.UseStore(uiStore);
+            var lvm = LibraryView.Workspace.ViewModel;
             var swReal = Stopwatch.StartNew();
-            var realRes = await LibraryView.IngestFilesAsync(realPaths);
+            var realRes = await LibraryView.Workspace.IngestFilesAsync(realPaths);
             swReal.Stop();
             double realRate = swReal.Elapsed.TotalSeconds > 0 ? realCount / swReal.Elapsed.TotalSeconds : 0;
             bool realOk = realRes.Count == realCount
@@ -296,7 +296,7 @@ public partial class MainWindow
 
             // ---------- 9. 真实视频重复批量入库（去重） ----------
             var swRealRepeat = Stopwatch.StartNew();
-            var realRepeat = await LibraryView.IngestFilesAsync(realPaths);
+            var realRepeat = await LibraryView.Workspace.IngestFilesAsync(realPaths);
             swRealRepeat.Stop();
             bool realRepeatOk = realRepeat.Count == realCount
                 && realRepeat.All(r => !r.Created)
@@ -330,7 +330,7 @@ public partial class MainWindow
         {
             try
             {
-                LibraryView.UseStore(AppServices.Library);
+                LibraryView.Workspace.UseStore(AppServices.Library);
                 ShowPlayerView();
             }
             catch (Exception ex)

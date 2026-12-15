@@ -108,7 +108,7 @@ public partial class MainWindow : Window
         LibraryView.OpenInPlayerRequested += entry => _ = OpenEntryInPlayerAsync(entry);
         LibraryView.EditRequested += entry => _ = OpenEntryInEditorAsync(entry);
         LibraryView.SystemOpenRequested += OpenEntryWithSystemPlayer;
-        if (AppServices.LibraryError.Length == 0) LibraryView.UseStore(_libraryStore);
+        if (AppServices.LibraryError.Length == 0) LibraryView.Workspace.UseStore(_libraryStore);
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnDragOverFiles);
@@ -378,8 +378,8 @@ public partial class MainWindow : Window
         }
         PlayerRoot.IsVisible = false;
         LibraryView.IsVisible = true;
-        LibraryView.RefreshFromStore();
-        DiagLog.Write($"library ready: entries={LibraryView.ViewModel.Entries.Count}; root={AppPaths.Root}");
+        LibraryView.Workspace.RefreshFromStore();
+        DiagLog.Write($"library ready: entries={LibraryView.Workspace.ViewModel.Entries.Count}; root={AppPaths.Root}");
     }
 
     private void OnShowLibraryClick(object? sender, RoutedEventArgs e) => ShowLibraryView();
@@ -390,7 +390,7 @@ public partial class MainWindow : Window
         if (entry.IsOnline || File.Exists(entry.FilePath))
             await OpenWhenReadyAsync(entry.FilePath);
         else
-            LibraryView.SetDetailMessage("原片处于丢失状态，无法在应用内播放：" + entry.FilePath);
+            LibraryView.Workspace.SetDetailMessage("原片处于丢失状态，无法在应用内播放：" + entry.FilePath);
     }
 
     private void OpenEntryWithSystemPlayer(LibraryEntry entry)
@@ -399,11 +399,11 @@ public partial class MainWindow : Window
         var err = SystemPlayer.Open(entry.FilePath, null, p => LastSystemPlayerProcess = p);
         if (err != null)
         {
-            LibraryView.SetDetailMessage("系统播放器打开失败：" + err);
+            LibraryView.Workspace.SetDetailMessage("系统播放器打开失败：" + err);
             return;
         }
-        LibraryView.SetDetailMessage("");
-        LibraryView.SetStatus($"已用系统默认播放器打开：{Path.GetFileName(entry.FilePath)}");
+        LibraryView.Workspace.SetDetailMessage("");
+        LibraryView.Workspace.SetStatus($"已用系统默认播放器打开：{Path.GetFileName(entry.FilePath)}");
     }
 
     // ---------------------------------------------------------------- 播放器宿主

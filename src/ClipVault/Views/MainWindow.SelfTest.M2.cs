@@ -209,9 +209,11 @@ public partial class MainWindow
 
             // ---------- 14. 界面筛选栏：多条件应用 / 空结果 / 非法时长 / 重置 ----------
             ShowLibraryView();
-            LibraryView.PageSize = 200;
-            LibraryView.UseStore(store);
-            var vm = LibraryView.ViewModel;
+            var m2Ui = new FakeLibraryWorkspaceUi();
+            var ws = NewLibraryWorkspace(m2Ui);
+            ws.PageSize = 200;
+            ws.UseStore(store);
+            var vm = ws.ViewModel;
             vm.FilterKeyword = "试片";
             vm.FilterActor = "演员甲";
             vm.FilterCategory = "测试";
@@ -221,7 +223,7 @@ public partial class MainWindow
             vm.SelectedVideoCodec = vm.VideoCodecOptions.First(o => o.Key == "h264");
             vm.SelectedAudioCodec = vm.AudioCodecOptions.First(o => o.Key == "aac");
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "online");
-            bool applied = LibraryView.ApplyFilter();
+            bool applied = ws.ApplyFilter();
             bool uiFilterOk = applied && vm.Entries.Count == 1 && vm.Entries[0].Id == aId
                 && vm.CountText.Contains("匹配 1 条") && vm.StatusText.Contains("已应用筛选");
 
@@ -234,31 +236,31 @@ public partial class MainWindow
             vm.SelectedVideoCodec = vm.VideoCodecOptions.First(o => o.Key == "");
             vm.SelectedAudioCodec = vm.AudioCodecOptions.First(o => o.Key == "");
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "");
-            bool emptyApplied = LibraryView.ApplyFilter();
+            bool emptyApplied = ws.ApplyFilter();
             bool emptyOk = emptyApplied && vm.Entries.Count == 0 && vm.HasNoSelection && vm.EmptyHintText.StartsWith("没有匹配");
 
             vm.FilterKeyword = "";
             vm.FilterMinDuration = "abc";
-            bool badApplied = LibraryView.ApplyFilter();
+            bool badApplied = ws.ApplyFilter();
             vm.FilterMinDuration = "100";
             vm.FilterMaxDuration = "10";
-            bool badRange = LibraryView.ApplyFilter();
+            bool badRange = ws.ApplyFilter();
             bool invalidOk = !badApplied && !badRange && vm.StatusText.Contains("筛选条件错误");
 
-            LibraryView.ResetFilter();
+            ws.ResetFilter();
             bool resetOk = vm.Entries.Count == 4 && vm.FilterKeyword == "" && vm.FilterMinDuration == ""
                 && vm.SelectedResolution?.Key == "" && vm.StatusText.Contains("已重置筛选");
             report.AddCheck("界面筛选栏：多条件应用/空结果提示/非法时长拒绝/重置", uiFilterOk && emptyOk && invalidOk && resetOk,
                 $"多条件应用={applied}（条数 {vm.Entries.Count} 前验证 ok={uiFilterOk}）；空结果={emptyOk}；非法时长拒绝={invalidOk}；重置={resetOk}，重置后条数={vm.Entries.Count}");
 
             // ---------- 15. 界面分页加载更多 ----------
-            LibraryView.PageSize = 2;
-            LibraryView.Reload();
+            ws.PageSize = 2;
+            ws.Reload();
             bool p1Ok = vm.Entries.Count == 2 && vm.HasMore && vm.CountText.Contains("匹配 4 条");
-            LibraryView.LoadMore();
+            ws.LoadMore();
             bool pEndOk = vm.Entries.Count == 4 && !vm.HasMore && vm.Entries.Select(e => e.Id).Distinct().Count() == 4;
-            LibraryView.PageSize = 200;
-            LibraryView.ResetFilter();
+            ws.PageSize = 200;
+            ws.ResetFilter();
             report.AddCheck("界面分页「加载更多」（PageSize=2 逐页追加 4 条）", p1Ok && pEndOk,
                 $"首页 2 条 HasMore=true={p1Ok}；加载后 {vm.Entries.Count} 条 HasMore=false={pEndOk}");
 
@@ -326,19 +328,17 @@ public partial class MainWindow
 
             // ---------- 19. 界面「重定位目录…」：选中丢失条目定向重定位 ----------
             ShowLibraryView();
-            LibraryView.PageSize = 200;
-            LibraryView.UseStore(store); // 重置筛选条件
-            vm = LibraryView.ViewModel;
-            LibraryView.ReloadSelecting(r2Id);
+            ws.PageSize = 200;
+            ws.UseStore(store); // 重置筛选条件
+            vm = ws.ViewModel;
+            ws.ReloadSelecting(r2Id);
             bool pickerCalled = false;
-            LibraryView.FolderPickerOverride = () =>
+            m2Ui.OnPickFolder = _ =>
             {
                 pickerCalled = true;
                 return Task.FromResult<string?>(relocNewDir);
             };
-            RelocationResult? pickRes;
-            try { pickRes = await LibraryView.PickAndRelocateDirectoryAsync(); }
-            finally { LibraryView.FolderPickerOverride = null; }
+            RelocationResult? pickRes = await ws.PickAndRelocateDirectoryAsync();
             var r2After = store.GetById(r2Id)!;
             bool pickOk = pickerCalled && pickRes != null && pickRes.Relocated.Count == 1
                 && pickRes.Relocated[0].EntryId == r2Id
@@ -352,16 +352,14 @@ public partial class MainWindow
                 $"选择器调用={pickerCalled}，重定位 {(pickRes?.Relocated.Count ?? 0)} 条：{r2After.FilePath}；状态={vm.StatusText}；详情={vm.DetailMessage}");
 
             // ---------- 20. 界面「重定位目录…」：选中在线条目时重定位其余丢失条目 ----------
-            LibraryView.ReloadSelecting(aId);
+            ws.ReloadSelecting(aId);
             pickerCalled = false;
-            LibraryView.FolderPickerOverride = () =>
+            m2Ui.OnPickFolder = _ =>
             {
                 pickerCalled = true;
                 return Task.FromResult<string?>(relocNewDir);
             };
-            RelocationResult? pickAllRes;
-            try { pickAllRes = await LibraryView.PickAndRelocateDirectoryAsync(); }
-            finally { LibraryView.FolderPickerOverride = null; }
+            RelocationResult? pickAllRes = await ws.PickAndRelocateDirectoryAsync();
             var r3After = store.GetById(r3Id)!;
             var dAfter = store.GetById(dId)!;
             bool pickAllOk = pickerCalled && pickAllRes != null && pickAllRes.Relocated.Count == 1
@@ -376,12 +374,12 @@ public partial class MainWindow
 
             // ---------- 21. 界面按丢失状态筛选 ----------
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "missing");
-            bool appliedMissing = LibraryView.ApplyFilter();
+            bool appliedMissing = ws.ApplyFilter();
             bool finalFilterOk = appliedMissing && vm.Entries.Count == 1 && vm.Entries[0].Id == dId
                 && vm.CountText.Contains("匹配 1 条") && vm.CountText.Contains("丢失 1");
             report.AddCheck("界面按丢失状态筛选（重定位后仅剩 D 丢失）", finalFilterOk,
                 $"应用={appliedMissing}，条目数={vm.Entries.Count}，计数={vm.CountText}");
-            LibraryView.ResetFilter();
+            ws.ResetFilter();
         }
         catch (Exception ex)
         {
@@ -393,9 +391,8 @@ public partial class MainWindow
         {
             try
             {
-                LibraryView.FolderPickerOverride = null;
-                LibraryView.PageSize = 200;
-                LibraryView.UseStore(AppServices.Library);
+                LibraryView.Workspace.PageSize = 200;
+                LibraryView.Workspace.UseStore(AppServices.Library);
                 ShowPlayerView();
             }
             catch (Exception ex)

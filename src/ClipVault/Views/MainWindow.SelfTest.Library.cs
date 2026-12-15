@@ -9,6 +9,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using ClipVault.Library;
 using ClipVault.Media;
+using ClipVault.ViewModels;
 using Microsoft.Data.Sqlite;
 
 namespace ClipVault.Views;
@@ -19,6 +20,44 @@ namespace ClipVault.Views;
 /// </summary>
 public partial class MainWindow
 {
+    private LibraryWorkspace NewLibraryWorkspace(FakeLibraryWorkspaceUi ui) => new LibraryWorkspace(ui, _tools.FfprobePath);
+
+    /// <summary>自测用界面适配器：以回调替代原生选择器与确认对话框。</summary>
+    private sealed class FakeLibraryWorkspaceUi : ILibraryWorkspaceUi
+    {
+        public Func<Task<IReadOnlyList<string>>>? OnPickIngestFiles { get; set; }
+        public Func<Task<string?>>? OnPickExportPath { get; set; }
+        public Func<Task<string?>>? OnPickImportPath { get; set; }
+        public Func<string, Task<string?>>? OnPickFolder { get; set; }
+        public Func<string, string, Task<bool>>? OnConfirm { get; set; }
+        public List<string> FolderTitles { get; } = new();
+        public List<string> ConfirmMessages { get; } = new();
+        public List<string> ConfirmLabels { get; } = new();
+        public int ConfirmCalls { get; private set; }
+
+        public Task<IReadOnlyList<string>> PickIngestFilesAsync()
+            => OnPickIngestFiles != null ? OnPickIngestFiles() : Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+        public Task<string?> PickBackupExportPathAsync()
+            => OnPickExportPath != null ? OnPickExportPath() : Task.FromResult<string?>(null);
+
+        public Task<string?> PickBackupImportPathAsync()
+            => OnPickImportPath != null ? OnPickImportPath() : Task.FromResult<string?>(null);
+
+        public Task<string?> PickFolderAsync(string title)
+        {
+            FolderTitles.Add(title);
+            return OnPickFolder != null ? OnPickFolder(title) : Task.FromResult<string?>(null);
+        }
+
+        public Task<bool> ConfirmAsync(string message, string confirmLabel)
+        {
+            ConfirmCalls++;
+            ConfirmMessages.Add(message);
+            ConfirmLabels.Add(confirmLabel);
+            return OnConfirm != null ? OnConfirm(message, confirmLabel) : Task.FromResult(true);
+        }
+    }
     private async Task RunLibrarySelfTestAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
@@ -204,9 +243,9 @@ public partial class MainWindow
 
             // ---------- 8. 媒体库界面：列表、选中回填、保存、重新探测 ----------
             ShowLibraryView();
-            LibraryView.UseStore(reopened);
-            LibraryView.ReloadSelecting(ingest.EntryId);
-            var vm = LibraryView.ViewModel;
+            LibraryView.Workspace.UseStore(reopened);
+            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
+            var vm = LibraryView.Workspace.ViewModel;
             bool uiLoaded = !PlayerRoot.IsVisible && LibraryView.IsVisible
                 && vm.Entries.Count == 2
                 && vm.SelectedEntry?.Id == ingest.EntryId
@@ -218,23 +257,27 @@ public partial class MainWindow
                 $"PlayerRoot.Visible={PlayerRoot.IsVisible}，LibraryView.Visible={LibraryView.IsVisible}，条目数={vm.Entries.Count}，选中={(vm.SelectedEntry?.TitleDisplay ?? "无")}，编号框={vm.EditCode}，标题框={vm.EditTitle}，技术摘要={vm.TechnicalSummary}");
 
             bool libraryPickerCalled = false;
-            LibraryView.FilePickerOverride = () =>
+            var flowUi = new FakeLibraryWorkspaceUi
             {
-                libraryPickerCalled = true;
-                return Task.FromResult<IReadOnlyList<string>>(new[] { videoPath });
+                OnPickIngestFiles = () =>
+                {
+                    libraryPickerCalled = true;
+                    return Task.FromResult<IReadOnlyList<string>>(new[] { videoPath });
+                },
             };
-            List<IngestResult> uiIngest;
-            try { uiIngest = await LibraryView.PickAndIngestAsync(); }
-            finally { LibraryView.FilePickerOverride = null; }
+            var wsFlow = NewLibraryWorkspace(flowUi);
+            wsFlow.UseStore(reopened);
+            List<IngestResult> uiIngest = await wsFlow.PickAndIngestAsync();
+            var flowVm = wsFlow.ViewModel;
             bool uiIngestOk = libraryPickerCalled && uiIngest.Count == 1 && !uiIngest[0].Created && uiIngest[0].EntryId == ingest.EntryId
-                && vm.Entries.Count == 2 && vm.StatusText.Contains("已存在 1 条");
+                && flowVm.Entries.Count == 2 && flowVm.StatusText.Contains("已存在 1 条");
             report.AddCheck("文件选择器入口：媒体库入库（已存在原片复用）", uiIngestOk,
-                $"选择器被调用={libraryPickerCalled}，结果数={uiIngest.Count}，created={(uiIngest.Count > 0 ? uiIngest[0].Created.ToString() : "无")}，id={(uiIngest.Count > 0 ? uiIngest[0].EntryId : 0)}，条目数={vm.Entries.Count}，状态栏={vm.StatusText}");
-            LibraryView.ReloadSelecting(ingest.EntryId);
+                $"选择器被调用={libraryPickerCalled}，结果数={uiIngest.Count}，created={(uiIngest.Count > 0 ? uiIngest[0].Created.ToString() : "无")}，id={(uiIngest.Count > 0 ? uiIngest[0].EntryId : 0)}，条目数={flowVm.Entries.Count}，状态栏={flowVm.StatusText}");
+            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
 
             vm.EditTitle = "界面保存的新标题";
             vm.EditActors = "演员甲、演员丙；演员乙";
-            bool savedUi = LibraryView.SaveSelectedMetadata();
+            bool savedUi = LibraryView.Workspace.SaveSelectedMetadata();
             var afterUiSave = reopened.GetById(ingest.EntryId)!;
             bool uiSaveOk = savedUi && afterUiSave.Title == "界面保存的新标题"
                 && afterUiSave.Actors.SequenceEqual(new[] { "演员甲", "演员丙", "演员乙" })
@@ -243,7 +286,7 @@ public partial class MainWindow
             report.AddCheck("界面编辑并保存元数据", uiSaveOk,
                 $"保存成功={savedUi}，标题={afterUiSave.Title}，演员=[{string.Join(",", afterUiSave.Actors)}]，状态栏={vm.StatusText}");
 
-            bool reprobed = await LibraryView.ReprobeSelectedAsync();
+            bool reprobed = await LibraryView.Workspace.ReprobeSelectedAsync();
             var afterReprobe = reopened.GetById(ingest.EntryId)!;
             bool reprobeOk = reprobed && afterReprobe.Width == probe.Video?.Width && afterReprobe.Height == probe.Video?.Height
                 && afterReprobe.VideoCodec == probe.Video?.Codec && vm.StatusText.Contains("重新探测");
@@ -251,7 +294,7 @@ public partial class MainWindow
                 $"成功={reprobed}，{afterReprobe.Width}×{afterReprobe.Height}，{afterReprobe.VideoCodec}，状态栏={vm.StatusText}");
 
             // ---------- 8a. 真实外部播放器进程启动（系统默认播放器） ----------
-            LibraryView.ReloadSelecting(ingest.EntryId);
+            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
             LastSystemPlayerProcess = null;
             OpenEntryWithSystemPlayer(afterReprobe);
             var ext = LastSystemPlayerProcess;
@@ -364,7 +407,7 @@ public partial class MainWindow
                 $"选择器被调用={playerPickerCalled}，加载完成={pickLoaded}，PlayerRoot.Visible={PlayerRoot.IsVisible}");
 
             ShowLibraryView();
-            LibraryView.ReloadSelecting(ingest.EntryId);
+            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
 
             // ---------- 9. 文件状态：在线 / 丢失 ----------
             File.Delete(smallB);
@@ -380,7 +423,7 @@ public partial class MainWindow
 
             // ---------- 10a. 删除确认对话框：取消保留条目 ----------
             ShowLibraryView();
-            LibraryView.ReloadSelecting(smallIngest.EntryId);
+            LibraryView.Workspace.ReloadSelecting(smallIngest.EntryId);
             string dialogMessage = "", dialogConfirmLabel = "";
             ConfirmDialog.OpenedHook = d =>
             {
@@ -389,7 +432,7 @@ public partial class MainWindow
                 Dispatcher.UIThread.Post(() => d.ClickCancel(), DispatcherPriority.Background);
             };
             bool cancelDeleted;
-            try { cancelDeleted = await LibraryView.RequestDeleteSelectedAsync(); }
+            try { cancelDeleted = await LibraryView.Workspace.RequestDeleteSelectedAsync(); }
             finally { ConfirmDialog.OpenedHook = null; }
             bool cancelOk = !cancelDeleted && reopened.GetById(smallIngest.EntryId) != null
                 && dialogMessage.Contains("确定删除条目") && dialogConfirmLabel == "删除";
@@ -397,7 +440,7 @@ public partial class MainWindow
                 $"对话框文案=「{dialogMessage}」，确认按钮=「{dialogConfirmLabel}」，返回={cancelDeleted}，条目仍存在={reopened.GetById(smallIngest.EntryId) != null}");
 
             // ---------- 10b. 删除确认对话框：确认后删除并级联清理 ----------
-            LibraryView.ReloadSelecting(ingest.EntryId);
+            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
             string confirmMessage = "";
             ConfirmDialog.OpenedHook = d =>
             {
@@ -405,7 +448,7 @@ public partial class MainWindow
                 Dispatcher.UIThread.Post(() => d.ClickConfirm(), DispatcherPriority.Background);
             };
             bool deletedUi;
-            try { deletedUi = await LibraryView.RequestDeleteSelectedAsync(); }
+            try { deletedUi = await LibraryView.Workspace.RequestDeleteSelectedAsync(); }
             finally { ConfirmDialog.OpenedHook = null; }
             long entriesLeft = reopened.CountEntries();
             long peopleLeft = Scalar(reopened.DbPath, "SELECT COUNT(*) FROM people");
@@ -511,7 +554,7 @@ public partial class MainWindow
         {
             try
             {
-                LibraryView.UseStore(AppServices.Library);
+                LibraryView.Workspace.UseStore(AppServices.Library);
                 ShowPlayerView();
                 restoredUi = true;
             }
