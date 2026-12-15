@@ -34,16 +34,16 @@ public partial class MainWindow
             var player = _player!;
             ShowPlayerView();
 
-            long seqBeforeOpen = _fileLoadedSeq;
+            long seqBeforeOpen = _source.FileLoadedSeq;
             var swOpen = Stopwatch.StartNew();
             await OpenFileAsync(videoPath);
             bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000, videoPath);
             if (loaded)
                 await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 4000);
             report.AddCheck("原片加载", loaded,
-                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
+                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_source.Duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
             if (!loaded) throw new InvalidOperationException("原片加载超时");
-            double dur = _duration;
+            double dur = _source.Duration;
             if (dur <= 1.0) throw new InvalidOperationException($"视频过短（{dur:0.000}s），无法测试片尾重播");
 
             // ---------- 1. 播放到自然片尾：明确结束态（重播按钮 + 已播放完毕徽标 + 进度停在总时长） ----------

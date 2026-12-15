@@ -92,7 +92,7 @@ public partial class MainWindow
     public async Task<bool> EnterEditModeAsync()
     {
         if (_closing) return false;
-        if (_player == null || !_player.IsInitialized || _originalPath == null || !_vm.HasFile)
+        if (_player == null || !_player.IsInitialized || _source.OriginalPath == null || !_vm.HasFile)
         {
             _vm.StatusText = "请先打开视频再进入剪辑台";
             return false;
@@ -110,7 +110,7 @@ public partial class MainWindow
         _vm.IsExporting = false;
         LastMergeResult = null;
 
-        _vm.EditSourceText = $"{Path.GetFileName(_originalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
+        _vm.EditSourceText = $"{Path.GetFileName(_source.OriginalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
 
         // 关键帧列表：已由打开文件流程异步加载则复用；否则现场获取一次
         IReadOnlyList<double> kfs = _vm.Keyframes;
@@ -118,7 +118,7 @@ public partial class MainWindow
         {
             try
             {
-                kfs = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, _originalPath);
+                kfs = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, _source.OriginalPath);
                 if (_editing) _vm.Keyframes = kfs;
             }
             catch (Exception ex)
@@ -127,11 +127,11 @@ public partial class MainWindow
             }
         }
         _vm.EditKeyframeText = kfs.Count > 0
-            ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_duration:0.000}s · 缩略图条加载中…"
+            ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s · 缩略图条加载中…"
             : "未获取到关键帧列表（检查 ffprobe），无法校验裁剪点";
 
         double start = kfs.Count > 0 ? Math.Max(0, kfs[0]) : 0;
-        double end = _duration > 0 ? _duration : kfs.Count > 0 ? kfs[^1] : 0;
+        double end = _source.Duration > 0 ? _source.Duration : kfs.Count > 0 ? kfs[^1] : 0;
         _vm.EditStartText = FormatEditSeconds(start);
         _vm.EditEndText = FormatEditSeconds(end);
 
@@ -140,7 +140,7 @@ public partial class MainWindow
         UpdateSegmentsUi();
 
         _ = LoadThumbnailStripAsync();
-        DiagLog.Write($"edit enter: path={_originalPath} duration={_duration:0.000} keyframes={kfs.Count}");
+        DiagLog.Write($"edit enter: path={_source.OriginalPath} duration={_source.Duration:0.000} keyframes={kfs.Count}");
         return true;
     }
 
@@ -178,10 +178,10 @@ public partial class MainWindow
 
     private async Task LoadThumbnailStripAsync()
     {
-        if (_originalPath == null || _fingerprint.Length == 0) return;
-        string originalPath = _originalPath;
-        string fp = _fingerprint;
-        double dur = _duration;
+        if (_source.OriginalPath == null || _source.Fingerprint.Length == 0) return;
+        string originalPath = _source.OriginalPath;
+        string fp = _source.Fingerprint;
+        double dur = _source.Duration;
         int gen = _editGeneration;
         _thumbCts?.Dispose();
         _thumbCts = new CancellationTokenSource();
@@ -207,8 +207,8 @@ public partial class MainWindow
             if (!ReferenceEquals(old, bmp)) old?.Dispose();
             var kfs = _vm.Keyframes;
             _vm.EditKeyframeText = kfs.Count > 0
-                ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_duration:0.000}s · 缩略图条 10 帧"
-                : $"关键帧 0 个 · 时长 {_duration:0.000}s · 缩略图条 10 帧";
+                ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s · 缩略图条 10 帧"
+                : $"关键帧 0 个 · 时长 {_source.Duration:0.000}s · 缩略图条 10 帧";
             DiagLog.Write($"edit thumbnails ready: {stripPath} ({new FileInfo(stripPath).Length} bytes)");
         }
         catch (OperationCanceledException)
@@ -250,7 +250,7 @@ public partial class MainWindow
             _vm.EditMessage = "未取得关键帧列表，无法吸附起点";
             return null;
         }
-        var snap = KeyframeSnap.SnapNearest(raw, kfs, _duration, isEnd: false);
+        var snap = KeyframeSnap.SnapNearest(raw, kfs, _source.Duration, isEnd: false);
         _vm.EditStartText = FormatEditSeconds(snap.Time);
         _vm.EditMessage = snap.Snapped
             ? $"起点已吸附到关键帧 {FormatEditSeconds(snap.Time)}s（播放头 {FormatEditSeconds(raw)}s，偏移 {snap.Distance:0.000}s）"
@@ -266,16 +266,16 @@ public partial class MainWindow
             _vm.EditMessage = "请先进入剪辑台并打开原片";
             return null;
         }
-        double raw = Math.Clamp(_player.Position, 0, _duration > 0 ? _duration : 1e9);
+        double raw = Math.Clamp(_player.Position, 0, _source.Duration > 0 ? _source.Duration : 1e9);
         var kfs = _vm.Keyframes;
         if (kfs.Count == 0)
         {
             _vm.EditMessage = "未取得关键帧列表，无法吸附终点";
             return null;
         }
-        var snap = KeyframeSnap.SnapNearest(raw, kfs, _duration, isEnd: true);
+        var snap = KeyframeSnap.SnapNearest(raw, kfs, _source.Duration, isEnd: true);
         _vm.EditEndText = FormatEditSeconds(snap.Time);
-        bool isEof = _duration > 0 && Math.Abs(snap.Time - _duration) <= 1e-6;
+        bool isEof = _source.Duration > 0 && Math.Abs(snap.Time - _source.Duration) <= 1e-6;
         _vm.EditMessage = snap.Snapped
             ? $"终点已吸附到{(isEof ? "片尾" : "关键帧")} {FormatEditSeconds(snap.Time)}s（播放头 {FormatEditSeconds(raw)}s，偏移 {snap.Distance:0.000}s）"
             : $"终点设为 {FormatEditSeconds(snap.Time)}s（{(isEof ? "片尾" : "已在关键帧上")}）";
@@ -285,7 +285,7 @@ public partial class MainWindow
     /// <summary>按输入框中的起止秒数添加片段；裁剪点不在关键帧上时拒绝并在编辑提示中说明。</summary>
     public bool AddSegmentFromFields()
     {
-        if (!_editing || _originalPath == null)
+        if (!_editing || _source.OriginalPath == null)
         {
             _vm.EditMessage = "请先进入剪辑台并打开原片";
             return false;
@@ -295,17 +295,17 @@ public partial class MainWindow
             _vm.EditMessage = "无法添加片段：起点和终点必须为数字秒数";
             return false;
         }
-        var validation = KeyframeSnap.Validate(start, end, _vm.Keyframes, _duration);
+        var validation = KeyframeSnap.Validate(start, end, _vm.Keyframes, _source.Duration);
         if (!validation.Ok)
         {
             _vm.EditMessage = "无法添加片段：" + validation.Error;
             return false;
         }
-        if (_duration > 0 && Math.Abs(end - _duration) <= KeyframeSnap.EndToleranceSeconds) end = _duration;
+        if (_source.Duration > 0 && Math.Abs(end - _source.Duration) <= KeyframeSnap.EndToleranceSeconds) end = _source.Duration;
 
         var seg = new ClipSegment
         {
-            SourcePath = _originalPath,
+            SourcePath = _source.OriginalPath,
             StartSeconds = start,
             EndSeconds = end,
             Index = _vm.Segments.Count + 1,
@@ -397,7 +397,7 @@ public partial class MainWindow
             {
                 var top = TopLevel.GetTopLevel(this);
                 if (top?.StorageProvider == null) return null;
-                string stem = _originalPath != null ? Path.GetFileNameWithoutExtension(_originalPath) : "ClipVault";
+                string stem = _source.OriginalPath != null ? Path.GetFileNameWithoutExtension(_source.OriginalPath) : "ClipVault";
                 string suffix = _vm.Segments.Count == 1 ? "_cut" : "_merged";
                 var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
@@ -424,7 +424,7 @@ public partial class MainWindow
     /// <summary>把当前片段列表导出到指定路径：单段无损裁剪，多段参数一致无损合并，不一致重编码合并。</summary>
     public async Task<MergeResult?> ExportToPathAsync(string outputPath)
     {
-        if (!_editing || _originalPath == null)
+        if (!_editing || _source.OriginalPath == null)
         {
             _vm.EditMessage = "请先进入剪辑台并添加片段";
             return null;
@@ -524,7 +524,7 @@ public partial class MainWindow
     /// <summary>「系统播放器打开原片」按钮：用 Shell 关联打开当前原片。</summary>
     public bool OpenCurrentInSystemPlayer()
     {
-        var path = _originalPath;
+        var path = _source.OriginalPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             _vm.EditMessage = "原片不存在，无法用系统播放器打开";
@@ -551,7 +551,7 @@ public partial class MainWindow
     /// </summary>
     public bool TrySystemFallback(string reason, Action<string>? launcher = null, Action<Process>? started = null, string? pathOverride = null)
     {
-        var path = pathOverride ?? _originalPath;
+        var path = pathOverride ?? _source.OriginalPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             _vm.StatusText = $"应用内播放失败（{reason}），未找到原片，无法用系统播放器兜底";

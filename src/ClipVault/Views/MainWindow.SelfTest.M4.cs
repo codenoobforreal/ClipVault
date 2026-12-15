@@ -49,19 +49,19 @@ public partial class MainWindow
             var player = _player!;
 
             double sourceDuration = 0;
-            long seqBeforeOpen = _fileLoadedSeq;
+            long seqBeforeOpen = _source.FileLoadedSeq;
             var swOpen = Stopwatch.StartNew();
             await OpenFileAsync(videoPath);
             bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000, videoPath);
             if (loaded)
             {
-                sourceDuration = _duration;
+                sourceDuration = _source.Duration;
                 await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 4000);
                 await Task.Delay(500);
             }
-            report.Metrics["source_duration_s"] = Math.Round(_duration, 3);
+            report.Metrics["source_source.Duration_s"] = Math.Round(_source.Duration, 3);
             report.AddCheck("原片加载", loaded,
-                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
+                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_source.Duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
             if (!loaded) throw new InvalidOperationException("原片加载超时");
             player.SetPaused(true);
             ApplyPlaybackUi(true, false);
@@ -84,16 +84,16 @@ public partial class MainWindow
 
             // ---------- 2. 缩略图条预抽与缓存 ----------
             bool thumbLoaded = await WaitUntilAsync(() => Timeline.ThumbnailStrip != null, 15000, 50);
-            string stripPath = ThumbnailService.StripPath(_fingerprint);
+            string stripPath = ThumbnailService.StripPath(_source.Fingerprint);
             var bmp = Timeline.ThumbnailStrip;
             bool stripFileOk = ThumbnailService.IsUsableFile(stripPath)
-                               && Path.GetFileName(stripPath) == $"{_fingerprint}{ThumbnailService.Suffix}";
+                               && Path.GetFileName(stripPath) == $"{_source.Fingerprint}{ThumbnailService.Suffix}";
             DateTime mtime1 = stripFileOk ? File.GetLastWriteTimeUtc(stripPath) : default;
             string cachedPath = "";
             DateTime mtime2 = default;
             if (stripFileOk)
             {
-                cachedPath = await ThumbnailService.EnsureStripAsync(_tools.FfmpegPath, videoPath, _fingerprint, _duration);
+                cachedPath = await ThumbnailService.EnsureStripAsync(_tools.FfmpegPath, videoPath, _source.Fingerprint, _source.Duration);
                 mtime2 = File.GetLastWriteTimeUtc(stripPath);
             }
             bool thumbOk = thumbLoaded && stripFileOk && bmp != null
@@ -208,12 +208,12 @@ public partial class MainWindow
             // ---------- 7. 剪辑中切换 720p 代理预览并切回原片 ----------
             player.SetPaused(true);
             var opt720 = _vm.QualityOptions.First(o => o.Key == "720p");
-            long seqBeforeProxy = _fileLoadedSeq;
+            long seqBeforeProxy = _source.FileLoadedSeq;
             var swProxy = Stopwatch.StartNew();
             QualityBox.SelectedItem = opt720;
             bool proxyReady = await WaitUntilAsync(
-                () => _currentIsProxy && _vm.ProxyStatusText.Contains("已就绪")
-                      && _fileLoadedSeq > seqBeforeProxy
+                () => _source.IsCurrentProxy && _vm.ProxyStatusText.Contains("已就绪")
+                      && _source.FileLoadedSeq > seqBeforeProxy
                       && _player != null && _player.CurrentPath.Contains("720p"),
                 90000, 100);
             long proxyMs = swProxy.ElapsedMilliseconds;
@@ -221,7 +221,7 @@ public partial class MainWindow
             bool editKept = _editing && _vm.IsEditing && EditPanel.IsVisible && Timeline.Height == 68
                             && Timeline.ThumbnailStrip != null && _vm.Segments.Count == 2;
             string proxyBadge = _vm.PlaybackBadge;
-            bool proxyBadgeOk = proxyReady && _currentSourceLabel.Contains("720p 代理")
+            bool proxyBadgeOk = proxyReady && _source.CurrentSourceLabel.Contains("720p 代理")
                                 && (proxyBadge.Contains("720p 代理") || proxyBadge.Contains("代理"));
             bool proxySnapOk = false;
             string proxySnapMsg = "";
@@ -236,10 +236,10 @@ public partial class MainWindow
             }
 
             var optSource = _vm.QualityOptions.First(o => o.Key == "source");
-            long seqBeforeSource = _fileLoadedSeq;
+            long seqBeforeSource = _source.FileLoadedSeq;
             QualityBox.SelectedItem = optSource;
             bool sourceBack = await WaitUntilAsync(
-                () => !_currentIsProxy && _currentSourceLabel == "原片" && _fileLoadedSeq > seqBeforeSource
+                () => !_source.IsCurrentProxy && _source.CurrentSourceLabel == "原片" && _source.FileLoadedSeq > seqBeforeSource
                       && _player != null && PathEquals(_player.CurrentPath, videoPath),
                 10000, 50);
             if (sourceBack)
@@ -254,7 +254,7 @@ public partial class MainWindow
                               && _player != null && _player.VideoWidth >= 3840;
             report.AddCheck("剪辑中切换 720p 代理预览（生成/保持剪辑状态/坐标一致）并切回原片",
                 proxyReady && proxyBadgeOk && editKept && proxySnapOk && sourceKept,
-                $"代理就绪={proxyReady}（{proxyMs} ms），播放源={_currentSourceLabel}，徽标=「{proxyBadge}」，剪辑状态保留={editKept}，代理下吸附={proxySnapMsg}，切回原片={sourceKept}，最终播放源={_currentSourceLabel}，渲染={_player?.VideoWidth}×{_player?.VideoHeight}，hwdec={_player?.HwdecCurrent}");
+                $"代理就绪={proxyReady}（{proxyMs} ms），播放源={_source.CurrentSourceLabel}，徽标=「{proxyBadge}」，剪辑状态保留={editKept}，代理下吸附={proxySnapMsg}，切回原片={sourceKept}，最终播放源={_source.CurrentSourceLabel}，渲染={_player?.VideoWidth}×{_player?.VideoHeight}，hwdec={_player?.HwdecCurrent}");
 
             // 源参数（用于比对无损输出）
             var sourceTech = await ClipProbe.ProbeAsync(_tools.FfprobePath, videoPath);
@@ -291,7 +291,7 @@ public partial class MainWindow
                          && cutKfs.Count >= 1 && cutKfs[0] <= 0.2
                          && _vm.StatusText.Contains("导出完成（无损裁剪）")
                          && _vm.ExportStatusText.Contains("无损裁剪完成");
-            report.Metrics["single_cut_duration_s"] = cutRes?.DurationSeconds ?? 0;
+            report.Metrics["single_cut_source.Duration_s"] = cutRes?.DurationSeconds ?? 0;
             report.Metrics["single_cut_size_bytes"] = cutRes?.SizeBytes ?? 0;
             report.AddCheck("单段无损裁剪导出（-ss/-to -c copy，参数不变）", cutOk,
                 cutRes == null
@@ -323,7 +323,7 @@ public partial class MainWindow
                            && mergeRes.Signatures.Count == 2 && mergeRes.Signatures.All(s => s == sourceTech.Signature)
                            && _vm.StatusText.Contains("导出完成（无损合并）")
                            && _vm.ExportStatusText.Contains("无损合并完成");
-            report.Metrics["lossless_merge_duration_s"] = mergeRes?.DurationSeconds ?? 0;
+            report.Metrics["lossless_merge_source.Duration_s"] = mergeRes?.DurationSeconds ?? 0;
             report.Metrics["lossless_merge_size_bytes"] = mergeRes?.SizeBytes ?? 0;
             report.AddCheck("多段参数一致无损合并（裁剪多段 → concat demuxer -c copy）", mergeOk,
                 mergeRes == null
@@ -368,7 +368,7 @@ public partial class MainWindow
                            && reencTech.AudioSampleRate == 48000 && reencTech.AudioChannels == 2
                            && Math.Abs(reencTech.FpsValue - 30) < 0.1;
             var reenc = reencRes!;
-            report.Metrics["reencode_merge_duration_s"] = reenc.DurationSeconds;
+            report.Metrics["reencode_merge_source.Duration_s"] = reenc.DurationSeconds;
             report.Metrics["reencode_mismatch"] = reenc.MismatchSummary;
             report.AddCheck("参数不一致自动降级重编码合并（concat 滤镜 x264/AAC，明确标注）", reencOk,
                 $"模式={reenc.Mode}，无损={reenc.Lossless}，时长={reenc.DurationSeconds:0.000}s，耗时={reenc.ElapsedMs} ms，差异=[{reenc.MismatchSummary}]；输出={reencTech?.Summary}；消息={reenc.Message}");

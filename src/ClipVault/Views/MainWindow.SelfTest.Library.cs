@@ -360,7 +360,7 @@ public partial class MainWindow
                 $"pid={extPid}，进程={extName}，可执行={extExe}，标题=「{extTitle}」，启动后存活={extAlive}，已清理退出={extExited}，状态栏={vm.StatusText}");
 
             // ---------- 8b. 从媒体库打开条目进入应用内播放器 ----------
-            long seqBeforePlayer = _fileLoadedSeq;
+            long seqBeforePlayer = _source.FileLoadedSeq;
             await OpenEntryInPlayerAsync(afterReprobe);
             bool playerLoaded = await WaitForFileLoadedAsync(seqBeforePlayer, 10000, videoPath);
             bool playerViewOk = playerLoaded && PlayerRoot.IsVisible && !LibraryView.IsVisible
@@ -370,7 +370,7 @@ public partial class MainWindow
 
             // ---------- 8c. 窗口拖放：真实 DragOver / Drop 路由事件 ----------
             ShowLibraryView();
-            long seqBeforeDrop = _fileLoadedSeq;
+            long seqBeforeDrop = _source.FileLoadedSeq;
             bool overCopy = false, dropRaised = false;
             var storageFile = await TopLevel.GetTopLevel(this)!.StorageProvider.TryGetFileFromPathAsync(videoPath);
 #pragma warning disable CS0618 // Avalonia 11.3 仍支持 IDataObject；自测用它构造真实拖放事件数据
@@ -392,7 +392,7 @@ public partial class MainWindow
                 $"拖放文件项={storageFile?.Name ?? "未创建"}，DragOver 效果={(overCopy ? "Copy" : "未接受")}，Drop 后加载完成={dropLoaded}，PlayerRoot.Visible={PlayerRoot.IsVisible}，LibraryView.Visible={LibraryView.IsVisible}");
 
             // ---------- 8d. 播放器「打开视频」文件选择器路径 ----------
-            long seqBeforePick = _fileLoadedSeq;
+            long seqBeforePick = _source.FileLoadedSeq;
             bool playerPickerCalled = false;
             PlayerFilePickerOverride = () =>
             {

@@ -49,7 +49,7 @@
 
 ## 4. 验证
 
-新增 `--selftest-media <视频>`（`Views/MainWindow.SelfTest.Media.cs`，11 项，使用独立临时目录与唯一指纹，不污染媒体库/缓存），验证脚本支持 `--scenario media`：
+新增 `--selftest-media <视频>`（`Views/MainWindow.SelfTest.Media.cs`，14 项：原 11 项 + 3 项播放源状态机假 player / 假 proxy 检查，使用独立临时目录与唯一指纹，不污染媒体库/缓存），验证脚本支持 `--scenario media`：
 
 1. 真实进程 adapter：ffmpeg `-progress pipe:1` 生成小视频，收到进度事件且末比例落在 `0..0.999`，stdout 保留 `out_time_`。
 2. 真实进程 adapter：非零退出经 `EnsureSuccess` 抛 `ffmpeg 失败（退出码 …）`；长 stderr 截断到 400 字符并保留尾部。
@@ -67,7 +67,7 @@
 
 | 场景 | 开发构建 | 绿色包 |
 |---|---|---|
-| `--selftest-media`（11 项） | 11/11，约 2.1 s | 11/11，约 2.3 s |
+| `--selftest-media`（14 项） | 14/14，约 1.0 s | 未重跑（旧包 11/11） |
 | `--selftest` M0（20 项） | 20/20 | 20/20 |
 | `--selftest --selftest-proxy-failure`（6 项） | 6/6 | 6/6 |
 | `--selftest-library` M1（20 项） | 20/20 | 20/20 |
@@ -90,4 +90,4 @@
 - **错误文案统一**：ffmpeg 错误由旧的「ffmpeg 退出码 X：…」统一为「ffmpeg 失败（退出码 X）：…」，尾长统一 400 字符（原 300/400/200 不一）；关键帧失败仍静默返回空。
 - **临时文件命名**：代理临时输出从固定 `.part.mp4` 改为唯一 `.part-<guid>.mp4`，剪辑最终输出保持 `<原名>.part-<guid><扩展名>`；失败/取消由 `MediaTempFile` 清理。
 - **真实 adapter 测试依赖工具**：`--selftest-media` 的 3 项真实 adapter 检查需要 ffmpeg；其余 8 项经 fake adapter 运行，不启动真实工具。`--selftest-media` 与现有自测一样编译进应用，未拆独立测试工程（对应评审候选 08）。
-- **候选 07/08 未实施**：播放源状态机、验证 seam 仍待后续；候选 01（入库收口）已实施为 `LibraryIntake` module（`--selftest-library` 新增 3 项入库模块检查）；候选 03（LibraryStore interface 收窄）已实施：17 个公开实例原语收窄为 8 个完整操作，重定位与导入重建编排收进媒体库模块；候选 04（备份导出与导入重建编排）已实施：`BackupModule` 独占导出备份包与导入重建，缺失新原片统一走“显式目录或目录选择回调”的同一策略；候选 05（LibraryView 流程外移）已实施：用例编排收进 `LibraryWorkspace` module，选择器与确认对话框经 `ILibraryWorkspaceUi` 适配器接缝注入，视图只保留绑定、原生选择器与事件转发，移除 4 个 `*Override` 测试钩子，自测直接驱动工作台。
+- **候选 08 未实施**：验证 seam 仍待后续；候选 01（入库收口）已实施为 `LibraryIntake` module（`--selftest-library` 新增 3 项入库模块检查）；候选 03（LibraryStore interface 收窄）已实施：17 个公开实例原语收窄为 8 个完整操作，重定位与导入重建编排收进媒体库模块；候选 04（备份导出与导入重建编排）已实施：`BackupModule` 独占导出备份包与导入重建，缺失新原片统一走“显式目录或目录选择回调”的同一策略；候选 05（LibraryView 流程外移）已实施：用例编排收进 `LibraryWorkspace` module，选择器与确认对话框经 `ILibraryWorkspaceUi` 适配器接缝注入，视图只保留绑定、原生选择器与事件转发，移除 4 个 `*Override` 测试钩子，自测直接驱动工作台；候选 07（播放源状态机）已实施为 `PlaybackSourceMachine` module：原片 / 代理切换、档位解析、代理任务生命周期、恢复与回退收进状态机，mpv 与代理生成作为适配器接缝，`--selftest-media` 新增 3 项假 player / 假 proxy 检查。

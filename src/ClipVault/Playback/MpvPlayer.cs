@@ -7,7 +7,7 @@ namespace ClipVault.Playback;
 /// libmpv 播控封装：wid 原生子窗口嵌入 + 硬解（hwdec=auto-safe）+ 属性观测事件循环。
 /// 事件在专用事件线程触发；属性字段（Position / IsPaused / CurrentPath 等）可在任意线程读取。
 /// </summary>
-public sealed class MpvPlayer : IDisposable
+public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
 {
     private IntPtr _ctx;
     private Thread? _eventThread;
