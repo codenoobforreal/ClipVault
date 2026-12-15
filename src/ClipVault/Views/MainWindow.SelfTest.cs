@@ -1,0 +1,466 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
+using ClipVault.Media;
+
+namespace ClipVault.Views;
+
+public sealed class SelfTestCheck
+{
+    public string Name { get; set; } = "";
+    public bool Passed { get; set; }
+    public string Detail { get; set; } = "";
+}
+
+public sealed class SelfTestReport
+{
+    public string Timestamp { get; set; } = DateTimeOffset.Now.ToString("o");
+    public string App { get; set; } = "ClipVault 0.1.0 (M0)";
+    public string VideoPath { get; set; } = "";
+    public string LibmpvPath { get; set; } = "";
+    public string MpvApiVersion { get; set; } = "";
+    public bool Passed { get; set; }
+    public long TotalMs { get; set; }
+    public List<SelfTestCheck> Checks { get; set; } = new();
+    public Dictionary<string, object?> Metrics { get; set; } = new();
+    public List<string> Errors { get; set; } = new();
+    public List<string> RelevantMpvLogs { get; set; } = new();
+
+    public void AddCheck(string name, bool passed, string detail)
+    {
+        Checks.Add(new SelfTestCheck { Name = name, Passed = passed, Detail = detail });
+        Console.WriteLine($"[SELFTEST] {(passed ? "PASS" : "FAIL")} | {name} | {detail}");
+        DiagLog.Write($"selftest {(passed ? "PASS" : "FAIL")} | {name} | {detail}");
+    }
+}
+
+/// <summary>
+/// M0 端到端自测：驱动与真实 UI 完全相同的代码路径（OpenFileAsync / 时间轴处理器 / 画质档位切换），
+/// 走真实的 libmpv 窗口与硬件解码，输出 JSON 报告并以退出码反映结果。
+/// </summary>
+public partial class MainWindow
+{
+    private async Task RunSelfTestAsync(string videoPath, string reportPath)
+    {
+        var report = new SelfTestReport
+        {
+            VideoPath = videoPath,
+            LibmpvPath = _tools.LibmpvPath,
+        };
+        var total = Stopwatch.StartNew();
+        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        int exitCode = 1;
+
+        try
+        {
+            bool ready = await WaitUntilAsync(() => _player is { IsInitialized: true }, 8000);
+            if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
+            report.AddCheck("libmpv 初始化", ready, ready
+                ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}"
+                : "初始化失败，详见 data/clipvault.log 与状态栏");
+            if (!ready) throw new InvalidOperationException("libmpv 初始化失败");
+
+            var player = _player!;
+
+            // 清理该文件的 720p 代理缓存，保证每次自测都真实执行一遍 ffmpeg 代理生成
+            MediaInfo? preInfo = null;
+            if (_tools.FfprobePath.Length > 0)
+            {
+                try { preInfo = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath); }
+                catch { /* 探测失败留给后续步骤报告 */ }
+            }
+            string preFp = Fingerprint.ComputeQuick(videoPath);
+            int preHeight = Math.Min(720, preInfo?.Video?.Height ?? 720);
+            if ((preHeight & 1) != 0) preHeight -= 1;
+            string staleProxy = ProxyService.ProxyPath(preFp, preHeight);
+            try
+            {
+                if (File.Exists(staleProxy)) File.Delete(staleProxy);
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Write("selftest: failed to delete stale proxy: " + ex.Message);
+            }
+
+            // ---------- 1. 打开 4K 原片 ----------
+            long seqBeforeOpen = _fileLoadedSeq;
+            var swOpen = Stopwatch.StartNew();
+            await OpenFileAsync(videoPath);
+            bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000);
+            report.AddCheck("原片加载", loaded,
+                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
+            if (!loaded) throw new InvalidOperationException("原片加载超时");
+
+            await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 3000);
+            await Task.Delay(700);
+
+            // ---------- 2. 播放推进 ----------
+            double p1 = player.Position;
+            await Task.Delay(1000);
+            double p2 = player.Position;
+            bool advanceOk = p2 > p1 + 0.35 && !player.IsPaused;
+            report.Metrics["source_advance_1s"] = Math.Round(p2 - p1, 3);
+            report.AddCheck("原片播放推进", advanceOk, $"1s 内 {p1:0.00}s → {p2:0.00}s，pause={player.IsPaused}");
+
+            // ---------- 3. 4K 分辨率 + 硬件解码 ----------
+            int rw = (int)player.VideoWidth, rh = (int)player.VideoHeight;
+            string hw = player.HwdecCurrent;
+            bool hwOk = hw.Length > 0 && hw != "no" && !hw.StartsWith("sw", StringComparison.OrdinalIgnoreCase);
+            string hwLog = player.GetRecentLogs(500).FirstOrDefault(l => l.Contains("hardware decoding", StringComparison.OrdinalIgnoreCase)) ?? "";
+            report.Metrics["source_hwdec_current"] = hw;
+            report.Metrics["source_video_codec"] = player.VideoCodec;
+            report.Metrics["source_render_size"] = $"{rw}x{rh}";
+            report.Metrics["source_pixel_format"] = _mediaInfo?.Video?.PixelFormat ?? "";
+            report.Metrics["source_fps"] = _mediaInfo?.Video != null ? Math.Round(_mediaInfo.Video.Fps, 3) : 0;
+            report.Metrics["source_bitrate_bps"] = _mediaInfo?.BitRate ?? 0;
+            report.Metrics["source_size_bytes"] = _mediaInfo?.Size ?? 0;
+            report.Metrics["source_drop_frames"] = player.GetPropertyString("drop-frame-count")
+                ?? player.GetPropertyString("vo-drop-frame-count")
+                ?? player.GetPropertyString("decoder-frame-drop-count") ?? "n/a";
+            report.AddCheck("4K 原片渲染尺寸", rw >= 3840 && rh >= 2160,
+                $"mpv 渲染 {rw}×{rh}（容器 {_mediaInfo?.Video?.Width ?? 0}×{_mediaInfo?.Video?.Height ?? 0}，{_mediaInfo?.Video?.CodecDisplay}）");
+            report.AddCheck("4K 硬件解码", hwOk, $"hwdec-current={hw}；{hwLog}");
+
+            // 默认行为：打开后只播原片，不自动生成/不自动切换代理
+            bool noAutoProxy = _proxyJob == null && !File.Exists(staleProxy) && !_currentIsProxy && _vm.SelectedQuality?.Key == "source";
+            report.Metrics["default_quality_key"] = _vm.SelectedQuality?.Key ?? "";
+            report.Metrics["auto_proxy_started"] = _proxyJob != null;
+            report.AddCheck("默认原片播放，不自动生成代理", noAutoProxy,
+                $"档位={_vm.SelectedQuality?.Label}，播放源={_currentSourceLabel}，代理任务={(_proxyJob == null ? "无" : "存在")}，720p 代理文件={(File.Exists(staleProxy) ? "已存在" : "未生成")}");
+
+            // ---------- 4. 暂停态点击时间轴精确 seek ----------
+            player.SetPaused(true);
+            bool pausedOk = await WaitUntilAsync(() => player.IsPaused, 2000);
+            const double seekTarget = 5.0;
+            var swSeek = Stopwatch.StartNew();
+            player.SeekExact(seekTarget);
+            bool seekOk = await WaitSeekSettledAsync(seekTarget, 0.35, 6000);
+            long seekMs = swSeek.ElapsedMilliseconds;
+            double seekPos = player.Position;
+            report.Metrics["exact_seek_ms"] = seekMs;
+            report.Metrics["exact_seek_landed_s"] = Math.Round(seekPos, 3);
+            report.AddCheck("暂停态精确 seek", pausedOk && seekOk && player.IsPaused,
+                $"目标 {seekTarget:0.000}s，落点 {seekPos:0.000}s，延迟 {seekMs} ms，暂停={player.IsPaused}");
+
+            // ---------- 5. 单击时间轴：seek + 开始播放 ----------
+            player.SeekExact(1.0);
+            await WaitSeekSettledAsync(1.0, 0.3, 5000);
+            await WaitUntilAsync(() => player.IsPaused, 1000);
+            const double clickTarget = 2.5;
+            var swClick = Stopwatch.StartNew();
+            SimulateTimelineClick(clickTarget);
+            bool clickOk = await WaitUntilAsync(() => !player.IsPaused && player.Position > clickTarget + 0.15, 5000);
+            long clickMs = swClick.ElapsedMilliseconds;
+            double clickPos = player.Position;
+            report.Metrics["click_to_play_ms"] = clickMs;
+            report.AddCheck("单击时间轴：精确 seek 并开始播放", clickOk,
+                $"暂停状态单击 {clickTarget:0.0}s → pause={player.IsPaused}，位置 {clickPos:0.000}s，开始播放耗时 {clickMs} ms");
+
+            // ---------- 6. 拖拽 scrub：关键帧预览 + 松手精确 ----------
+            var kfs = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, videoPath);
+            double kfBack, kfForward, dur = _duration;
+            if (kfs.Count >= 4)
+            {
+                kfBack = kfs[2];      // 例如 4.0s（12s 片 / 8s 片均为 2s 关键帧间隔）
+                kfForward = kfs[3];   // 例如 6.0s
+            }
+            else
+            {
+                kfBack = Math.Max(0, dur * 0.35);
+                kfForward = Math.Max(kfBack + 1, dur * 0.55);
+            }
+            double scrubStart = Math.Min(kfBack + 1.0, dur - 0.5);
+            double scrubBackTarget = Math.Min(kfBack + 1.0, dur - 0.3);  // 关键帧回退目标（落在 kfBack）
+            double scrubForwardTarget = Math.Min(kfForward + 1.0, dur - 0.2); // 关键帧前进目标（落在 kfForward）
+            double scrubRelease = Math.Min(kfForward + 0.5, dur - 0.1);
+
+            HandleTimelineScrubStarted(scrubStart);
+            await WaitSeekSettledAsync(scrubStart, 0.45, 2500);
+
+            var swPrev1 = Stopwatch.StartNew();
+            HandleTimelineScrubPreview(scrubForwardTarget);
+            bool preview1Ok = await WaitUntilAsync(
+                () => player.Position >= kfForward - 0.15 && player.Position <= kfForward + 1.2, 700, 20);
+            double previewPos1 = player.Position;
+            long preview1Ms = swPrev1.ElapsedMilliseconds;
+
+            HandleTimelineScrubPreview(scrubBackTarget);
+            bool preview2Ok = await WaitUntilAsync(
+                () => player.Position >= kfBack - 0.05 && player.Position <= kfBack + 0.9, 1000, 20);
+            double previewPos2 = player.Position;
+
+            var swScrub = Stopwatch.StartNew();
+            HandleTimelineScrubCompleted(scrubRelease);
+            bool scrubOk = await WaitSeekSettledAsync(scrubRelease, 0.45, 6000);
+            long scrubMs = swScrub.ElapsedMilliseconds;
+
+            report.Metrics["scrub_keyframes"] = string.Join(",", kfs.Take(8).Select(k => k.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+            report.Metrics["scrub_start_s"] = Math.Round(scrubStart, 3);
+            report.Metrics["scrub_preview_forward_target_s"] = Math.Round(scrubForwardTarget, 3);
+            report.Metrics["scrub_preview_forward_landed_s"] = Math.Round(previewPos1, 3);
+            report.Metrics["scrub_preview_forward_ms"] = preview1Ms;
+            report.Metrics["scrub_preview_back_target_s"] = Math.Round(scrubBackTarget, 3);
+            report.Metrics["scrub_preview_back_landed_s"] = Math.Round(previewPos2, 3);
+            report.Metrics["scrub_release_target_s"] = Math.Round(scrubRelease, 3);
+            report.Metrics["scrub_release_to_exact_ms"] = scrubMs;
+            report.AddCheck("拖拽 scrub：关键帧预览 seek 生效", preview1Ok && preview2Ok,
+                $"预览 {scrubForwardTarget:0.0}s → 落点 {previewPos1:0.000}s（最近关键帧 {kfForward:0.0}s，{preview1Ms} ms）；回退预览 {scrubBackTarget:0.0}s → 落点 {previewPos2:0.000}s（最近关键帧 {kfBack:0.0}s）");
+            report.AddCheck("拖拽 scrub：松手精确 seek", scrubOk,
+                $"松手目标 {scrubRelease:0.000}s，落点 {player.Position:0.000}s，精确落点耗时 {scrubMs} ms");
+
+            // ---------- 7. 切到 720p 代理：保持位置与暂停状态 ----------
+            player.SetPaused(true);
+            await WaitUntilAsync(() => player.IsPaused, 1500);
+            player.SeekExact(3.0);
+            await WaitSeekSettledAsync(3.0, 0.35, 5000);
+            await WaitUntilAsync(() => player.IsPaused, 1000);
+            double beforeProxyPos = player.Position;
+
+            int eh = EffectiveProxyHeight(720);
+            string expectedProxy = ProxyPathFor(eh);
+            long seqBeforeProxy = _fileLoadedSeq;
+            var opt720 = _vm.QualityOptions.First(o => o.Key == "720p");
+            SetSelectedQualitySilently("720p");
+            OnQualitySelected(opt720);
+
+            var swProxyWait = Stopwatch.StartNew();
+            bool proxyLoaded = false, proxyFailed = false;
+            while (swProxyWait.ElapsedMilliseconds < 240000 && !_closing)
+            {
+                if (_fileLoadedSeq > seqBeforeProxy && PathEquals(_lastLoadedPath, expectedProxy))
+                {
+                    proxyLoaded = true;
+                    break;
+                }
+                if (_vm.SelectedQuality?.Key == "source")
+                {
+                    proxyFailed = true;
+                    break;
+                }
+                await Task.Delay(50);
+            }
+            long proxyWaitMs = swProxyWait.ElapsedMilliseconds;
+            report.Metrics["proxy_switch_wait_ms"] = proxyWaitMs;
+            report.Metrics["proxy_gen_ms"] = _lastProxyGenMs;
+
+            if (proxyLoaded)
+            {
+                bool settled = await WaitSeekSettledAsync(beforeProxyPos, 0.5, 5000);
+                bool pauseRestored = await WaitUntilAsync(() => player.IsPaused, 1500);
+                double afterPos = player.Position;
+                report.Metrics["proxy_switch_pos_before_s"] = Math.Round(beforeProxyPos, 3);
+                report.Metrics["proxy_switch_pos_after_s"] = Math.Round(afterPos, 3);
+                report.AddCheck("切到 720p 代理：按需生成并保持播放位置与暂停状态",
+                    settled && pauseRestored && Math.Abs(afterPos - beforeProxyPos) <= 0.5,
+                    $"选择 720p → 生成并切换总耗时 {proxyWaitMs} ms（代理生成 {(_lastProxyGenMs >= 0 ? _lastProxyGenMs + " ms" : "缓存")}）；切换前 {beforeProxyPos:0.000}s（暂停）→ 切换后 {afterPos:0.000}s（pause={player.IsPaused}）");
+            }
+            else
+            {
+                report.AddCheck("切到 720p 代理：按需生成并保持播放位置与暂停状态", false,
+                    proxyFailed ? $"代理生成失败并回退原片：{_vm.StatusText}" : "等待代理切换超时");
+            }
+
+            // ---------- 8. 代理文件校验 ----------
+            MediaInfo? proxyInfo = null;
+            long proxySize = 0;
+            if (File.Exists(expectedProxy))
+            {
+                proxySize = new FileInfo(expectedProxy).Length;
+                try
+                {
+                    proxyInfo = await MediaProbe.ProbeAsync(_tools.FfprobePath, expectedProxy);
+                }
+                catch (Exception ex)
+                {
+                    report.Errors.Add("代理探测失败：" + ex.Message);
+                }
+            }
+            report.Metrics["proxy_path"] = expectedProxy;
+            report.Metrics["proxy_size_bytes"] = proxySize;
+            report.Metrics["proxy_height"] = proxyInfo?.Video?.Height ?? 0;
+            report.Metrics["proxy_width"] = proxyInfo?.Video?.Width ?? 0;
+            report.Metrics["proxy_codec"] = proxyInfo?.Video?.Codec ?? "";
+            report.Metrics["proxy_duration_s"] = proxyInfo != null ? Math.Round(proxyInfo.Duration, 3) : 0;
+            report.Metrics["proxy_hwdec_current"] = player.HwdecCurrent;
+            report.Metrics["proxy_video_codec"] = player.VideoCodec;
+
+            bool proxyFileOk = proxyInfo?.Video is { Height: 720 } pv && pv.Codec == "h264";
+            report.AddCheck("720p 代理文件（H.264 High 720）", proxyFileOk,
+                $"高度 {proxyInfo?.Video?.Height}，编码 {proxyInfo?.Video?.Codec}，大小 {MediaProbe.FormatSize(proxySize)}，生成耗时 {(_lastProxyGenMs >= 0 ? _lastProxyGenMs + " ms" : "缓存命中")}");
+            bool proxyDurOk = proxyInfo != null && _mediaInfo != null && Math.Abs(proxyInfo.Duration - _mediaInfo.Duration) <= 0.35;
+            report.AddCheck("代理与原片时长对齐", proxyDurOk,
+                $"原片 {_mediaInfo?.Duration:0.000}s，代理 {proxyInfo?.Duration:0.000}s，差值 {(proxyInfo != null && _mediaInfo != null ? Math.Abs(proxyInfo.Duration - _mediaInfo.Duration) : -1):0.000}s");
+
+            // ---------- 9. 代理播放推进 ----------
+            if (proxyLoaded)
+            {
+                player.SetPaused(false);
+                await WaitUntilAsync(() => !player.IsPaused, 1500);
+                await Task.Delay(350);
+                double q1 = player.Position;
+                await Task.Delay(900);
+                double q2 = player.Position;
+                report.AddCheck("代理播放推进", q2 > q1 + 0.3,
+                    $"1s 内 {q1:0.00}s → {q2:0.00}s，hwdec-current={player.HwdecCurrent}，渲染 {player.VideoWidth}×{player.VideoHeight}，codec={player.VideoCodec}");
+            }
+
+            // ---------- 10. 播放中切回原片 ----------
+            double beforeBack = player.Position;
+            bool wasPaused = player.IsPaused;
+            long seqBeforeBack = _fileLoadedSeq;
+            var sourceOpt = _vm.QualityOptions.First(o => o.Key == "source");
+            SetSelectedQualitySilently("source");
+            OnQualitySelected(sourceOpt);
+            bool backLoaded = await WaitForFileLoadedAsync(seqBeforeBack, 10000, _originalPath);
+
+            if (backLoaded)
+            {
+                await WaitUntilAsync(() => Math.Abs(player.Position - beforeBack) <= 1.2, 3000);
+                double posBack = player.Position;
+                bool pausedBack = player.IsPaused;
+                double r1 = player.Position;
+                await Task.Delay(800);
+                double r2 = player.Position;
+                await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 1500);
+                string hwBack = player.HwdecCurrent;
+                report.Metrics["back_pos_before_s"] = Math.Round(beforeBack, 3);
+                report.Metrics["back_pos_after_s"] = Math.Round(posBack, 3);
+                report.Metrics["back_hwdec_current"] = hwBack;
+                report.Metrics["back_video_codec"] = player.VideoCodec;
+                report.Metrics["back_render_size"] = $"{player.VideoWidth}x{player.VideoHeight}";
+                bool backPosOk = Math.Abs(posBack - beforeBack) <= 1.2;
+                report.AddCheck("播放中切回原片：保持位置与播放状态",
+                    !wasPaused && !pausedBack && backPosOk && r2 > r1 + 0.2,
+                    $"切换前 {beforeBack:0.000}s（播放中）→ 切换后 {posBack:0.000}s（pause={pausedBack}），随后推进 {r1:0.00}s → {r2:0.00}s");
+                bool hwBackOk = hwBack.Length > 0 && hwBack != "no" && !hwBack.StartsWith("sw", StringComparison.OrdinalIgnoreCase);
+                report.AddCheck("切回原片后恢复硬解", hwBackOk,
+                    $"hwdec-current={hwBack}，渲染 {player.VideoWidth}×{player.VideoHeight}，codec={player.VideoCodec}");
+            }
+            else
+            {
+                report.AddCheck("播放中切回原片：保持位置与播放状态", false, "切回原片加载超时");
+            }
+        }
+        catch (Exception ex)
+        {
+            report.Errors.Add(ex.ToString());
+            report.AddCheck("自测流程未中断", false, ex.Message);
+            DiagLog.Write("selftest exception: " + ex);
+        }
+        finally
+        {
+            total.Stop();
+            report.TotalMs = total.ElapsedMilliseconds;
+            if (_player != null)
+            {
+                try
+                {
+                    var allLogs = _player.GetRecentLogs(500);
+                    var errors = allLogs
+                        .Where(l => l.StartsWith("[fatal]", StringComparison.Ordinal) || l.StartsWith("[error]", StringComparison.Ordinal))
+                        .ToList();
+                    report.Metrics["mpv_error_log_count"] = errors.Count;
+                    report.AddCheck("mpv 运行日志无 error/fatal", errors.Count == 0,
+                        errors.Count == 0 ? "0 条错误日志" : string.Join(" | ", errors.Take(5)));
+
+                    report.RelevantMpvLogs = allLogs
+                        .Where(l => l.Contains("hardware", StringComparison.OrdinalIgnoreCase)
+                                    || l.Contains("hwdec", StringComparison.OrdinalIgnoreCase)
+                                    || l.StartsWith("[error]", StringComparison.Ordinal)
+                                    || l.StartsWith("[fatal]", StringComparison.Ordinal))
+                        .TakeLast(30)
+                        .ToList();
+                }
+                catch
+                {
+                    // 忽略
+                }
+            }
+            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
+                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                });
+                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
+                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
+            }
+            int passed = report.Checks.Count(c => c.Passed);
+            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
+            Console.Out.Flush();
+            exitCode = report.Passed ? 0 : 1;
+        }
+
+        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+    }
+
+    // ---------------------------------------------------------------- 自测辅助（复用真实交互路径）
+
+    private void SimulateTimelineClick(double seconds)
+    {
+        HandleTimelineScrubStarted(seconds);
+        HandleTimelineScrubCompleted(seconds);
+    }
+
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs, int pollMs = 40)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            try
+            {
+                if (condition()) return true;
+            }
+            catch
+            {
+                // 忽略瞬时异常
+            }
+            await Task.Delay(pollMs);
+        }
+        try
+        {
+            return condition();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task<bool> WaitSeekSettledAsync(double target, double tolerance, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        int stable = 0;
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (_player != null && Math.Abs(_player.Position - target) <= tolerance)
+            {
+                if (++stable >= 3) return true;
+            }
+            else
+            {
+                stable = 0;
+            }
+            await Task.Delay(40);
+        }
+        return false;
+    }
+
+    private async Task<bool> WaitForFileLoadedAsync(long seqBefore, int timeoutMs, string? requirePath = null)
+    {
+        return await WaitUntilAsync(
+            () => _fileLoadedSeq > seqBefore && (requirePath == null || PathEquals(_lastLoadedPath, requirePath)),
+            timeoutMs,
+            30);
+    }
+}

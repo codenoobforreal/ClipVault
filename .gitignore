@@ -1,0 +1,19 @@
+# build
+bin/
+obj/
+dist/
+
+# third-party binaries (not committed, see runtime/libmpv/README.md)
+runtime/libmpv/win-x64/*.dll
+runtime/ffmpeg/
+
+# runtime data (green dir, generated at runtime)
+data/
+proxies/
+thumbs/
+backups/
+config.json
+
+# local test media (regenerate with scripts/make-testdata.sh)
+testdata/*.mp4
+testdata/screenshot-*.png

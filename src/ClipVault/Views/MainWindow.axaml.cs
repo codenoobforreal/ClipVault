@@ -1,0 +1,804 @@
+using System.Diagnostics;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using ClipVault.Config;
+using ClipVault.Media;
+using ClipVault.Playback;
+using ClipVault.ViewModels;
+
+namespace ClipVault.Views;
+
+public partial class MainWindow : Window
+{
+    private sealed class ProxyJob
+    {
+        public int RequestedHeight;
+        public int EffectiveHeight;
+        public string Fingerprint = "";
+        public int Seq;
+        public string SourcePath = "";
+        public CancellationTokenSource Cts = null!;
+        public Stopwatch Sw = new();
+        public long GenMs = -1;
+        public Task<string> Task = null!;
+    }
+
+    private readonly MainViewModel _vm = new();
+    private readonly MediaTools _tools;
+    private readonly AppConfig _config;
+    private readonly ProxyService _proxyService;
+
+    private MpvPlayer? _player;
+    private string? _originalPath;
+    private string _fingerprint = "";
+    private MediaInfo? _mediaInfo;
+    private double _duration;
+    private int _sourceVideoHeight;
+    private int _seq;
+
+    private string _currentSourceLabel = "原片";
+    private bool _currentIsProxy;
+
+    private bool _awaitingResume;
+    private double _resumePos;
+    private bool _resumePaused;
+    private bool _pendingIsSwitch;
+    private bool _pendingIsProxy;
+    private string _pendingPath = "";
+    private string _pendingLabel = "原片";
+
+    private ProxyJob? _proxyJob;
+    private long _lastProxyGenMs = -1;
+    private bool _suppressQualityEvents;
+    private bool _closing;
+
+    private long _fileLoadedSeq;
+    private string _lastLoadedPath = "";
+
+    private string? _startupFile;
+    private string? _selfTestVideo;
+    private string? _selfTestReportPath;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        DataContext = _vm;
+
+        _tools = AppServices.Tools;
+        _config = AppServices.Config;
+        _proxyService = new ProxyService(_tools.FfmpegPath);
+
+        VideoHost.HwndCreated += OnVideoHostCreated;
+        VideoHost.HwndDestroyed += OnVideoHostDestroyed;
+        Timeline.ScrubStarted += HandleTimelineScrubStarted;
+        Timeline.ScrubPreview += HandleTimelineScrubPreview;
+        Timeline.ScrubCompleted += HandleTimelineScrubCompleted;
+
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, OnDragOverFiles);
+        AddHandler(DragDrop.DropEvent, OnDropFiles);
+
+        InitQualityOptions();
+        _vm.NoticeText = string.Join("；", _tools.Problems);
+        _vm.StatusText = "点击「打开视频」或将视频文件拖入窗口";
+        ParseCommandLine(App.CommandLineArgs);
+    }
+
+    // ---------------------------------------------------------------- 启动参数
+
+    private void ParseCommandLine(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (a == "--selftest" && i + 1 < args.Length)
+            {
+                _selfTestVideo = args[++i];
+                continue;
+            }
+            if (a == "--selftest-report" && i + 1 < args.Length)
+            {
+                _selfTestReportPath = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest=", StringComparison.Ordinal))
+            {
+                _selfTestVideo = a["--selftest=".Length..];
+                continue;
+            }
+            if (a.StartsWith("--", StringComparison.Ordinal)) continue;
+            if (_startupFile == null && File.Exists(a)) _startupFile = a;
+        }
+    }
+
+    private void InitQualityOptions()
+    {
+        _vm.QualityOptions = new List<QualityOption>
+        {
+            new("source", "原始（原片 · 硬解）"),
+            new("1080p", "代理 1080p"),
+            new("720p", "代理 720p"),
+            new("480p", "代理 480p"),
+        };
+        var def = _vm.QualityOptions.FirstOrDefault(o => o.Key == _config.DefaultQuality) ?? _vm.QualityOptions[0];
+        _vm.SelectedQuality = def;
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        if (_selfTestVideo != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-report.json");
+            _ = RunSelfTestAsync(_selfTestVideo, reportPath);
+        }
+        else if (_startupFile != null)
+        {
+            _ = OpenWhenReadyAsync(_startupFile);
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _closing = true;
+        CancelProxyJob();
+        try
+        {
+            _player?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("player dispose failed: " + ex.Message);
+        }
+        _player = null;
+        base.OnClosed(e);
+    }
+
+    private async Task OpenWhenReadyAsync(string path)
+    {
+        if (await WaitUntilAsync(() => _player is { IsInitialized: true }, 5000))
+            await OpenFileAsync(path);
+    }
+
+    // ---------------------------------------------------------------- 播放器宿主
+
+    private void OnVideoHostCreated(IntPtr hwnd)
+    {
+        if (_tools.LibmpvPath.Length == 0)
+        {
+            _vm.StatusText = "未找到 libmpv-2.dll，无法初始化播放器（请检查 runtime/libmpv/win-x64 或 config.json）";
+            return;
+        }
+        try
+        {
+            MpvNative.RegisterResolver(_tools.LibmpvPath);
+            var player = new MpvPlayer();
+            WirePlayerEvents(player);
+            player.Initialize(hwnd);
+            _player = player;
+            DiagLog.Write($"mpv initialized: clientApi={player.ApiVersionText}, hwnd=0x{hwnd.ToInt64():X}");
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("mpv init failed: " + ex);
+            _vm.StatusText = "播放器初始化失败：" + ex.Message;
+        }
+    }
+
+    private void OnVideoHostDestroyed()
+    {
+        // 播放器在 OnClosed 中释放；此处仅兜底
+        if (_closing) return;
+        try
+        {
+            _player?.Dispose();
+        }
+        catch
+        {
+            // 忽略
+        }
+        _player = null;
+    }
+
+    private void WirePlayerEvents(MpvPlayer p)
+    {
+        p.FileLoaded += _ => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && ReferenceEquals(_player, p)) OnFileLoaded();
+        });
+        p.FileLoadFailed += msg => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && ReferenceEquals(_player, p)) OnFileLoadFailed(msg);
+        });
+        p.PositionChanged += sec => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && ReferenceEquals(_player, p)) _vm.SetPosition(sec);
+        });
+        p.DurationChanged += dur => Dispatcher.UIThread.Post(() =>
+        {
+            if (_closing || !ReferenceEquals(_player, p)) return;
+            if (_duration <= 0 && dur > 0)
+            {
+                _duration = dur;
+                _vm.DurationSeconds = dur;
+            }
+        });
+        p.PausedChanged += paused => Dispatcher.UIThread.Post(() =>
+        {
+            if (_closing || !ReferenceEquals(_player, p)) return;
+            _vm.IsPaused = paused;
+            _vm.PlayPauseLabel = paused ? "播放" : "暂停";
+        });
+        p.HwdecChanged += _ => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && ReferenceEquals(_player, p)) UpdatePlaybackBadge();
+        });
+        p.VideoCodecChanged += _ => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && ReferenceEquals(_player, p)) UpdatePlaybackBadge();
+        });
+        p.DimensionsChanged += _ => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && ReferenceEquals(_player, p)) UpdatePlaybackBadge();
+        });
+    }
+
+    private void UpdatePlaybackBadge()
+    {
+        if (_player == null || !_vm.HasFile)
+        {
+            _vm.PlaybackBadge = "";
+            return;
+        }
+
+        var parts = new List<string> { _currentSourceLabel };
+        long w = _player.VideoWidth, h = _player.VideoHeight;
+        if (w > 0 && h > 0) parts.Add($"{w}×{h}");
+        if (_player.VideoCodec.Length > 0) parts.Add(ShortCodecName(_player.VideoCodec));
+        string hw = _player.HwdecCurrent;
+        parts.Add(hw switch
+        {
+            "" => "解码信息…",
+            "no" => "软件解码",
+            _ => $"{hw.ToUpperInvariant()} 硬解",
+        });
+        _vm.PlaybackBadge = string.Join(" · ", parts);
+    }
+
+    /// <summary>mpv 的 video-codec 属性可能是描述串（如 "H.264 / AVC / MPEG-4 AVC / ..."），取短名展示。</summary>
+    internal static string ShortCodecName(string codec)
+    {
+        if (string.IsNullOrEmpty(codec)) return "";
+        int idx = codec.IndexOf(" / ", StringComparison.Ordinal);
+        if (idx > 0) codec = codec[..idx];
+        idx = codec.IndexOf(" (", StringComparison.Ordinal);
+        if (idx > 0) codec = codec[..idx];
+        return codec.Trim();
+    }
+
+    // ---------------------------------------------------------------- 打开文件
+
+    private async void OnOpenClick(object? sender, RoutedEventArgs e)
+    {
+        await PickAndOpenAsync();
+    }
+
+    private async Task PickAndOpenAsync()
+    {
+        var top = GetTopLevel(this);
+        if (top?.StorageProvider == null) return;
+        try
+        {
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "选择视频文件",
+                AllowMultiple = false,
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType("视频文件")
+                    {
+                        Patterns = new[]
+                        {
+                            "*.mp4", "*.mkv", "*.mov", "*.m4v", "*.avi", "*.ts", "*.m2ts", "*.mts",
+                            "*.webm", "*.flv", "*.wmv", "*.mpg", "*.mpeg", "*.vob", "*.3gp",
+                        },
+                    },
+                    FilePickerFileTypes.All,
+                },
+            });
+            var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+            if (!string.IsNullOrEmpty(path)) await OpenFileAsync(path!);
+        }
+        catch (Exception ex)
+        {
+            _vm.StatusText = "打开文件失败：" + ex.Message;
+        }
+    }
+
+    private void OnDragOverFiles(object? sender, DragEventArgs e)
+    {
+#pragma warning disable CS0618 // Avalonia 11.3 仍支持 Data；DataTransfer 新 API 留待后续迁移
+        e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None;
+#pragma warning restore CS0618
+    }
+
+    private async void OnDropFiles(object? sender, DragEventArgs e)
+    {
+#pragma warning disable CS0618
+        var files = e.Data.GetFiles();
+#pragma warning restore CS0618
+        var path = files?.Select(f => f.TryGetLocalPath()).FirstOrDefault(p => !string.IsNullOrEmpty(p));
+        if (!string.IsNullOrEmpty(path)) await OpenFileAsync(path!);
+    }
+
+    public async Task OpenFileAsync(string path)
+    {
+        if (_closing) return;
+        if (_player == null || !_player.IsInitialized)
+        {
+            _vm.StatusText = _tools.LibmpvPath.Length == 0
+                ? "未找到 libmpv-2.dll，无法播放（请检查 runtime/libmpv/win-x64 或 config.json）"
+                : "播放器尚未就绪，请稍后重试";
+            return;
+        }
+        if (!File.Exists(path))
+        {
+            _vm.StatusText = "文件不存在：" + path;
+            return;
+        }
+        path = Path.GetFullPath(path);
+
+        int seq = ++_seq;
+        CancelProxyJob();
+        _pendingIsSwitch = false;
+        _awaitingResume = false;
+        _vm.ProxyStatusText = "";
+        _vm.StatusText = $"正在读取媒体信息：{Path.GetFileName(path)}";
+        _vm.HasFile = false;
+
+        MediaInfo? info = null;
+        if (_tools.FfprobePath.Length > 0)
+        {
+            try
+            {
+                info = await MediaProbe.ProbeAsync(_tools.FfprobePath, path);
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Write("probe failed: " + ex.Message);
+            }
+        }
+        if (seq != _seq || _closing) return;
+
+        string fp;
+        try
+        {
+            fp = await Task.Run(() => Fingerprint.ComputeQuick(path));
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("fingerprint failed: " + ex.Message);
+            fp = $"size{new FileInfo(path).Length:x}";
+        }
+        if (seq != _seq || _closing) return;
+
+        _mediaInfo = info;
+        _originalPath = path;
+        _fingerprint = fp;
+        _duration = info?.Duration ?? 0;
+        _sourceVideoHeight = info?.Video?.Height ?? 0;
+        _pendingPath = path;
+        _pendingLabel = "原片";
+        _pendingIsProxy = false;
+        _currentSourceLabel = "原片";
+        _currentIsProxy = false;
+        _lastProxyGenMs = -1;
+
+        _vm.ResetForNewFile(_duration);
+        _vm.MediaInfoText = MediaProbe.BuildSummary(info);
+        _vm.StatusText = $"正在加载：{Path.GetFileName(path)}";
+        UpdatePlaybackBadge();
+
+        _player.LoadFile(path);
+
+        if (_tools.FfprobePath.Length > 0)
+        {
+            var ffprobe = _tools.FfprobePath;
+            _ = Task.Run(async () =>
+            {
+                var kfs = await KeyframeService.GetKeyframesAsync(ffprobe, path);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (seq == _seq && !_closing) _vm.Keyframes = kfs;
+                });
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- mpv 回调（UI 线程）
+
+    private void OnFileLoaded()
+    {
+        if (_closing || _player == null) return;
+
+        _fileLoadedSeq++;
+        _lastLoadedPath = _pendingPath;
+
+        if (_pendingIsSwitch)
+        {
+            _pendingIsSwitch = false;
+            _awaitingResume = false;
+            _currentIsProxy = _pendingIsProxy;
+            _currentSourceLabel = _pendingLabel;
+
+            double pos = _resumePos;
+            bool paused = _resumePaused;
+            if (pos > 0.01) _player.SeekExact(pos);
+            _player.SetPaused(paused);
+            _vm.PositionSeconds = pos;
+            _vm.StatusText = "";
+            UpdatePlaybackBadge();
+            return;
+        }
+
+        // 初次加载（打开文件）
+        _currentIsProxy = false;
+        _currentSourceLabel = "原片";
+        _vm.HasFile = true;
+        _vm.StatusText = "";
+        _player.SetPaused(false);
+        UpdatePlaybackBadge();
+
+        // 默认只播原片，不自动生成代理；用户主动选择代理档位时才按需生成
+        var wanted = _vm.SelectedQuality;
+        if (wanted != null && wanted.Key != "source")
+        {
+            var opt = wanted;
+            Dispatcher.UIThread.Post(() => OnQualitySelected(opt));
+        }
+    }
+
+    private void OnFileLoadFailed(string message)
+    {
+        DiagLog.Write($"file load failed: {message} (pendingSwitch={_pendingIsSwitch}, pendingPath={_pendingPath})");
+
+        if (_pendingIsSwitch)
+        {
+            bool failedProxy = _pendingIsProxy;
+            _pendingIsSwitch = false;
+            _awaitingResume = false;
+
+            if (failedProxy && _originalPath != null && _player != null)
+            {
+                // 代理加载失败：自动回退原片
+                SetSelectedQualitySilently("source");
+                _vm.ProxyStatusText = "代理加载失败，已回退原片";
+                _vm.StatusText = "代理加载失败，已回退原片：" + message;
+                _currentIsProxy = false;
+                _currentSourceLabel = "原片";
+                _pendingIsSwitch = true;
+                _pendingIsProxy = false;
+                _pendingPath = _originalPath;
+                _pendingLabel = "原片";
+                _awaitingResume = true;
+                _resumePos = 0;
+                _resumePaused = false;
+                _player.LoadFile(_originalPath);
+                return;
+            }
+        }
+
+        _vm.HasFile = false;
+        _vm.StatusText = "加载失败：" + message;
+    }
+
+    // ---------------------------------------------------------------- 画质档位与代理
+
+    private void OnQualitySelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressQualityEvents) return;
+        if (QualityBox.SelectedItem is QualityOption opt) OnQualitySelected(opt);
+    }
+
+    private void SetSelectedQualitySilently(string key)
+    {
+        var opt = _vm.QualityOptions.FirstOrDefault(o => o.Key == key);
+        if (opt == null) return;
+        _suppressQualityEvents = true;
+        try
+        {
+            _vm.SelectedQuality = opt;
+        }
+        finally
+        {
+            _suppressQualityEvents = false;
+        }
+    }
+
+    private static int QualityToHeight(string key) => key switch
+    {
+        "1080p" => 1080,
+        "720p" => 720,
+        "480p" => 480,
+        _ => 0,
+    };
+
+    private int CurrentSelectedHeight()
+    {
+        var key = _vm.SelectedQuality?.Key ?? "source";
+        return key == "source" ? 0 : QualityToHeight(key);
+    }
+
+    private int EffectiveProxyHeight(int requestedHeight)
+    {
+        int h = requestedHeight;
+        if (_sourceVideoHeight > 0) h = Math.Min(h, _sourceVideoHeight);
+        if ((h & 1) != 0) h -= 1;
+        return Math.Max(h, 2);
+    }
+
+    private string ProxyPathFor(int effectiveHeight) => ProxyService.ProxyPath(_fingerprint, effectiveHeight);
+
+    private void OnQualitySelected(QualityOption opt)
+    {
+        if (_closing || _player == null || _originalPath == null || !_vm.HasFile) return;
+
+        if (opt.Key == "source")
+        {
+            CancelProxyJob();
+            _vm.ProxyStatusText = "";
+            _ = SwitchSourceAsync(_originalPath, "原片", false);
+            return;
+        }
+
+        int h = QualityToHeight(opt.Key);
+        if (h <= 0) return;
+        int eh = EffectiveProxyHeight(h);
+        string proxyPath = ProxyPathFor(eh);
+
+        if (ProxyService.IsUsableFile(proxyPath))
+        {
+            CancelProxyJob();
+            _vm.ProxyStatusText = $"{h}p 代理已就绪";
+            _ = SwitchSourceAsync(proxyPath, $"{h}p 代理", true);
+            return;
+        }
+
+        EnsureProxyJob(h);
+    }
+
+    private void EnsureProxyJob(int requestedHeight)
+    {
+        if (_originalPath == null) return;
+        if (_tools.FfmpegPath.Length == 0)
+        {
+            _vm.ProxyStatusText = "未找到 ffmpeg，无法生成代理";
+            return;
+        }
+
+        int eh = EffectiveProxyHeight(requestedHeight);
+        if (_proxyJob != null && !_proxyJob.Task.IsCompleted && _proxyJob.EffectiveHeight == eh &&
+            _proxyJob.Seq == _seq && _proxyJob.Fingerprint == _fingerprint)
+        {
+            // 复用进行中的任务，仅更新档位标签
+            _proxyJob.RequestedHeight = requestedHeight;
+            return;
+        }
+
+        if (ProxyService.IsUsableFile(ProxyPathFor(eh))) return;
+
+        CancelProxyJob();
+
+        var job = new ProxyJob
+        {
+            RequestedHeight = requestedHeight,
+            EffectiveHeight = eh,
+            Fingerprint = _fingerprint,
+            Seq = _seq,
+            SourcePath = _originalPath,
+            Cts = new CancellationTokenSource(),
+        };
+
+        var progress = new Progress<ProxyProgress>(p =>
+        {
+            if (_closing || _proxyJob != job || job.Seq != _seq) return;
+            _vm.ProxyStatusText = $"正在生成 {job.RequestedHeight}p 代理 {p.Fraction * 100:0}%";
+        });
+
+        job.Sw.Restart();
+        string source = job.SourcePath, fp = job.Fingerprint;
+        int encodeHeight = job.EffectiveHeight;
+        double duration = _duration;
+        var ct = job.Cts.Token;
+        var proxyService = _proxyService;
+
+        job.Task = Task.Run(() => proxyService.EnsureProxyAsync(source, fp, encodeHeight, duration, progress, ct));
+        _proxyJob = job;
+        _vm.ProxyStatusText = $"正在生成 {requestedHeight}p 代理 0%";
+
+        _ = job.Task.ContinueWith(
+            t => Dispatcher.UIThread.Post(() => OnProxyJobCompleted(job, t)),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void CancelProxyJob()
+    {
+        var job = _proxyJob;
+        _proxyJob = null;
+        if (job == null) return;
+        try
+        {
+            job.Cts.Cancel();
+        }
+        catch
+        {
+            // 忽略
+        }
+    }
+
+    private void OnProxyJobCompleted(ProxyJob job, Task<string> task)
+    {
+        if (_closing) return;
+        job.Sw.Stop();
+        job.GenMs = job.Sw.ElapsedMilliseconds;
+
+        if (job.Cts.IsCancellationRequested || task.IsCanceled)
+        {
+            if (_proxyJob == job) _proxyJob = null;
+            return;
+        }
+
+        if (job.Seq != _seq || job.Fingerprint != _fingerprint)
+        {
+            if (_proxyJob == job) _proxyJob = null;
+            return;
+        }
+
+        if (task.IsFaulted)
+        {
+            if (_proxyJob == job) _proxyJob = null;
+            string msg = task.Exception?.GetBaseException().Message ?? "未知错误";
+            DiagLog.Write("proxy job failed: " + msg);
+            if (CurrentSelectedHeight() == job.RequestedHeight)
+            {
+                SetSelectedQualitySilently("source");
+                _vm.ProxyStatusText = "代理生成失败，已回退原片";
+                _vm.StatusText = "代理生成失败：" + msg;
+            }
+            else
+            {
+                _vm.ProxyStatusText = "代理生成失败";
+            }
+            return;
+        }
+
+        if (_proxyJob == job) _proxyJob = null;
+        _lastProxyGenMs = job.GenMs;
+        string path = task.Result;
+        DiagLog.Write($"proxy ready: {path} ({job.EffectiveHeight}p, {job.GenMs} ms)");
+        _vm.ProxyStatusText = $"{job.RequestedHeight}p 代理已就绪";
+
+        if (CurrentSelectedHeight() == job.RequestedHeight)
+            _ = SwitchSourceAsync(path, $"{job.RequestedHeight}p 代理", true);
+    }
+
+    // ---------------------------------------------------------------- 原片/代理切换
+
+    private Task SwitchSourceAsync(string path, string label, bool isProxy)
+    {
+        if (_player == null) return Task.CompletedTask;
+
+        if (_awaitingResume && PathEquals(_pendingPath, path)) return Task.CompletedTask;
+
+        if (!_awaitingResume && PathEquals(_player.CurrentPath, path))
+        {
+            if (_currentIsProxy != isProxy || _currentSourceLabel != label)
+            {
+                _currentIsProxy = isProxy;
+                _currentSourceLabel = label;
+                UpdatePlaybackBadge();
+            }
+            return Task.CompletedTask;
+        }
+
+        double pos = _player.Position;
+        if (double.IsNaN(pos) || pos < 0) pos = 0;
+        if (_duration > 0 && pos > _duration) pos = _duration;
+        bool paused = _player.IsPaused || _player.EofReached;
+
+        _resumePos = pos;
+        _resumePaused = paused;
+        _pendingIsSwitch = true;
+        _pendingIsProxy = isProxy;
+        _pendingPath = path;
+        _pendingLabel = label;
+        _awaitingResume = true;
+        _vm.StatusText = $"正在切换至 {label}…";
+        _player.LoadFile(path);
+        return Task.CompletedTask;
+    }
+
+    private static bool PathEquals(string a, string b)
+        => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    // ---------------------------------------------------------------- 时间轴与播控
+
+    private void HandleTimelineScrubStarted(double seconds)
+    {
+        if (_closing || _player == null || !_vm.HasFile) return;
+        // 单击任意位置：精确 seek 并开始播放（原本暂停则恢复播放）
+        _player.SeekExact(seconds);
+        if (_player.IsPaused || _player.EofReached) _player.SetPaused(false);
+    }
+
+    private void HandleTimelineScrubPreview(double seconds)
+    {
+        if (_closing || _player == null || !_vm.HasFile) return;
+        // 拖拽中：关键帧快速 seek
+        _player.SeekKeyframe(seconds);
+    }
+
+    private void HandleTimelineScrubCompleted(double seconds)
+    {
+        if (_closing || _player == null || !_vm.HasFile) return;
+        // 松手：精确 seek
+        _player.SeekExact(seconds);
+    }
+
+    private void OnPlayPauseClick(object? sender, RoutedEventArgs e) => TogglePlayPause();
+
+    private void TogglePlayPause()
+    {
+        if (_player == null || !_vm.HasFile) return;
+        if (_player.IsPaused)
+        {
+            if (_player.EofReached)
+            {
+                _player.SeekExact(0);
+                _vm.PositionSeconds = 0;
+            }
+            _player.SetPaused(false);
+        }
+        else
+        {
+            _player.SetPaused(true);
+        }
+    }
+
+    private void HandleRelativeSeek(double delta)
+    {
+        if (_player == null || !_vm.HasFile) return;
+        double target = _player.Position + delta;
+        if (target < 0) target = 0;
+        if (_duration > 0 && target > _duration - 0.05) target = Math.Max(0, _duration - 0.05);
+        _player.SeekExact(target);
+    }
+
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_player == null || !_vm.HasFile) return;
+        if (FocusManager?.GetFocusedElement() is ComboBox) return;
+
+        switch (e.Key)
+        {
+            case Key.Space:
+                TogglePlayPause();
+                e.Handled = true;
+                break;
+            case Key.Left:
+                HandleRelativeSeek(-5);
+                e.Handled = true;
+                break;
+            case Key.Right:
+                HandleRelativeSeek(5);
+                e.Handled = true;
+                break;
+        }
+    }
+}
