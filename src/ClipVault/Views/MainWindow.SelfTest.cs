@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
 using Avalonia.Threading;
 using ClipVault.Media;
 
@@ -50,6 +52,9 @@ public partial class MainWindow
             VideoPath = videoPath,
             LibmpvPath = _tools.LibmpvPath,
         };
+        int proxyHeight = _selfTestProxyHeight is 480 or 720 or 1080 ? _selfTestProxyHeight : 720;
+        report.Metrics["selftest_mode"] = "default";
+        report.Metrics["requested_proxy_height"] = proxyHeight;
         var total = Stopwatch.StartNew();
         var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         int exitCode = 1;
@@ -65,7 +70,7 @@ public partial class MainWindow
 
             var player = _player!;
 
-            // 清理该文件的 720p 代理缓存，保证每次自测都真实执行一遍 ffmpeg 代理生成
+            // 清理该文件的代理缓存，保证每次自测都真实执行一遍 ffmpeg 代理生成
             MediaInfo? preInfo = null;
             if (_tools.FfprobePath.Length > 0)
             {
@@ -73,7 +78,7 @@ public partial class MainWindow
                 catch { /* 探测失败留给后续步骤报告 */ }
             }
             string preFp = Fingerprint.ComputeQuick(videoPath);
-            int preHeight = Math.Min(720, preInfo?.Video?.Height ?? 720);
+            int preHeight = Math.Min(proxyHeight, preInfo?.Video?.Height ?? proxyHeight);
             if ((preHeight & 1) != 0) preHeight -= 1;
             string staleProxy = ProxyService.ProxyPath(preFp, preHeight);
             try
@@ -129,7 +134,57 @@ public partial class MainWindow
             report.Metrics["default_quality_key"] = _vm.SelectedQuality?.Key ?? "";
             report.Metrics["auto_proxy_started"] = _proxyJob != null;
             report.AddCheck("默认原片播放，不自动生成代理", noAutoProxy,
-                $"档位={_vm.SelectedQuality?.Label}，播放源={_currentSourceLabel}，代理任务={(_proxyJob == null ? "无" : "存在")}，720p 代理文件={(File.Exists(staleProxy) ? "已存在" : "未生成")}");
+                $"档位={_vm.SelectedQuality?.Label}，播放源={_currentSourceLabel}，代理任务={(_proxyJob == null ? "无" : "存在")}，{proxyHeight}p 代理文件={(File.Exists(staleProxy) ? "已存在" : "未生成")}");
+
+            // ---------- 3b. 播放控件文案 + 空格/←/→ 快捷键（窗口隧道键事件） ----------
+            var swToggle = Stopwatch.StartNew();
+            string labelBeforeSpace = _vm.PlayPauseLabel;
+            bool labelPlayingOk = !player.IsPaused && _vm.IsPaused == false && _vm.PlayPauseLabel == "暂停";
+            QualityBox.Focus();
+            await WaitUntilAsync(() => ReferenceEquals(FocusManager?.GetFocusedElement(), QualityBox), 1000);
+            bool comboFocused = ReferenceEquals(FocusManager?.GetFocusedElement(), QualityBox);
+            string focusName = (FocusManager?.GetFocusedElement() as Control)?.Name ?? "(none)";
+            RaiseWindowKey(Key.Space);
+            bool spacePausedOk = await WaitUntilAsync(() => player.IsPaused && _vm.IsPaused && _vm.PlayPauseLabel == "播放", 2500);
+            long spacePauseMs = swToggle.ElapsedMilliseconds;
+            double pausedPos = player.Position;
+            await Task.Delay(250);
+            bool stayedPaused = Math.Abs(player.Position - pausedPos) <= 0.2;
+            report.Metrics["play_pause_label_before_space"] = labelBeforeSpace;
+            report.Metrics["keyboard_test_focus"] = focusName;
+            report.Metrics["space_pause_ms"] = spacePauseMs;
+            report.AddCheck("空格暂停与按钮文案同步（焦点在画质下拉时仍生效）", labelPlayingOk && spacePausedOk && stayedPaused,
+                $"播放中文案={labelBeforeSpace}（期望 暂停），焦点={focusName}（期望 QualityBox，即画质下拉持有焦点）；按空格后 pause={player.IsPaused}，vm.IsPaused={_vm.IsPaused}，文案={_vm.PlayPauseLabel}（期望 播放），位置 {pausedPos:0.00}s 保持不推进={stayedPaused}，耗时 {spacePauseMs} ms，焦点确为下拉={comboFocused}");
+            if (!spacePausedOk)
+            {
+                player.SetPaused(true);
+                await WaitUntilAsync(() => player.IsPaused, 2000);
+            }
+
+            double seekBase = player.Position;
+            double rightTarget = Math.Min(seekBase + 5.0, _duration - 0.05);
+            RaiseWindowKey(Key.Right);
+            bool rightKeyOk = await WaitSeekSettledAsync(rightTarget, 0.45, 3000);
+            double rightLanded = player.Position;
+            bool pausedAfterRight = player.IsPaused;
+            RaiseWindowKey(Key.Left);
+            bool leftKeyOk = await WaitSeekSettledAsync(seekBase, 0.45, 3000);
+            double leftLanded = player.Position;
+            report.Metrics["keyboard_seek_base_s"] = Math.Round(seekBase, 3);
+            report.Metrics["keyboard_seek_right_target_s"] = Math.Round(rightTarget, 3);
+            report.Metrics["keyboard_seek_right_landed_s"] = Math.Round(rightLanded, 3);
+            report.Metrics["keyboard_seek_left_landed_s"] = Math.Round(leftLanded, 3);
+            report.AddCheck("←/→ 快捷键相对 seek ±5s", rightKeyOk && leftKeyOk && pausedAfterRight && player.IsPaused,
+                $"暂停于 {seekBase:0.000}s；→ 目标 {rightTarget:0.000}s 落点 {rightLanded:0.000}s（暂停={pausedAfterRight}）；← 目标 {seekBase:0.000}s 落点 {leftLanded:0.000}s（暂停={player.IsPaused}）");
+
+            var swResume = Stopwatch.StartNew();
+            RaiseWindowKey(Key.Space);
+            bool spaceResumeOk = await WaitUntilAsync(
+                () => !player.IsPaused && _vm.IsPaused == false && _vm.PlayPauseLabel == "暂停" && player.Position > leftLanded + 0.15, 3500);
+            long spaceResumeMs = swResume.ElapsedMilliseconds;
+            report.Metrics["space_resume_ms"] = spaceResumeMs;
+            report.AddCheck("空格恢复播放与按钮文案同步", spaceResumeOk,
+                $"按空格后 pause={player.IsPaused}，vm.IsPaused={_vm.IsPaused}，文案={_vm.PlayPauseLabel}（期望 暂停），位置 {leftLanded:0.000}s → {player.Position:0.000}s，耗时 {spaceResumeMs} ms");
 
             // ---------- 4. 暂停态点击时间轴精确 seek ----------
             player.SetPaused(true);
@@ -211,20 +266,21 @@ public partial class MainWindow
             report.AddCheck("拖拽 scrub：松手精确 seek", scrubOk,
                 $"松手目标 {scrubRelease:0.000}s，落点 {player.Position:0.000}s，精确落点耗时 {scrubMs} ms");
 
-            // ---------- 7. 切到 720p 代理：保持位置与暂停状态 ----------
+            // ---------- 7. 切到代理档位（经 ComboBox SelectionChanged 真实控件路径）：保持位置与暂停状态 ----------
             player.SetPaused(true);
             await WaitUntilAsync(() => player.IsPaused, 1500);
             player.SeekExact(3.0);
             await WaitSeekSettledAsync(3.0, 0.35, 5000);
             await WaitUntilAsync(() => player.IsPaused, 1000);
+            SyncPausedUi(true);
             double beforeProxyPos = player.Position;
 
-            int eh = EffectiveProxyHeight(720);
+            int eh = EffectiveProxyHeight(proxyHeight);
             string expectedProxy = ProxyPathFor(eh);
             long seqBeforeProxy = _fileLoadedSeq;
-            var opt720 = _vm.QualityOptions.First(o => o.Key == "720p");
-            SetSelectedQualitySilently("720p");
-            OnQualitySelected(opt720);
+            string proxyKey = $"{proxyHeight}p";
+            var proxyOpt = _vm.QualityOptions.First(o => o.Key == proxyKey);
+            QualityBox.SelectedItem = proxyOpt;
 
             var swProxyWait = Stopwatch.StartNew();
             bool proxyLoaded = false, proxyFailed = false;
@@ -253,13 +309,13 @@ public partial class MainWindow
                 double afterPos = player.Position;
                 report.Metrics["proxy_switch_pos_before_s"] = Math.Round(beforeProxyPos, 3);
                 report.Metrics["proxy_switch_pos_after_s"] = Math.Round(afterPos, 3);
-                report.AddCheck("切到 720p 代理：按需生成并保持播放位置与暂停状态",
+                report.AddCheck($"切到 {proxyHeight}p 代理：按需生成并保持播放位置与暂停状态",
                     settled && pauseRestored && Math.Abs(afterPos - beforeProxyPos) <= 0.5,
-                    $"选择 720p → 生成并切换总耗时 {proxyWaitMs} ms（代理生成 {(_lastProxyGenMs >= 0 ? _lastProxyGenMs + " ms" : "缓存")}）；切换前 {beforeProxyPos:0.000}s（暂停）→ 切换后 {afterPos:0.000}s（pause={player.IsPaused}）");
+                    $"选择 {proxyHeight}p（经 ComboBox）→ 生成并切换总耗时 {proxyWaitMs} ms（代理生成 {(_lastProxyGenMs >= 0 ? _lastProxyGenMs + " ms" : "缓存")}）；切换前 {beforeProxyPos:0.000}s（暂停）→ 切换后 {afterPos:0.000}s（pause={player.IsPaused}）");
             }
             else
             {
-                report.AddCheck("切到 720p 代理：按需生成并保持播放位置与暂停状态", false,
+                report.AddCheck($"切到 {proxyHeight}p 代理：按需生成并保持播放位置与暂停状态", false,
                     proxyFailed ? $"代理生成失败并回退原片：{_vm.StatusText}" : "等待代理切换超时");
             }
 
@@ -278,6 +334,7 @@ public partial class MainWindow
                     report.Errors.Add("代理探测失败：" + ex.Message);
                 }
             }
+            report.Metrics["effective_proxy_height"] = eh;
             report.Metrics["proxy_path"] = expectedProxy;
             report.Metrics["proxy_size_bytes"] = proxySize;
             report.Metrics["proxy_height"] = proxyInfo?.Video?.Height ?? 0;
@@ -287,8 +344,8 @@ public partial class MainWindow
             report.Metrics["proxy_hwdec_current"] = player.HwdecCurrent;
             report.Metrics["proxy_video_codec"] = player.VideoCodec;
 
-            bool proxyFileOk = proxyInfo?.Video is { Height: 720 } pv && pv.Codec == "h264";
-            report.AddCheck("720p 代理文件（H.264 High 720）", proxyFileOk,
+            bool proxyFileOk = proxyInfo?.Video is { } pv && pv.Height == eh && pv.Codec == "h264";
+            report.AddCheck($"{proxyHeight}p 代理文件（H.264 High {eh}）", proxyFileOk,
                 $"高度 {proxyInfo?.Video?.Height}，编码 {proxyInfo?.Video?.Codec}，大小 {MediaProbe.FormatSize(proxySize)}，生成耗时 {(_lastProxyGenMs >= 0 ? _lastProxyGenMs + " ms" : "缓存命中")}");
             bool proxyDurOk = proxyInfo != null && _mediaInfo != null && Math.Abs(proxyInfo.Duration - _mediaInfo.Duration) <= 0.35;
             report.AddCheck("代理与原片时长对齐", proxyDurOk,
@@ -307,13 +364,12 @@ public partial class MainWindow
                     $"1s 内 {q1:0.00}s → {q2:0.00}s，hwdec-current={player.HwdecCurrent}，渲染 {player.VideoWidth}×{player.VideoHeight}，codec={player.VideoCodec}");
             }
 
-            // ---------- 10. 播放中切回原片 ----------
+            // ---------- 10. 播放中切回原片（经 ComboBox） ----------
             double beforeBack = player.Position;
             bool wasPaused = player.IsPaused;
             long seqBeforeBack = _fileLoadedSeq;
             var sourceOpt = _vm.QualityOptions.First(o => o.Key == "source");
-            SetSelectedQualitySilently("source");
-            OnQualitySelected(sourceOpt);
+            QualityBox.SelectedItem = sourceOpt;
             bool backLoaded = await WaitForFileLoadedAsync(seqBeforeBack, 10000, _originalPath);
 
             if (backLoaded)
@@ -410,6 +466,19 @@ public partial class MainWindow
     {
         HandleTimelineScrubStarted(seconds);
         HandleTimelineScrubCompleted(seconds);
+    }
+
+    /// <summary>向窗口投递进程内路由的按键事件（走 OnWindowKeyDown 隧道处理器，不触碰 OS 光标/焦点）。</summary>
+    private void RaiseWindowKey(Key key)
+    {
+        var args = new KeyEventArgs
+        {
+            RoutedEvent = KeyDownEvent,
+            Key = key,
+            KeyModifiers = KeyModifiers.None,
+            Source = this,
+        };
+        RaiseEvent(args);
     }
 
     private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs, int pollMs = 40)

@@ -34,6 +34,7 @@ public sealed class AppConfig
             var created = new AppConfig();
             try
             {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
                 File.WriteAllText(path, JsonSerializer.Serialize(created, JsonOptions));
             }
             catch

@@ -66,6 +66,8 @@ public sealed class MediaTools
         {
             Path.Combine(AppPaths.Root, "runtime", "libmpv", "win-x64", "libmpv-2.dll"),
             Path.Combine(AppPaths.Root, "runtime", "libmpv", "libmpv-2.dll"),
+            Path.Combine(AppPaths.BundleRoot, "runtime", "libmpv", "win-x64", "libmpv-2.dll"),
+            Path.Combine(AppPaths.BundleRoot, "runtime", "libmpv", "libmpv-2.dll"),
             Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll"),
         };
         foreach (var c in candidates)

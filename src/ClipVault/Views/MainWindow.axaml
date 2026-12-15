@@ -9,8 +9,7 @@
         MinWidth="960" MinHeight="620"
         WindowStartupLocation="CenterScreen"
         Background="#0E1014"
-        FontFamily="Microsoft YaHei UI, Segoe UI"
-        KeyDown="OnWindowKeyDown">
+        FontFamily="Microsoft YaHei UI, Segoe UI">
 
   <Grid RowDefinitions="Auto,*,Auto,Auto,Auto">
 

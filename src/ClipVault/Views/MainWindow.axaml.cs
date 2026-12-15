@@ -30,7 +30,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm = new();
     private readonly MediaTools _tools;
     private readonly AppConfig _config;
-    private readonly ProxyService _proxyService;
+    private ProxyService _proxyService;
 
     private MpvPlayer? _player;
     private string? _originalPath;
@@ -62,11 +62,16 @@ public partial class MainWindow : Window
     private string? _startupFile;
     private string? _selfTestVideo;
     private string? _selfTestReportPath;
+    private bool _selfTestProxyFailure;
+    private int _selfTestProxyHeight = 720;
 
     public MainWindow()
     {
         InitializeComponent();
         DataContext = _vm;
+
+        // 播控快捷键走隧道阶段：画质下拉收起时即使 ComboBox 持有焦点也由播控优先处理
+        AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
 
         _tools = AppServices.Tools;
         _config = AppServices.Config;
@@ -110,6 +115,22 @@ public partial class MainWindow : Window
                 _selfTestVideo = a["--selftest=".Length..];
                 continue;
             }
+            if (a == "--selftest-proxy-failure")
+            {
+                _selfTestProxyFailure = true;
+                continue;
+            }
+            if (a == "--selftest-proxy-height" && i + 1 < args.Length && int.TryParse(args[++i], out var proxyHeight))
+            {
+                _selfTestProxyHeight = proxyHeight is 480 or 720 or 1080 ? proxyHeight : 720;
+                continue;
+            }
+            if (a.StartsWith("--selftest-proxy-height=", StringComparison.Ordinal)
+                && int.TryParse(a["--selftest-proxy-height=".Length..], out var proxyHeightEq))
+            {
+                _selfTestProxyHeight = proxyHeightEq is 480 or 720 or 1080 ? proxyHeightEq : 720;
+                continue;
+            }
             if (a.StartsWith("--", StringComparison.Ordinal)) continue;
             if (_startupFile == null && File.Exists(a)) _startupFile = a;
         }
@@ -134,7 +155,9 @@ public partial class MainWindow : Window
         if (_selfTestVideo != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-report.json");
-            _ = RunSelfTestAsync(_selfTestVideo, reportPath);
+            _ = _selfTestProxyFailure
+                ? RunProxyFailureSelfTestAsync(_selfTestVideo, reportPath)
+                : RunSelfTestAsync(_selfTestVideo, reportPath);
         }
         else if (_startupFile != null)
         {
@@ -230,8 +253,7 @@ public partial class MainWindow : Window
         p.PausedChanged += paused => Dispatcher.UIThread.Post(() =>
         {
             if (_closing || !ReferenceEquals(_player, p)) return;
-            _vm.IsPaused = paused;
-            _vm.PlayPauseLabel = paused ? "播放" : "暂停";
+            SyncPausedUi(paused);
         });
         p.HwdecChanged += _ => Dispatcher.UIThread.Post(() =>
         {
@@ -245,6 +267,12 @@ public partial class MainWindow : Window
         {
             if (!_closing && ReferenceEquals(_player, p)) UpdatePlaybackBadge();
         });
+    }
+
+    private void SyncPausedUi(bool paused)
+    {
+        _vm.IsPaused = paused;
+        _vm.PlayPauseLabel = paused ? "播放" : "暂停";
     }
 
     private void UpdatePlaybackBadge()
@@ -439,6 +467,7 @@ public partial class MainWindow : Window
             bool paused = _resumePaused;
             if (pos > 0.01) _player.SeekExact(pos);
             _player.SetPaused(paused);
+            SyncPausedUi(paused);
             _vm.PositionSeconds = pos;
             _vm.StatusText = "";
             UpdatePlaybackBadge();
@@ -451,6 +480,7 @@ public partial class MainWindow : Window
         _vm.HasFile = true;
         _vm.StatusText = "";
         _player.SetPaused(false);
+        SyncPausedUi(false);
         UpdatePlaybackBadge();
 
         // 默认只播原片，不自动生成代理；用户主动选择代理档位时才按需生成
@@ -511,6 +541,7 @@ public partial class MainWindow : Window
         _suppressQualityEvents = true;
         try
         {
+            QualityBox.SelectedItem = opt;
             _vm.SelectedQuality = opt;
         }
         finally
@@ -734,7 +765,11 @@ public partial class MainWindow : Window
         if (_closing || _player == null || !_vm.HasFile) return;
         // 单击任意位置：精确 seek 并开始播放（原本暂停则恢复播放）
         _player.SeekExact(seconds);
-        if (_player.IsPaused || _player.EofReached) _player.SetPaused(false);
+        if (_player.IsPaused || _player.EofReached)
+        {
+            _player.SetPaused(false);
+            SyncPausedUi(false);
+        }
     }
 
     private void HandleTimelineScrubPreview(double seconds)
@@ -764,10 +799,12 @@ public partial class MainWindow : Window
                 _vm.PositionSeconds = 0;
             }
             _player.SetPaused(false);
+            SyncPausedUi(false);
         }
         else
         {
             _player.SetPaused(true);
+            SyncPausedUi(true);
         }
     }
 
@@ -783,7 +820,9 @@ public partial class MainWindow : Window
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (_player == null || !_vm.HasFile) return;
-        if (FocusManager?.GetFocusedElement() is ComboBox) return;
+        // 画质下拉展开时把按键让给下拉列表；收起时即使 ComboBox 持有焦点，播控快捷键也优先
+        if (QualityBox.IsDropDownOpen) return;
+        if (FocusManager?.GetFocusedElement() is TextBox) return;
 
         switch (e.Key)
         {
