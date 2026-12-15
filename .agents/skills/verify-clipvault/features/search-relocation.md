@@ -42,5 +42,5 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
 
 - M2 self-test creates its own temp entries including relocation fixtures with dummy files; it never touches the real `data/library.db`.
 - Relocation uses the persisted `file_size` plus quick content fingerprint; dummy files must have distinct content at matching sizes to test decoys, and `FakeMediaInfo.Size` must be set to the real file length for candidate bucketing.
-- UI folder picker uses `LibraryView.FolderPickerOverride` in tests; the native folder dialog itself is not OS-automated.
+- UI folder picker uses `FakeLibraryWorkspaceUi.OnPickFolder` (the `ILibraryWorkspaceUi.PickFolderAsync` seam) in tests; the native folder dialog itself is not OS-automated.
 - Empty query returns all entries; filtered counts show `匹配 X 条 · 在线 A · 丢失 B`.

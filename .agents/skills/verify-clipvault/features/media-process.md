@@ -43,4 +43,4 @@ Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c
 - `ProxyService`/`ThumbnailService` pre-check that the exe path exists before calling the injected runner; tests pass the real resolved path and let the fake intercept.
 - Error wording changed from `ffmpeg 退出码 X：…` to `ffmpeg 失败（退出码 X）：…` with a uniform 400-character stderr tail; thumbnail errors are wrapped with `缩略图条生成失败：`.
 - `-progress pipe:1 -nostats` is still supplied by callers in their argument lists; the module parses stdout lines (`out_time_us`/`out_time_ms`/`speed`) and reports fractions up to 0.999; callers report final 1 after commit.
-- MediaProbe/ClipProbe JSON parsing remains duplicated (architecture candidate 06, not part of this deepening).
+- MediaProbe/ClipProbe ffprobe JSON parsing is unified through `ProbeSnapshot` / `FfprobeProbe` (`src/ClipVault/Media/ProbeSnapshot.cs`); the media selftest includes one unified-parse check that reads a single ffprobe JSON into both `MediaInfo` and `ClipTechInfo`. Do not describe the two callers as still duplicating parse logic.
