@@ -12,7 +12,7 @@ ClipVault.exe --selftest <video> --selftest-report <report.json>
     [--selftest-proxy-height 480|720|1080] [--selftest-proxy-failure]
 ```
 
-It runs the real UI code paths (`OpenFileAsync`, ComboBox `SelectionChanged` -> `OnQualitySelected`, routed window key events through the tunnel shortcut handler, the timeline handlers, proxy failure fallback) on a real Avalonia window with a real libmpv child HWND, real FFmpeg/FFprobe, real hardware decode, and writes a JSON report plus a process exit code. Default playback scenario = 20 checks; `--selftest-proxy-failure` = 6 checks; `--selftest-library <video>` = 20 checks (uses an isolated temporary database, never the real library). GUI-only states (startup, empty window, layout) are proven with window screenshots. Do not inject synthetic OS keyboard/mouse input into the shared desktop and do not move the cursor; the helper never does.
+It runs the real UI code paths (`OpenFileAsync`, ComboBox `SelectionChanged` -> `OnQualitySelected`, routed window key events through the tunnel shortcut handler, the timeline handlers, proxy failure fallback) on a real Avalonia window with a real libmpv child HWND, real FFmpeg/FFprobe, real hardware decode, and writes a JSON report plus a process exit code. Default playback scenario = 20 checks; `--selftest-proxy-failure` = 6 checks; `--selftest-library <video>` = 20 checks; `--selftest-m2 <video>` = 22 checks (both use isolated temporary databases, never the real library). GUI-only states (startup, empty window, layout) are proven with window screenshots. Do not inject synthetic OS keyboard/mouse input into the shared desktop and do not move the cursor; the helper never does.
 
 ## Launch
 
@@ -50,7 +50,7 @@ python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command> ..
 | Command | What it does |
 |---|---|
 | `doctor [--target dev\|dist] [--root <dir>]` | read-only health check |
-| `selftest --video <clip> --name <label> [--target dev\|dist] [--root <dir>] [--proxy-height 480\|720\|1080] [--scenario default\|proxy-failure\|library]` | runs the exe `--selftest` / `--selftest-library` with `--selftest-report <artifact>/report.json`; archives stdout, stderr, exit code, report, and the log lines appended during the run; exits 0 only if exit code is 0 and the report passed. Default proxy tier 720; `--scenario proxy-failure` runs the fallback scenario; `--scenario library` runs the 20-check SQLite media library scenario |
+| `selftest --video <clip> --name <label> [--target dev\|dist] [--root <dir>] [--proxy-height 480\|720\|1080] [--scenario default\|proxy-failure\|library\|m2]` | runs the exe `--selftest` / `--selftest-library` / `--selftest-m2` with `--selftest-report <artifact>/report.json`; archives stdout, stderr, exit code, report, and the log lines appended during the run; exits 0 only if exit code is 0 and the report passed. Default proxy tier 720; `--scenario proxy-failure` runs the fallback scenario; `--scenario library` runs the 20-check SQLite media library scenario; `--scenario m2` runs the 22-check search/filter/relocation scenario |
 | `launch [--video <clip>] [--target dev\|dist] [--root <dir>]` | starts the GUI detached with an optional startup video; waits ready; records pid/hwnd/root in `.artifacts/verify-clipvault/state.json` |
 | `screenshot --out <png>` | PrintWindow (`PW_RENDERFULLCONTENT`, flag 2) capture of the recorded window; writes `<png>.log.txt` from the recorded root |
 | `status` | shows recorded PID, liveness, window title |
@@ -114,3 +114,4 @@ Proof standards:
 - `features/proxy-quality.md` — default original with no auto proxy, on-demand 720p/1080p/480p proxy generation via ComboBox path, state preservation, proxy file and duration checks, failure fallback.
 - `features/portable-package.md` — green `dist/ClipVault` layout, bundled tools, packaged selftest and GUI capture, `pack` rebuild, isolated root with bundled tools.
 - `features/library.md` — M1 media library: create/open SQLite library, ingest with FFprobe backfill, edit metadata, dedupe by path/fingerprint, delete cascade, open in player or system player.
+- `features/search-relocation.md` — M2 multi-condition search/filter, pagination, UI filter bar, missing-file tracking, historical-directory and selected-directory relocation by size + content fingerprint.

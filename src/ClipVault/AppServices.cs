@@ -35,6 +35,9 @@ public static class AppServices
         {
             Library.Initialize();
             LibraryError = "";
+            // 应用启动时检查所有原片路径，丢失即标记
+            int missing = Library.RefreshFileStatuses();
+            if (missing > 0) DiagLog.Write($"library startup: marked {missing} missing");
         }
         catch (Exception ex)
         {

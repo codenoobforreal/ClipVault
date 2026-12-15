@@ -4,6 +4,8 @@ using ClipVault.Library;
 
 namespace ClipVault.ViewModels;
 
+public sealed record FilterOption(string Key, string Label);
+
 public sealed class LibraryViewModel : ObservableObject
 {
     private LibraryEntry? _selectedEntry;
@@ -15,8 +17,70 @@ public sealed class LibraryViewModel : ObservableObject
     private string _statusText = "";
     private string _detailMessage = "";
     private string _countText = "";
+    private string _emptyHintText = "媒体库为空。点击「入库视频…」选择本地视频，或把视频拖入播放器窗口，即可自动入库并回填技术参数。";
     private bool _isBusy;
     private bool _hasChanges;
+    private bool _hasMore;
+
+    // 筛选条件
+    private string _filterKeyword = "";
+    private string _filterCode = "";
+    private string _filterActor = "";
+    private string _filterDirector = "";
+    private string _filterCategory = "";
+    private string _filterMinDuration = "";
+    private string _filterMaxDuration = "";
+    private FilterOption? _selectedResolution;
+    private FilterOption? _selectedVideoCodec;
+    private FilterOption? _selectedAudioCodec;
+    private FilterOption? _selectedFileStatus;
+
+    public IReadOnlyList<FilterOption> ResolutionOptions { get; }
+    public IReadOnlyList<FilterOption> VideoCodecOptions { get; }
+    public IReadOnlyList<FilterOption> AudioCodecOptions { get; }
+    public IReadOnlyList<FilterOption> FileStatusOptions { get; }
+
+    public LibraryViewModel()
+    {
+        ResolutionOptions = new List<FilterOption>
+        {
+            new("", "全部"),
+            new("4k", "4K（≥3840×2160）"),
+            new("1080p", "1080p 及以上"),
+            new("720p", "720p 及以上"),
+            new("sd", "低于 720p"),
+        };
+        VideoCodecOptions = new List<FilterOption>
+        {
+            new("", "全部"),
+            new("h264", "H.264"),
+            new("hevc", "HEVC"),
+            new("av1", "AV1"),
+            new("vp9", "VP9"),
+            new("mpeg4", "MPEG-4"),
+        };
+        AudioCodecOptions = new List<FilterOption>
+        {
+            new("", "全部"),
+            new("aac", "AAC"),
+            new("ac3", "AC3"),
+            new("eac3", "E-AC3"),
+            new("flac", "FLAC"),
+            new("opus", "Opus"),
+            new("mp3", "MP3"),
+            new("none", "无音频"),
+        };
+        FileStatusOptions = new List<FilterOption>
+        {
+            new("", "全部"),
+            new("online", "在线"),
+            new("missing", "丢失"),
+        };
+        _selectedResolution = ResolutionOptions[0];
+        _selectedVideoCodec = VideoCodecOptions[0];
+        _selectedAudioCodec = AudioCodecOptions[0];
+        _selectedFileStatus = FileStatusOptions[0];
+    }
 
     public ObservableCollection<LibraryEntry> Entries { get; } = new();
 
@@ -29,6 +93,7 @@ public sealed class LibraryViewModel : ObservableObject
             {
                 LoadDetailFromSelection();
                 OnPropertyChanged(nameof(HasSelection));
+                OnPropertyChanged(nameof(HasNoSelection));
             }
         }
     }
@@ -36,11 +101,93 @@ public sealed class LibraryViewModel : ObservableObject
     public bool HasSelection => _selectedEntry != null;
     public bool HasNoSelection => _selectedEntry == null;
 
+    public bool HasMore
+    {
+        get => _hasMore;
+        set => Set(ref _hasMore, value);
+    }
+
     public string EditCode { get => _editCode; set { if (Set(ref _editCode, value)) MarkDirty(); } }
     public string EditTitle { get => _editTitle; set { if (Set(ref _editTitle, value)) MarkDirty(); } }
     public string EditActors { get => _editActors; set { if (Set(ref _editActors, value)) MarkDirty(); } }
     public string EditDirectors { get => _editDirectors; set { if (Set(ref _editDirectors, value)) MarkDirty(); } }
     public string EditCategories { get => _editCategories; set { if (Set(ref _editCategories, value)) MarkDirty(); } }
+
+    // ---------------------------------------------------------------- 筛选绑定
+
+    public string FilterKeyword { get => _filterKeyword; set => Set(ref _filterKeyword, value); }
+    public string FilterCode { get => _filterCode; set => Set(ref _filterCode, value); }
+    public string FilterActor { get => _filterActor; set => Set(ref _filterActor, value); }
+    public string FilterDirector { get => _filterDirector; set => Set(ref _filterDirector, value); }
+    public string FilterCategory { get => _filterCategory; set => Set(ref _filterCategory, value); }
+    public string FilterMinDuration { get => _filterMinDuration; set => Set(ref _filterMinDuration, value); }
+    public string FilterMaxDuration { get => _filterMaxDuration; set => Set(ref _filterMaxDuration, value); }
+
+    public FilterOption? SelectedResolution { get => _selectedResolution; set => Set(ref _selectedResolution, value); }
+    public FilterOption? SelectedVideoCodec { get => _selectedVideoCodec; set => Set(ref _selectedVideoCodec, value); }
+    public FilterOption? SelectedAudioCodec { get => _selectedAudioCodec; set => Set(ref _selectedAudioCodec, value); }
+    public FilterOption? SelectedFileStatus { get => _selectedFileStatus; set => Set(ref _selectedFileStatus, value); }
+
+    /// <summary>把界面筛选字段转换成查询；时长输入非法时返回 false 并给出错误。</summary>
+    public bool TryBuildQuery(out EntryQuery query, out string? error)
+    {
+        query = new EntryQuery
+        {
+            Keyword = FilterKeyword ?? "",
+            Code = FilterCode ?? "",
+            Actor = FilterActor ?? "",
+            Director = FilterDirector ?? "",
+            Category = FilterCategory ?? "",
+            Resolution = SelectedResolution?.Key ?? "",
+            VideoCodec = SelectedVideoCodec?.Key ?? "",
+            AudioCodec = SelectedAudioCodec?.Key ?? "",
+            FileStatus = SelectedFileStatus?.Key ?? "",
+        };
+        error = null;
+
+        double? min = null, max = null;
+        if (!string.IsNullOrWhiteSpace(FilterMinDuration))
+        {
+            if (!double.TryParse(FilterMinDuration.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) || v < 0)
+            {
+                error = "时长下限需为非负数字（秒）";
+                return false;
+            }
+            min = v;
+        }
+        if (!string.IsNullOrWhiteSpace(FilterMaxDuration))
+        {
+            if (!double.TryParse(FilterMaxDuration.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) || v < 0)
+            {
+                error = "时长上限需为非负数字（秒）";
+                return false;
+            }
+            max = v;
+        }
+        if (min != null && max != null && min > max)
+        {
+            error = "时长下限不能大于上限";
+            return false;
+        }
+        query.MinDuration = min;
+        query.MaxDuration = max;
+        return true;
+    }
+
+    public void ResetFilters()
+    {
+        FilterKeyword = "";
+        FilterCode = "";
+        FilterActor = "";
+        FilterDirector = "";
+        FilterCategory = "";
+        FilterMinDuration = "";
+        FilterMaxDuration = "";
+        SelectedResolution = ResolutionOptions[0];
+        SelectedVideoCodec = VideoCodecOptions[0];
+        SelectedAudioCodec = AudioCodecOptions[0];
+        SelectedFileStatus = FileStatusOptions[0];
+    }
 
     public bool HasChanges
     {
@@ -71,6 +218,12 @@ public sealed class LibraryViewModel : ObservableObject
         set => Set(ref _countText, value);
     }
 
+    public string EmptyHintText
+    {
+        get => _emptyHintText;
+        set => Set(ref _emptyHintText, value);
+    }
+
     public bool IsBusy
     {
         get => _isBusy;
@@ -79,7 +232,7 @@ public sealed class LibraryViewModel : ObservableObject
 
     private bool _suppressDirty;
 
-    public void LoadEntries(IEnumerable<LibraryEntry> entries, long? selectId)
+    public void LoadEntries(IEnumerable<LibraryEntry> entries, long? selectId, bool hasMore = false)
     {
         var list = entries.ToList();
         _suppressDirty = true;
@@ -87,7 +240,7 @@ public sealed class LibraryViewModel : ObservableObject
         {
             Entries.Clear();
             foreach (var e in list) Entries.Add(e);
-            CountText = $"共 {list.Count} 条条目";
+            HasMore = hasMore;
             LibraryEntry? selected = null;
             if (selectId is long id) selected = list.FirstOrDefault(e => e.Id == id);
             selected ??= _selectedEntry != null ? list.FirstOrDefault(e => e.Id == _selectedEntry.Id) : null;
@@ -102,6 +255,13 @@ public sealed class LibraryViewModel : ObservableObject
         {
             _suppressDirty = false;
         }
+    }
+
+    /// <summary>分页追加：保留当前选中项。</summary>
+    public void AppendEntries(IEnumerable<LibraryEntry> entries, bool hasMore)
+    {
+        foreach (var e in entries) Entries.Add(e);
+        HasMore = hasMore;
     }
 
     private void LoadDetailFromSelection()
@@ -125,15 +285,7 @@ public sealed class LibraryViewModel : ObservableObject
         if (e == null)
         {
             EditCode = ""; EditTitle = ""; EditActors = ""; EditDirectors = ""; EditCategories = "";
-            OnPropertyChanged(nameof(FilePath));
-            OnPropertyChanged(nameof(StatusTextDetail));
-            OnPropertyChanged(nameof(TechnicalSummary));
-            OnPropertyChanged(nameof(Fingerprint));
-            OnPropertyChanged(nameof(CreatedAtText));
-            OnPropertyChanged(nameof(UpdatedAtText));
-            OnPropertyChanged(nameof(FileModifiedText));
-            OnPropertyChanged(nameof(PeopleSummary));
-            OnPropertyChanged(nameof(IsOnline));
+            RaiseDetailReadProps();
             return;
         }
         EditCode = e.Code;
@@ -141,6 +293,11 @@ public sealed class LibraryViewModel : ObservableObject
         EditActors = string.Join("、", e.Actors);
         EditDirectors = string.Join("、", e.Directors);
         EditCategories = string.Join("、", e.Categories);
+        RaiseDetailReadProps();
+    }
+
+    private void RaiseDetailReadProps()
+    {
         OnPropertyChanged(nameof(FilePath));
         OnPropertyChanged(nameof(StatusTextDetail));
         OnPropertyChanged(nameof(TechnicalSummary));
@@ -159,6 +316,8 @@ public sealed class LibraryViewModel : ObservableObject
         LoadDetailFromSelection();
     }
 
+    public void RaiseDetailReadProps2() => RaiseDetailReadProps();
+
     private void MarkDirty()
     {
         if (_suppressDirty) return;
@@ -176,19 +335,6 @@ public sealed class LibraryViewModel : ObservableObject
     public string FileModifiedText => FormatLocal(_selectedEntry?.FileModifiedUtc);
     public string PeopleSummary => _selectedEntry?.PeopleSummary ?? "";
     public bool IsOnline => _selectedEntry?.IsOnline ?? false;
-
-    public void RaiseDetailReadProps()
-    {
-        OnPropertyChanged(nameof(FilePath));
-        OnPropertyChanged(nameof(StatusTextDetail));
-        OnPropertyChanged(nameof(TechnicalSummary));
-        OnPropertyChanged(nameof(Fingerprint));
-        OnPropertyChanged(nameof(CreatedAtText));
-        OnPropertyChanged(nameof(UpdatedAtText));
-        OnPropertyChanged(nameof(FileModifiedText));
-        OnPropertyChanged(nameof(PeopleSummary));
-        OnPropertyChanged(nameof(IsOnline));
-    }
 
     private static string FormatLocal(string? iso)
     {

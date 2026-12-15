@@ -616,6 +616,8 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     log_offset = _log_size(target)
     if args.scenario == "library":
         argv = [str(target.exe), "--selftest-library", str(video), "--selftest-report", str(report)]
+    elif args.scenario == "m2":
+        argv = [str(target.exe), "--selftest-m2", str(video), "--selftest-report", str(report)]
     else:
         argv = [str(target.exe), "--selftest", str(video), "--selftest-report", str(report)]
         if args.scenario == "proxy-failure":
@@ -855,7 +857,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--video", required=True, help="video clip, e.g. testdata/clip_4k_h264.mp4")
     sp.add_argument("--name", required=True, help="evidence folder name under .artifacts/verify-clipvault/")
     sp.add_argument("--proxy-height", type=int, choices=[480, 720, 1080], default=720, help="proxy tier exercised by the selftest (default 720)")
-    sp.add_argument("--scenario", choices=["default", "proxy-failure", "library"], default="default", help="selftest scenario (default, proxy-failure fallback check, or library CRUD check)")
+    sp.add_argument("--scenario", choices=["default", "proxy-failure", "library", "m2"], default="default", help="selftest scenario (default, proxy-failure fallback check, library CRUD check, or m2 search/relocation check)")
     add_target(sp)
     sp.set_defaults(func=cmd_selftest)
 

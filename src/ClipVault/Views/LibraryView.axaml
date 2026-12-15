@@ -23,56 +23,158 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,*,Auto">
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
 
     <!-- 工具栏 -->
     <Border Grid.Row="0" Background="#141821" BorderBrush="#232A36" BorderThickness="0,0,0,1" Padding="14,10">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
         <Button Grid.Column="0" Classes="accent" Content="入库视频…" Padding="18,7" CornerRadius="6"
                 Click="OnIngestClick" />
         <Button Grid.Column="1" Content="刷新" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
                 Click="OnRefreshClick" />
-        <Button Grid.Column="2" Content="播放器" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
+        <Button Grid.Column="2" x:Name="RelocateHistoryButton" Content="重定位历史目录" Padding="14,7" CornerRadius="6"
+                Margin="10,0,0,0" Click="OnRelocateHistoryClick" />
+        <Button Grid.Column="3" x:Name="RelocateDirectoryButton" Content="重定位目录…" Padding="14,7" CornerRadius="6"
+                Margin="10,0,0,0" Click="OnRelocateDirectoryClick" />
+        <Button Grid.Column="4" Content="播放器" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
                 Click="OnBackToPlayerClick" />
-        <TextBlock Grid.Column="4" Text="{Binding CountText}" Foreground="#9AA4B2" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="6" x:Name="CountTextBlock" Text="{Binding CountText}" Foreground="#9AA4B2" VerticalAlignment="Center" />
       </Grid>
     </Border>
 
+    <!-- 多条件筛选 -->
+    <Border Grid.Row="1" Background="#10141B" BorderBrush="#1E2430" BorderThickness="0,0,0,1" Padding="14,8">
+      <WrapPanel Orientation="Horizontal">
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="关键词" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <TextBox x:Name="FilterKeywordBox" Classes="field" Width="210" Height="30"
+                   Text="{Binding FilterKeyword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                   Watermark="编号/标题/人员/类别" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="编号" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <TextBox x:Name="FilterCodeBox" Classes="field" Width="105" Height="30"
+                   Text="{Binding FilterCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="演员" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <TextBox x:Name="FilterActorBox" Classes="field" Width="105" Height="30"
+                   Text="{Binding FilterActor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="导演" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <TextBox x:Name="FilterDirectorBox" Classes="field" Width="105" Height="30"
+                   Text="{Binding FilterDirector, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="类别" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <TextBox x:Name="FilterCategoryBox" Classes="field" Width="105" Height="30"
+                   Text="{Binding FilterCategory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="时长≥" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <TextBox x:Name="FilterMinDurationBox" Classes="field" Width="60" Height="30"
+                   Text="{Binding FilterMinDuration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Watermark="秒" />
+          <TextBlock Text="≤" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <TextBox x:Name="FilterMaxDurationBox" Classes="field" Width="60" Height="30"
+                   Text="{Binding FilterMaxDuration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Watermark="秒" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="分辨率" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <ComboBox x:Name="FilterResolutionBox" Width="165" Height="30"
+                    ItemsSource="{Binding ResolutionOptions}"
+                    SelectedItem="{Binding SelectedResolution, Mode=TwoWay}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:FilterOption">
+                <TextBlock Text="{Binding Label}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="视频编码" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <ComboBox x:Name="FilterVideoCodecBox" Width="105" Height="30"
+                    ItemsSource="{Binding VideoCodecOptions}"
+                    SelectedItem="{Binding SelectedVideoCodec, Mode=TwoWay}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:FilterOption">
+                <TextBlock Text="{Binding Label}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="音频编码" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <ComboBox x:Name="FilterAudioCodecBox" Width="95" Height="30"
+                    ItemsSource="{Binding AudioCodecOptions}"
+                    SelectedItem="{Binding SelectedAudioCodec, Mode=TwoWay}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:FilterOption">
+                <TextBlock Text="{Binding Label}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+          <TextBlock Text="状态" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+          <ComboBox x:Name="FilterFileStatusBox" Width="85" Height="30"
+                    ItemsSource="{Binding FileStatusOptions}"
+                    SelectedItem="{Binding SelectedFileStatus, Mode=TwoWay}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:FilterOption">
+                <TextBlock Text="{Binding Label}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,3,0,3">
+          <Button x:Name="SearchButton" Classes="accent" Content="搜索" Padding="16,5" CornerRadius="6"
+                  Click="OnSearchClick" />
+          <Button x:Name="ResetFilterButton" Content="重置" Padding="14,5" CornerRadius="6"
+                  Click="OnResetFilterClick" />
+        </StackPanel>
+      </WrapPanel>
+    </Border>
+
     <!-- 列表 + 详情 -->
-    <Grid Grid.Row="1" ColumnDefinitions="380,*" Margin="14,12,14,8">
+    <Grid Grid.Row="2" ColumnDefinitions="380,*" Margin="14,12,14,8">
 
       <!-- 条目列表 -->
       <Border Grid.Column="0" Background="#12151C" BorderBrush="#232A36" BorderThickness="1" CornerRadius="8">
-        <ListBox x:Name="EntryList" ItemsSource="{Binding Entries}"
-                 SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
-                 Background="Transparent" BorderThickness="0" Padding="6">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="lib:LibraryEntry">
-              <Border Padding="10,8" CornerRadius="6" Background="#151A23">
-                <StackPanel Spacing="4">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0" Text="{Binding CodeDisplay}" FontWeight="SemiBold"
-                               Foreground="#E6EAF0" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11"
-                               Classes.missing="{Binding !IsOnline}" Foreground="#7BC96F" />
-                  </Grid>
-                  <TextBlock Text="{Binding TitleDisplay}" Foreground="#C7D0DD" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Text="{Binding ListSummary}" FontSize="11" Foreground="#8B94A3"
-                             TextTrimming="CharacterEllipsis" />
-                  <TextBlock Text="{Binding PeopleSummary}" FontSize="11" Foreground="#7F8A9B"
-                             TextTrimming="CharacterEllipsis" IsVisible="{Binding PeopleSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                </StackPanel>
-              </Border>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
+        <Grid RowDefinitions="*,Auto">
+          <ListBox Grid.Row="0" x:Name="EntryList" ItemsSource="{Binding Entries}"
+                   SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
+                   Background="Transparent" BorderThickness="0" Padding="6">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="lib:LibraryEntry">
+                <Border Padding="10,8" CornerRadius="6" Background="#151A23">
+                  <StackPanel Spacing="4">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Grid.Column="0" Text="{Binding CodeDisplay}" FontWeight="SemiBold"
+                                 Foreground="#E6EAF0" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11"
+                                 Classes.missing="{Binding !IsOnline}" Foreground="#7BC96F" />
+                    </Grid>
+                    <TextBlock Text="{Binding TitleDisplay}" Foreground="#C7D0DD" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding ListSummary}" FontSize="11" Foreground="#8B94A3"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding PeopleSummary}" FontSize="11" Foreground="#7F8A9B"
+                               TextTrimming="CharacterEllipsis" IsVisible="{Binding PeopleSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <Button Grid.Row="1" x:Name="LoadMoreButton" Content="加载更多" Margin="10,6,10,10" Padding="12,5"
+                  CornerRadius="6" IsVisible="{Binding HasMore}" Click="OnLoadMoreClick" />
+        </Grid>
       </Border>
 
       <!-- 详情与录入 -->
       <Border Grid.Column="1" Background="#12151C" BorderBrush="#232A36" BorderThickness="1" CornerRadius="8"
               Margin="10,0,0,0" Padding="18,14">
         <Grid>
-          <TextBlock Text="媒体库为空。点击「入库视频…」选择本地视频，或把视频拖入播放器窗口，即可自动入库并回填技术参数。"
+          <TextBlock x:Name="EmptyHintTextBlock" Text="{Binding EmptyHintText}"
                      Foreground="#8B94A3" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center"
                      MaxWidth="420" TextAlignment="Center" IsVisible="{Binding HasNoSelection}" />
 
@@ -166,7 +268,7 @@
     </Grid>
 
     <!-- 状态栏 -->
-    <Border Grid.Row="2" Background="#0B0D12" BorderBrush="#1E2430" BorderThickness="0,1,0,0" Padding="14,6">
+    <Border Grid.Row="3" Background="#0B0D12" BorderBrush="#1E2430" BorderThickness="0,1,0,0" Padding="14,6">
       <TextBlock x:Name="StatusBarText" Text="{Binding StatusText}" Foreground="#8B94A3" FontSize="12"
                  TextTrimming="CharacterEllipsis" />
     </Border>
