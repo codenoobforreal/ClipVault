@@ -8,6 +8,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using ClipVault.Editing;
 using ClipVault.Media;
+using ClipVault.Verification;
 
 namespace ClipVault.Views;
 

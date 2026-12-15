@@ -6,7 +6,8 @@ namespace ClipVault.Views;
 public partial class ConfirmDialog : Window
 {
     /// <summary>自测钩子：对话框打开后触发，用于在真实对话框窗口上观察文本并点击按钮。</summary>
-    public static Action<ConfirmDialog>? OpenedHook { get; set; }
+    /// <summary>同程序集自测观察对话框文案并驱动取消/确认；生产为 null。</summary>
+    internal static Action<ConfirmDialog>? OpenedHook { get; set; }
 
     public ConfirmDialog()
     {

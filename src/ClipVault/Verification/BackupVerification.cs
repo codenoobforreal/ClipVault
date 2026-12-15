@@ -1,32 +1,30 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using ClipVault.Backup;
 using ClipVault.Library;
 using ClipVault.Media;
+using ClipVault.ViewModels;
 using Microsoft.Data.Sqlite;
 
-namespace ClipVault.Views;
+namespace ClipVault.Verification;
 
 /// <summary>
-/// M3 自测：.mblib 导出（manifest.json + library.json）、重建导入（空库/清空非空库）、
+/// M3 流程验证（无窗口）：.mblib 导出（manifest.json + library.json）、重建导入（空库/清空非空库）、
 /// 合并导入（编号/指纹去重与元数据并集）、坏包校验、缺失标记、导入时目标目录自动重绑定，
-/// 以及媒体库界面的导出/导入/确认对话框入口。使用独立临时数据库与目录。
+/// 以及工作台导出/导入/确认对话框流程。使用独立临时数据库与目录。
 /// </summary>
-public partial class MainWindow
+internal sealed class BackupVerification
 {
-    private async Task RunM3SelfTestAsync(string videoPath, string reportPath)
+    private readonly MediaTools _tools;
+    public BackupVerification(MediaTools tools) => _tools = tools;
+
+    public async Task<SelfTestReport> RunAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
         report.Metrics["selftest_mode"] = "m3";
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
-        int exitCode = 1;
 
         string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m3-{Guid.NewGuid():N}");
         string sourceMediaDir = Path.Combine(tempDir, "source-media");
@@ -54,9 +52,9 @@ public partial class MainWindow
                 LibraryStore.ParseNameList("测试、备份"));
 
             string bFile = Path.Combine(sourceMediaDir, "b.mp4");
-            byte[] bBytes = MakeBytes(24000, 21);
+            byte[] bBytes = SelfTestSupport.MakeBytes(24000, 21);
             await File.WriteAllBytesAsync(bFile, bBytes);
-            var bInfo = FakeMediaInfo(120, 1920, 1080, "hevc", "Main", "yuv420p", "aac", 48000, 2, 6_000_000);
+            var bInfo = SelfTestSupport.FakeMediaInfo(120, 1920, 1080, "hevc", "Main", "yuv420p", "aac", 48000, 2, 6_000_000);
             bInfo.Size = bBytes.Length;
             string fpB = await Task.Run(() => Fingerprint.ComputeQuick(bFile));
             var ingestB = source.Ingest(bFile, bInfo, fpB);
@@ -136,8 +134,8 @@ public partial class MainWindow
             var replaceStore = new LibraryStore(Path.Combine(tempDir, "replace-nonempty.db"));
             replaceStore.Initialize();
             string xFile = Path.Combine(tempDir, "x-old.mp4");
-            await File.WriteAllBytesAsync(xFile, MakeBytes(12000, 5));
-            var xInfo = FakeMediaInfo(5, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 800_000);
+            await File.WriteAllBytesAsync(xFile, SelfTestSupport.MakeBytes(12000, 5));
+            var xInfo = SelfTestSupport.FakeMediaInfo(5, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 800_000);
             xInfo.Size = 12000;
             var xIngest = replaceStore.Ingest(xFile, xInfo, Fingerprint.ComputeQuick(xFile));
             replaceStore.UpdateMetadata(xIngest.EntryId, "X-OLD-001", "旧条目",
@@ -146,18 +144,18 @@ public partial class MainWindow
             bool replaceOk = sumReplace.ReplacedCleared == 1 && sumReplace.Created == 2 && sumReplace.Merged == 0
                 && replaceStore.CountEntries() == 2
                 && replaceStore.Search(new EntryQuery { Keyword = "旧条目" }).TotalCount == 0
-                && Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'") == 0
-                && Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'") == 0
-                && Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM entries_fts WHERE entries_fts MATCH '备份'") == 2;
+                && SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'") == 0
+                && SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'") == 0
+                && SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM entries_fts WHERE entries_fts MATCH '备份'") == 2;
             report.AddCheck("重建导入覆盖非空库：清空旧条目并清理旧人员/类别/FTS", replaceOk,
-                $"已清空旧条目 {sumReplace.ReplacedCleared} 条，新增 {sumReplace.Created} 条；导入后条目={replaceStore.CountEntries()}；旧人员={Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'")}，旧类别={Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'")}");
+                $"已清空旧条目 {sumReplace.ReplacedCleared} 条，新增 {sumReplace.Created} 条；导入后条目={replaceStore.CountEntries()}；旧人员={SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'")}，旧类别={SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'")}");
 
             // ---------- 合并导入：编号匹配 + 指纹匹配 + 元数据并集 ----------
             var mergeStore = new LibraryStore(Path.Combine(tempDir, "merge.db"));
             mergeStore.Initialize();
             string keepFile = Path.Combine(tempDir, "keep.mp4");
-            await File.WriteAllBytesAsync(keepFile, MakeBytes(13000, 6));
-            var keepInfo = FakeMediaInfo(8, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 900_000);
+            await File.WriteAllBytesAsync(keepFile, SelfTestSupport.MakeBytes(13000, 6));
+            var keepInfo = SelfTestSupport.FakeMediaInfo(8, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 900_000);
             keepInfo.Size = 13000;
             var keepIngest = mergeStore.Ingest(keepFile, keepInfo, Fingerprint.ComputeQuick(keepFile));
             mergeStore.UpdateMetadata(keepIngest.EntryId, "X-KEEP-001", "保留条目",
@@ -261,7 +259,7 @@ public partial class MainWindow
 
             // ---------- 界面导出备份 ----------
             var m3Ui = new FakeLibraryWorkspaceUi();
-            var ws = NewLibraryWorkspace(m3Ui);
+            var ws = new LibraryWorkspace(m3Ui, _tools.FfprobePath);
             ws.PageSize = 200;
             ws.UseStore(source);
             var vm = ws.ViewModel;
@@ -378,17 +376,6 @@ public partial class MainWindow
         {
             try
             {
-                ConfirmDialog.OpenedHook = null;
-                LibraryView.Workspace.PageSize = 200;
-                LibraryView.Workspace.UseStore(AppServices.Library);
-                ShowPlayerView();
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("m3 selftest restore ui failed: " + ex.Message);
-            }
-            try
-            {
                 SqliteConnection.ClearAllPools();
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
             }
@@ -399,28 +386,9 @@ public partial class MainWindow
 
             total.Stop();
             report.TotalMs = total.ElapsedMilliseconds;
-            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                });
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
-                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
-            }
-            int passed = report.Checks.Count(c => c.Passed);
-            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
-            Console.Out.Flush();
-            exitCode = report.Passed ? 0 : 1;
+            SelfTestSupport.FinalizeAndWrite(report, reportPath);
         }
 
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+        return report;
     }
 }

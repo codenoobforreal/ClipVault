@@ -23,10 +23,10 @@ public partial class MainWindow
     private int _editGeneration;
 
     /// <summary>自测可替换剪辑导出路径选择器来源；生产为空时使用 Avalonia 原生保存文件选择器。</summary>
-    public Func<Task<string?>>? EditExportPathOverride { get; set; }
+    private Func<Task<string?>>? EditExportPathOverride { get; set; }
 
     /// <summary>自测可替换系统播放器启动器，仅用于观察自动兜底是否触发。</summary>
-    public Action<string>? SystemOpenLauncherOverride { get; set; }
+    private Action<string>? SystemOpenLauncherOverride { get; set; }
 
     /// <summary>最近一次剪辑导出结果（自测观察用）。</summary>
     public MergeResult? LastMergeResult => _edit.LastMergeResult;
@@ -224,7 +224,7 @@ public partial class MainWindow
     /// libmpv 应用内播放失败时的兜底：用系统默认播放器打开原片。返回是否成功启动。
     /// launcher/started 仅在自测中注入以观察进程边界；pathOverride 便于自测缺失路径分支。
     /// </summary>
-    public bool TrySystemFallback(string reason, Action<string>? launcher = null, Action<Process>? started = null, string? pathOverride = null)
+    private bool TrySystemFallback(string reason, Action<string>? launcher = null, Action<Process>? started = null, string? pathOverride = null)
     {
         var path = pathOverride ?? _source.OriginalPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))

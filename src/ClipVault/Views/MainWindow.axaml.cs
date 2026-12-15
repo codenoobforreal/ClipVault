@@ -24,11 +24,11 @@ public partial class MainWindow : Window
     private long? _currentEntryId;
     private readonly PlaybackSourceMachine _source;
 
-    /// <summary>自测可替换播放器文件选择器来源；生产为空时使用 Avalonia 原生文件选择器。</summary>
-    public Func<Task<string?>>? PlayerFilePickerOverride { get; set; }
+    /// <summary>同程序集自测可替换播放器文件选择器来源；生产为空时使用 Avalonia 原生文件选择器。</summary>
+    private Func<Task<string?>>? PlayerFilePickerOverride { get; set; }
 
-    /// <summary>最近一次通过「系统播放器打开」启动的进程（自测观察与清理用）。</summary>
-    public Process? LastSystemPlayerProcess { get; private set; }
+    /// <summary>最近一次通过「系统播放器打开」启动的进程（同程序集自测观察与清理用）。</summary>
+    private Process? LastSystemPlayerProcess { get; set; }
 
     private MpvPlayer? _player;
     private MediaInfo? _mediaInfo;

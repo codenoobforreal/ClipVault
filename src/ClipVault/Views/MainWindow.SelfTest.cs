@@ -7,37 +7,9 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Threading;
 using ClipVault.Media;
+using ClipVault.Verification;
 
 namespace ClipVault.Views;
-
-public sealed class SelfTestCheck
-{
-    public string Name { get; set; } = "";
-    public bool Passed { get; set; }
-    public string Detail { get; set; } = "";
-}
-
-public sealed class SelfTestReport
-{
-    public string Timestamp { get; set; } = DateTimeOffset.Now.ToString("o");
-    public string App { get; set; } = "ClipVault 0.1.0 (M0)";
-    public string VideoPath { get; set; } = "";
-    public string LibmpvPath { get; set; } = "";
-    public string MpvApiVersion { get; set; } = "";
-    public bool Passed { get; set; }
-    public long TotalMs { get; set; }
-    public List<SelfTestCheck> Checks { get; set; } = new();
-    public Dictionary<string, object?> Metrics { get; set; } = new();
-    public List<string> Errors { get; set; } = new();
-    public List<string> RelevantMpvLogs { get; set; } = new();
-
-    public void AddCheck(string name, bool passed, string detail)
-    {
-        Checks.Add(new SelfTestCheck { Name = name, Passed = passed, Detail = detail });
-        Console.WriteLine($"[SELFTEST] {(passed ? "PASS" : "FAIL")} | {name} | {detail}");
-        DiagLog.Write($"selftest {(passed ? "PASS" : "FAIL")} | {name} | {detail}");
-    }
-}
 
 /// <summary>
 /// M0 端到端自测：驱动与真实 UI 完全相同的代码路径（OpenFileAsync / 时间轴处理器 / 画质档位切换），
@@ -45,6 +17,39 @@ public sealed class SelfTestReport
 /// </summary>
 public partial class MainWindow
 {
+    // ---------------------------------------------------------------- 独立验证模块分派（无窗口流程验证）
+
+    private async Task RunMediaSelfTestAsync(string videoPath, string reportPath)
+    {
+        var report = await new MediaVerification(_tools).RunAsync(videoPath, reportPath);
+        ShutdownSelfTest(report.Passed);
+    }
+
+    private async Task RunM5SelfTestAsync(string videoPath, string reportPath)
+    {
+        var report = await new ImportBenchmarkVerification(_tools, _selfTestM5Count).RunAsync(videoPath, reportPath);
+        ShutdownSelfTest(report.Passed);
+    }
+
+    private async Task RunM3SelfTestAsync(string videoPath, string reportPath)
+    {
+        var report = await new BackupVerification(_tools).RunAsync(videoPath, reportPath);
+        ShutdownSelfTest(report.Passed);
+    }
+
+    private async Task RunM2SelfTestAsync(string videoPath, string reportPath)
+    {
+        var report = await new SearchVerification(_tools).RunAsync(videoPath, reportPath);
+        ShutdownSelfTest(report.Passed);
+    }
+
+    private static void ShutdownSelfTest(bool passed)
+    {
+        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        int exitCode = passed ? 0 : 1;
+        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+    }
+
     private async Task RunSelfTestAsync(string videoPath, string reportPath)
     {
         var report = new SelfTestReport
