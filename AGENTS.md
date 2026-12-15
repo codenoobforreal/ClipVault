@@ -56,4 +56,4 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 | 规则 | 强制方式 | 违反时的修复 |
 |---|---|---|
 | 播放状态只有一个所有者：暂停/片尾/位置经 `MainViewModel.ApplyPlaybackState` 写入，`PlayPauseLabel` 只能由 `IsPaused`/`IsEnded` 派生 | `python scripts/check-repeated-mistakes.py`（当前工作树）；`--ref <提交>` 可验证历史错误会被拦住；`--selftest-eof` 与默认 `--selftest` 验证行为 | 错误信息会指出文件/行号：改用 `MainWindow.ApplyPlaybackUi(paused, ended, position)`，不要直接给 `PlayPauseLabel` / `IsPaused` / `IsEnded` 赋值 |
-| FFmpeg/FFprobe 进程调用只能写在 `Media/MediaProcess.cs`；系统播放器 Shell 关联除外（`Library/SystemPlayer.cs`） | 同一个 `python scripts/check-repeated-mistakes.py` 检查每个 `.cs`；`--ref f6aa1f4^` 可证明它在旧的多份进程管道上失败；`--selftest-media` 验证真实/fake adapter | 错误信息会指出文件/行号：改用 `IMediaProcess.RunAsync`，不要在本地 `new ProcessStartInfo` 或 `Process.Start` |
+| FFmpeg/FFprobe 进程调用只能写在 `Media/MediaProcess.cs`；系统播放器 Shell 关联除外（`Library/SystemPlayer.cs`） | 同一个 `python scripts/check-repeated-mistakes.py` 检查每个 `.cs`；`--ref 134c6f4^` 可证明它在旧的多份进程管道上失败；`--selftest-media` 验证真实/fake adapter | 错误信息会指出文件/行号：改用 `IMediaProcess.RunAsync`，不要在本地 `new ProcessStartInfo` 或 `Process.Start` |
