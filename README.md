@@ -1,6 +1,6 @@
 # ClipVault
 
-ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证、M1 媒体库骨架与 M2 多条件搜索筛选/文件追踪重定位：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选与丢失原片重定位。备份导入与无损剪辑尚未实现，计划见 [docs/project-summary.md](docs/project-summary.md)。
+ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位与 M3 `.mblib` 备份导出/导入重建：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选、丢失原片重定位、单文件备份包导出与合并/重建导入。无损剪辑尚未实现，计划见 [docs/project-summary.md](docs/project-summary.md)。
 
 ## 当前状态
 
@@ -12,7 +12,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 | 绿色目录打包：自包含运行时、FFmpeg 与 libmpv 随包分发 | 已完成（M0） |
 | 媒体库骨架、SQLite 建表、FFprobe 自动回填、元数据录入与增删改查、系统播放器打开 | 已完成（M1） |
 | 多条件搜索筛选（关键词/演员/导演/类别/编号/时长/分辨率/编码/状态，分页）、文件追踪与重定位 | 已完成（M2） |
-| `.mblib` 导出与导入重建 | 计划 M3 |
+| `.mblib` 备份导出与导入重建（空库重建/覆盖重建/合并导入、指纹自动重绑定） | 已完成（M3） |
 | 剪辑台：无损裁剪、多段合并、代理预览 | 计划 M4 |
 | macOS 构建、大批量导入压测 | 计划 M5 |
 
@@ -52,16 +52,17 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe testdata/clip_4k_h264.mp4
    ```
 
-   不带参数启动时进入**媒体库**视图：左侧条目列表，右侧录入编号、标题、演员、导演、类别并保存，可重新探测、在应用内播放、用系统默认播放器打开或删除条目（不删除原片）。筛选栏支持关键词（FTS5 + 子串兜底）、编号、演员、导演、类别、时长区间、分辨率、视频/音频编码、文件状态组合筛选，结果分页「加载更多」。原片移动或改名后，刷新/启动会标记为丢失；点击「重定位历史目录」扫描所有条目原片所在目录，或「重定位目录…」选择目录（选中丢失条目时只重定位该条目）按大小预筛 + 内容指纹比对找回原片。点击「入库视频…」可多选视频入库；把视频拖入窗口或点击播放器的「打开视频」也会自动入库，已在媒体库中的原片（按路径或内容指纹识别）直接复用条目不重复创建。数据库为 `data/library.db`（SQLite，WAL，FTS5）。
+   不带参数启动时进入**媒体库**视图：左侧条目列表，右侧录入编号、标题、演员、导演、类别并保存，可重新探测、在应用内播放、用系统默认播放器打开或删除条目（不删除原片）。筛选栏支持关键词（FTS5 + 子串兜底）、编号、演员、导演、类别、时长区间、分辨率、视频/音频编码、文件状态组合筛选，结果分页「加载更多」。原片移动或改名后，刷新/启动会标记为丢失；点击「重定位历史目录」扫描所有条目原片所在目录，或「重定位目录…」选择目录（选中丢失条目时只重定位该条目）按大小预筛 + 内容指纹比对找回原片。工具栏「导出备份…」把媒体库导出为单文件 `.mblib`（zip：`manifest.json` + `library.json`，不含视频）；「导入备份 ▾」支持合并导入（按编号/内容指纹去重并合并元数据）或清空重建媒体库，导入后新条目原片缺失时可选择目标目录自动扫描重绑定。点击「入库视频…」可多选视频入库；把视频拖入窗口或点击播放器的「打开视频」也会自动入库，已在媒体库中的原片（按路径或内容指纹识别）直接复用条目不重复创建。数据库为 `data/library.db`（SQLite，WAL，FTS5）。
 
    打开视频后窗口按原片播放。工具栏的 **打开视频** 按钮和 **画质档位** 下拉框控制打开与预览档位。视频区下方是时间轴，单击任意位置会精确跳转并开始播放，拖拽会按关键帧预览，松手后精确跳转。空格切换播放和暂停，← 和 → 分别后退或前进 5 秒。
 
-5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 20 项检查，M2 搜索/重定位自测执行 22 项检查，均使用独立临时数据库，不污染正式媒体库。
+5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 20 项检查，M2 搜索/重定位自测 22 项、M3 备份/导入自测 11 项，均使用独立临时数据库，不污染正式媒体库。
 
    ```bash
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json
+   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json
    ```
 
    | 参数 | 作用 |
@@ -69,6 +70,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    | `--selftest <视频>` | 播放链路自测（20 项：加载、硬解、时间轴、快捷键、代理与回退） |
    | `--selftest-library <视频>` | 媒体库自测（20 项：建表、WAL/FTS5、入库回填、元数据增删改查、编号唯一、文件状态、界面绑定与播放器衔接、文件选择器入口、窗口拖放、删除确认对话框、系统默认播放器边界与真实外部播放器进程） |
 | `--selftest-m2 <视频>` | M2 自测（22 项：多条件搜索筛选、分页、界面筛选栏、文件追踪标记、历史/指定目录重定位、指纹防误配、界面重定位入口） |
+| `--selftest-m3 <视频>` | M3 自测（11 项：`.mblib` 导出结构与空库导出、重建/合并导入、去重与元数据并集、坏包校验、缺失标记、导入时目录自动重绑定、界面导出/导入/确认对话框） |
    | `--selftest-proxy-height <高度>` | 指定自测的代理档位，取值为 480、720 或 1080，默认 720 |
    | `--selftest-proxy-failure` | 运行 6 项失败回退检查：代理生成失败后回到原片并保持播放 |
    | `CLIPVAULT_ROOT=<目录>` | 把 `config.json`、`data/clipvault.log`、`data/library.db` 和 `proxies/` 写到指定目录。工具仍从捆绑目录、配置覆盖或 PATH 查找 |
@@ -127,7 +129,8 @@ ClipVault/
 | 路径 | 内容 |
 |---|---|
 | `src/ClipVault/` | Avalonia 11 应用源码 |
-| `src/ClipVault/Library/` | SQLite 媒体库存储、条目模型与系统默认播放器 |
+| `src/ClipVault/Backup/` | `.mblib` 备份模型、导出、校验与导入编排 |
+| `src/ClipVault/Library/` | SQLite 媒体库存储、条目模型、搜索与重定位、系统默认播放器 |
 | `src/ClipVault/Media/` | FFprobe 探测、关键帧列表、快速指纹和代理服务 |
 | `src/ClipVault/Playback/` | libmpv P/Invoke 和播放器封装 |
 | `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |

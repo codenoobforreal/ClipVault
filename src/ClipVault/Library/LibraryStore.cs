@@ -659,6 +659,238 @@ public sealed class LibraryStore
             throw new InvalidOperationException("条目不存在或已被删除");
     }
 
+    // ---------------------------------------------------------------- 备份导入
+
+    /// <summary>
+    /// 导入备份条目：replace=true 先清空媒体库再重建；false 合并进现有库
+    /// （按非空编号或内容指纹匹配已有条目并合并元数据，其余新建）。
+    /// </summary>
+    public BackupApplyResult ImportEntries(IReadOnlyList<LibraryEntry> incoming, bool replace)
+    {
+        var result = new BackupApplyResult();
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+
+        if (replace)
+        {
+            result.ReplacedCleared = Convert.ToInt32(ScalarTx(conn, tx, "SELECT COUNT(*) FROM entries"));
+            foreach (var sql in new[]
+                     {
+                         "DELETE FROM entries_fts",
+                         "DELETE FROM entry_categories",
+                         "DELETE FROM entry_people",
+                         "DELETE FROM entries",
+                         "DELETE FROM people",
+                         "DELETE FROM categories",
+                     })
+            {
+                using var del = conn.CreateCommand();
+                del.Transaction = tx;
+                del.CommandText = sql;
+                del.ExecuteNonQuery();
+            }
+        }
+
+        var byCode = new Dictionary<string, long>(StringComparer.Ordinal);
+        var byFp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        if (!replace)
+        {
+            using var q = conn.CreateCommand();
+            q.Transaction = tx;
+            q.CommandText = "SELECT id, code, fingerprint FROM entries";
+            using var r = q.ExecuteReader();
+            while (r.Read())
+            {
+                var id = r.GetInt64(0);
+                var c = r.GetString(1);
+                var f = r.GetString(2);
+                if (c.Length > 0) byCode[c] = id;
+                if (f.Length > 0) byFp[f] = id;
+            }
+        }
+
+        var now = NowIso();
+        foreach (var src in incoming)
+        {
+            string code = (src.Code ?? "").Trim();
+            string title = (src.Title ?? "").Trim();
+            string fp = src.Fingerprint ?? "";
+
+            long? match = null;
+            if (code.Length > 0 && byCode.TryGetValue(code, out var idByCode)) match = idByCode;
+            else if (fp.Length > 0 && byFp.TryGetValue(fp, out var idByFp)) match = idByFp;
+
+            if (match is long eid)
+            {
+                var meta = ReadMetaTx(conn, tx, eid);
+                string mergedCode = meta.Code;
+                if (mergedCode.Length == 0 && code.Length > 0 &&
+                    (!byCode.TryGetValue(code, out var other) || other == eid))
+                    mergedCode = code;
+                string mergedTitle = meta.Title.Length > 0 ? meta.Title : title;
+
+                var actors = NormalizeNames(meta.Actors.Concat(src.Actors ?? new List<string>()));
+                var directors = NormalizeNames(meta.Directors.Concat(src.Directors ?? new List<string>()));
+                var cats = NormalizeNames(meta.Categories.Concat(src.Categories ?? new List<string>()));
+
+                using (var upd = conn.CreateCommand())
+                {
+                    upd.Transaction = tx;
+                    upd.CommandText = "UPDATE entries SET code=$code, title=$title, updated_at=$now WHERE id=$id";
+                    upd.Parameters.AddWithValue("$code", mergedCode);
+                    upd.Parameters.AddWithValue("$title", mergedTitle);
+                    upd.Parameters.AddWithValue("$now", now);
+                    upd.Parameters.AddWithValue("$id", eid);
+                    upd.ExecuteNonQuery();
+                }
+                ReplaceLinks(conn, tx, eid, RoleActor, actors);
+                ReplaceLinks(conn, tx, eid, RoleDirector, directors);
+                ReplaceCategories(conn, tx, eid, cats);
+                SyncFts(conn, tx, eid);
+
+                if (mergedCode.Length > 0) byCode[mergedCode] = eid;
+                if (fp.Length > 0) byFp[fp] = eid;
+                result.Merged++;
+                result.MergedIds.Add(eid);
+                continue;
+            }
+
+            string path;
+            try
+            {
+                path = string.IsNullOrWhiteSpace(src.FilePath) ? "" : Path.GetFullPath(src.FilePath);
+            }
+            catch
+            {
+                path = src.FilePath ?? "";
+            }
+            bool exists = false;
+            if (path.Length > 0)
+            {
+                try { exists = File.Exists(path); } catch { exists = false; }
+            }
+            string status = exists ? StatusOnline : StatusMissing;
+            string mtime = exists ? File.GetLastWriteTimeUtc(path).ToString("o") : (src.FileModifiedUtc ?? "");
+            string createdAt = string.IsNullOrWhiteSpace(src.CreatedAt) ? now : src.CreatedAt;
+            string updatedAt = string.IsNullOrWhiteSpace(src.UpdatedAt) ? now : src.UpdatedAt;
+
+            long newId;
+            using (var ins = conn.CreateCommand())
+            {
+                ins.Transaction = tx;
+                ins.CommandText = """
+                    INSERT INTO entries (
+                        code, title, duration, width, height, fps,
+                        video_codec, video_profile, pixel_format,
+                        audio_codec, audio_sample_rate, audio_channels,
+                        bitrate, file_size, container,
+                        file_path, fingerprint, file_status, file_mtime_utc,
+                        created_at, updated_at
+                    ) VALUES (
+                        $code, $title, $duration, $width, $height, $fps,
+                        $vc, $vp, $pf,
+                        $ac, $asr, $ach,
+                        $br, $fs, $container,
+                        $path, $fp, $status, $mtime,
+                        $created, $updated
+                    );
+                    SELECT last_insert_rowid();
+                    """;
+                ins.Parameters.AddWithValue("$code", code);
+                ins.Parameters.AddWithValue("$title", title);
+                ins.Parameters.AddWithValue("$duration", src.DurationSeconds);
+                ins.Parameters.AddWithValue("$width", src.Width);
+                ins.Parameters.AddWithValue("$height", src.Height);
+                ins.Parameters.AddWithValue("$fps", src.Fps);
+                ins.Parameters.AddWithValue("$vc", src.VideoCodec ?? "");
+                ins.Parameters.AddWithValue("$vp", src.VideoProfile ?? "");
+                ins.Parameters.AddWithValue("$pf", src.PixelFormat ?? "");
+                ins.Parameters.AddWithValue("$ac", src.AudioCodec ?? "");
+                ins.Parameters.AddWithValue("$asr", src.AudioSampleRate);
+                ins.Parameters.AddWithValue("$ach", src.AudioChannels);
+                ins.Parameters.AddWithValue("$br", src.BitRate);
+                ins.Parameters.AddWithValue("$fs", src.FileSize);
+                ins.Parameters.AddWithValue("$container", src.Container ?? "");
+                ins.Parameters.AddWithValue("$path", path);
+                ins.Parameters.AddWithValue("$fp", fp);
+                ins.Parameters.AddWithValue("$status", status);
+                ins.Parameters.AddWithValue("$mtime", mtime);
+                ins.Parameters.AddWithValue("$created", createdAt);
+                ins.Parameters.AddWithValue("$updated", updatedAt);
+                newId = (long)ins.ExecuteScalar()!;
+            }
+
+            var aList = NormalizeNames(src.Actors ?? new List<string>());
+            var dList = NormalizeNames(src.Directors ?? new List<string>());
+            var cList = NormalizeNames(src.Categories ?? new List<string>());
+            ReplaceLinks(conn, tx, newId, RoleActor, aList);
+            ReplaceLinks(conn, tx, newId, RoleDirector, dList);
+            ReplaceCategories(conn, tx, newId, cList);
+            SyncFts(conn, tx, newId);
+
+            if (code.Length > 0) byCode[code] = newId;
+            if (fp.Length > 0) byFp[fp] = newId;
+            result.Created++;
+            result.CreatedIds.Add(newId);
+        }
+
+        CleanupOrphans(conn, tx);
+        tx.Commit();
+        return result;
+    }
+
+    private static int ScalarTx(SqliteConnection conn, SqliteTransaction tx, string sql)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    private static (string Code, string Title, List<string> Actors, List<string> Directors, List<string> Categories)
+        ReadMetaTx(SqliteConnection conn, SqliteTransaction tx, long id)
+    {
+        string code = "", title = "";
+        using (var q = conn.CreateCommand())
+        {
+            q.Transaction = tx;
+            q.CommandText = "SELECT code, title FROM entries WHERE id=$id";
+            q.Parameters.AddWithValue("$id", id);
+            using var r = q.ExecuteReader();
+            if (r.Read()) { code = r.GetString(0); title = r.GetString(1); }
+        }
+        var actors = new List<string>();
+        var directors = new List<string>();
+        using (var q = conn.CreateCommand())
+        {
+            q.Transaction = tx;
+            q.CommandText = """
+                SELECT p.role, p.name FROM entry_people ep JOIN people p ON p.id = ep.person_id
+                WHERE ep.entry_id=$id ORDER BY ep.position
+                """;
+            q.Parameters.AddWithValue("$id", id);
+            using var r = q.ExecuteReader();
+            while (r.Read())
+            {
+                if (r.GetString(0) == RoleActor) actors.Add(r.GetString(1));
+                else directors.Add(r.GetString(1));
+            }
+        }
+        var cats = new List<string>();
+        using (var q = conn.CreateCommand())
+        {
+            q.Transaction = tx;
+            q.CommandText = """
+                SELECT c.name FROM entry_categories ec JOIN categories c ON c.id = ec.category_id
+                WHERE ec.entry_id=$id ORDER BY ec.position
+                """;
+            q.Parameters.AddWithValue("$id", id);
+            using var r = q.ExecuteReader();
+            while (r.Read()) cats.Add(r.GetString(0));
+        }
+        return (code, title, actors, directors, cats);
+    }
+
     // ---------------------------------------------------------------- 关联与 FTS
 
     private static void ReplaceLinks(SqliteConnection conn, SqliteTransaction tx, long entryId, string role, List<string> names)
@@ -912,4 +1144,13 @@ public sealed class LibraryStore
         cmd.CommandText = sql;
         cmd.ExecuteNonQuery();
     }
+}
+
+public sealed class BackupApplyResult
+{
+    public int Created { get; set; }
+    public int Merged { get; set; }
+    public int ReplacedCleared { get; set; }
+    public List<long> CreatedIds { get; } = new();
+    public List<long> MergedIds { get; } = new();
 }

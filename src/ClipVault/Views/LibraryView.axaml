@@ -27,7 +27,7 @@
 
     <!-- 工具栏 -->
     <Border Grid.Row="0" Background="#141821" BorderBrush="#232A36" BorderThickness="0,0,0,1" Padding="14,10">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
         <Button Grid.Column="0" Classes="accent" Content="入库视频…" Padding="18,7" CornerRadius="6"
                 Click="OnIngestClick" />
         <Button Grid.Column="1" Content="刷新" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
@@ -36,9 +36,20 @@
                 Margin="10,0,0,0" Click="OnRelocateHistoryClick" />
         <Button Grid.Column="3" x:Name="RelocateDirectoryButton" Content="重定位目录…" Padding="14,7" CornerRadius="6"
                 Margin="10,0,0,0" Click="OnRelocateDirectoryClick" />
-        <Button Grid.Column="4" Content="播放器" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
+        <Button Grid.Column="4" x:Name="ExportBackupButton" Content="导出备份…" Padding="14,7" CornerRadius="6"
+                Margin="10,0,0,0" Click="OnExportBackupClick" />
+        <Button Grid.Column="5" x:Name="ImportBackupButton" Content="导入备份 ▾" Padding="14,7" CornerRadius="6"
+                Margin="10,0,0,0">
+          <Button.Flyout>
+            <MenuFlyout>
+              <MenuItem Header="合并导入…" Click="OnImportMergeClick" />
+              <MenuItem Header="清空重建媒体库…" Click="OnImportReplaceClick" />
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
+        <Button Grid.Column="6" Content="播放器" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
                 Click="OnBackToPlayerClick" />
-        <TextBlock Grid.Column="6" x:Name="CountTextBlock" Text="{Binding CountText}" Foreground="#9AA4B2" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="8" x:Name="CountTextBlock" Text="{Binding CountText}" Foreground="#9AA4B2" VerticalAlignment="Center" />
       </Grid>
     </Border>
 
