@@ -417,13 +417,13 @@ def _wait_ready(target: Target, state: dict, timeout: float = 20.0) -> tuple[boo
         if "mpv init failed" in delta:
             reason = "log reports 'mpv init failed'"
             break
-        if win and "mpv initialized:" in delta:
+        if win and ("mpv initialized:" in delta or "library ready:" in delta):
             state["hwnd"] = win[0]
             state["title"] = win[1]
             _write_state(state)
-            ready_line = next(l for l in delta.splitlines() if "mpv initialized:" in l)
-            # mpv initialized fires before the startup video finishes probing/loading.
-            settle = 2.5 if state.get("video") else 0.4
+            ready_line = next(l for l in delta.splitlines() if "mpv initialized:" in l or "library ready:" in l)
+            # mpv initialized / library ready fires before the startup video finishes probing/loading.
+            settle = 2.5 if state.get("video") else 0.5
             time.sleep(settle)
             if not _pid_alive(pid):
                 reason = "process exited shortly after mpv initialized"
@@ -614,11 +614,14 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         report.unlink()
 
     log_offset = _log_size(target)
-    argv = [str(target.exe), "--selftest", str(video), "--selftest-report", str(report)]
-    if args.scenario == "proxy-failure":
-        argv.append("--selftest-proxy-failure")
-    if args.proxy_height != 720:
-        argv += ["--selftest-proxy-height", str(args.proxy_height)]
+    if args.scenario == "library":
+        argv = [str(target.exe), "--selftest-library", str(video), "--selftest-report", str(report)]
+    else:
+        argv = [str(target.exe), "--selftest", str(video), "--selftest-report", str(report)]
+        if args.scenario == "proxy-failure":
+            argv.append("--selftest-proxy-failure")
+        if args.proxy_height != 720:
+            argv += ["--selftest-proxy-height", str(args.proxy_height)]
     (outdir / "command.txt").write_text(" ".join(argv) + "\n", encoding="utf-8")
 
     print(f"running selftest: {rel(video)} -> {rel(outdir)}"
@@ -852,7 +855,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--video", required=True, help="video clip, e.g. testdata/clip_4k_h264.mp4")
     sp.add_argument("--name", required=True, help="evidence folder name under .artifacts/verify-clipvault/")
     sp.add_argument("--proxy-height", type=int, choices=[480, 720, 1080], default=720, help="proxy tier exercised by the selftest (default 720)")
-    sp.add_argument("--scenario", choices=["default", "proxy-failure"], default="default", help="selftest scenario (default, or proxy-failure fallback check)")
+    sp.add_argument("--scenario", choices=["default", "proxy-failure", "library"], default="default", help="selftest scenario (default, proxy-failure fallback check, or library CRUD check)")
     add_target(sp)
     sp.set_defaults(func=cmd_selftest)
 

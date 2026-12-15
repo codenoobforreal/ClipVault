@@ -1,6 +1,6 @@
 # ClipVault
 
-ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证：应用内播放 4K 原片、时间轴定位、按需生成代理档位和绿色目录打包。媒体库、搜索、备份导入与无损剪辑尚未实现，计划见 [docs/project-summary.md](docs/project-summary.md)。
+ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证与 M1 媒体库骨架：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填技术参数、条目增删改查和系统默认播放器打开。多条件搜索、备份导入与无损剪辑尚未实现，计划见 [docs/project-summary.md](docs/project-summary.md)。
 
 ## 当前状态
 
@@ -10,7 +10,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 | 时间轴点击与拖拽 seek：单击精确跳转并播放，拖拽关键帧预览 | 已完成（M0） |
 | 画质档位：原始、1080p、720p、480p，代理按需生成，失败自动回退原片 | 已完成（M0） |
 | 绿色目录打包：自包含运行时、FFmpeg 与 libmpv 随包分发 | 已完成（M0） |
-| 媒体库骨架、SQLite 建表、FFprobe 自动回填、增删改查 | 计划 M1 |
+| 媒体库骨架、SQLite 建表、FFprobe 自动回填、元数据录入与增删改查、系统播放器打开 | 已完成（M1） |
 | 多条件搜索、文件追踪与重定位 | 计划 M2 |
 | `.mblib` 导出与导入重建 | 计划 M3 |
 | 剪辑台：无损裁剪、多段合并、代理预览 | 计划 M4 |
@@ -43,25 +43,33 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    脚本生成两个 4K 测试片：`testdata/clip_4k_h264.mp4`（12 秒，H.264 High，AAC）和 `testdata/clip_4k_hevc10.mp4`（8 秒，HEVC Main10，无音频）。
 
-4. 打开一个视频。
+4. 打开应用或直接打开一个视频。
 
    ```bash
+   # 启动到媒体库
+   src/ClipVault/bin/Debug/net10.0/ClipVault.exe
+   # 打开视频：自动入库并进入播放器
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe testdata/clip_4k_h264.mp4
    ```
 
-   窗口打开后按原片播放。工具栏的 **打开视频** 按钮和 **画质档位** 下拉框控制打开与预览档位。视频区下方是时间轴，单击任意位置会精确跳转并开始播放，拖拽会按关键帧预览，松手后精确跳转。空格切换播放和暂停，← 和 → 分别后退或前进 5 秒。
+   不带参数启动时进入**媒体库**视图：左侧条目列表，右侧录入编号、标题、演员、导演、类别并保存，可重新探测、在应用内播放、用系统默认播放器打开或删除条目（不删除原片）。点击「入库视频…」可多选视频入库；把视频拖入窗口或点击播放器的「打开视频」也会自动入库，已在媒体库中的原片（按路径或内容指纹识别）直接复用条目不重复创建。数据库为 `data/library.db`（SQLite，WAL，FTS5）。
 
-5. 运行自测。默认场景执行 20 项检查，全部通过时输出 `[SELFTEST] RESULT PASS checks=20/20`，并写回 JSON 报告。
+   打开视频后窗口按原片播放。工具栏的 **打开视频** 按钮和 **画质档位** 下拉框控制打开与预览档位。视频区下方是时间轴，单击任意位置会精确跳转并开始播放，拖拽会按关键帧预览，松手后精确跳转。空格切换播放和暂停，← 和 → 分别后退或前进 5 秒。
+
+5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 20 项检查，使用独立临时数据库，不污染正式媒体库。
 
    ```bash
    src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
+   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json
    ```
 
    | 参数 | 作用 |
    |---|---|
+   | `--selftest <视频>` | 播放链路自测（20 项：加载、硬解、时间轴、快捷键、代理与回退） |
+   | `--selftest-library <视频>` | 媒体库自测（20 项：建表、WAL/FTS5、入库回填、元数据增删改查、编号唯一、文件状态、界面绑定与播放器衔接、文件选择器入口、窗口拖放、删除确认对话框、系统默认播放器边界与真实外部播放器进程） |
    | `--selftest-proxy-height <高度>` | 指定自测的代理档位，取值为 480、720 或 1080，默认 720 |
    | `--selftest-proxy-failure` | 运行 6 项失败回退检查：代理生成失败后回到原片并保持播放 |
-   | `CLIPVAULT_ROOT=<目录>` | 把 `config.json`、`data/clipvault.log` 和 `proxies/` 写到指定目录。工具仍从捆绑目录、配置覆盖或 PATH 查找 |
+   | `CLIPVAULT_ROOT=<目录>` | 把 `config.json`、`data/clipvault.log`、`data/library.db` 和 `proxies/` 写到指定目录。工具仍从捆绑目录、配置覆盖或 PATH 查找 |
 
 6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本需要从 `PATH` 或 `FFMPEG_DIR` 找到 `ffmpeg.exe` 和 `ffprobe.exe`，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 找到 libmpv。
 
@@ -84,7 +92,7 @@ python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --vi
 
 ## 绿色目录结构
 
-打包后的目录如下。应用不写注册表，也不写 AppData。`thumbs/`、`backups/` 和 `data/library.db` 留给后续里程碑使用。
+打包后的目录如下。应用不写注册表，也不写 AppData。`thumbs/` 和 `backups/` 留给后续里程碑使用。
 
 ```text
 ClipVault/
@@ -97,7 +105,8 @@ ClipVault/
 │     └─ win-x64/
 │        └─ libmpv-2.dll
 ├─ data/
-│  └─ clipvault.log
+│  ├─ clipvault.log
+│  └─ library.db        # SQLite 媒体库（WAL 伴随 -wal / -shm）
 ├─ proxies/
 └─ config.json
 ```
@@ -116,13 +125,14 @@ ClipVault/
 | 路径 | 内容 |
 |---|---|
 | `src/ClipVault/` | Avalonia 11 应用源码 |
+| `src/ClipVault/Library/` | SQLite 媒体库存储、条目模型与系统默认播放器 |
 | `src/ClipVault/Media/` | FFprobe 探测、关键帧列表、快速指纹和代理服务 |
 | `src/ClipVault/Playback/` | libmpv P/Invoke 和播放器封装 |
 | `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |
-| `src/ClipVault/Views/` | 主窗口和 `--selftest` 自测 |
+| `src/ClipVault/Views/` | 主窗口、媒体库视图和 `--selftest` / `--selftest-library` 自测 |
 | `src/ClipVault/Config/` | `config.json` 读写 |
 | `scripts/` | 测试视频生成脚本和绿色打包脚本 |
-| `testdata/` | M0 自测 JSON 记录；`*.mp4` 由脚本重建 |
+| `testdata/` | M0/M1 自测 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |
 | `.agents/skills/verify-clipvault/` | 项目验证技能与特性地图 |
@@ -132,6 +142,7 @@ ClipVault/
 
 - [docs/project-summary.md](docs/project-summary.md)：需求、技术选型、架构、关键设计与里程碑。
 - [docs/m0-report.md](docs/m0-report.md)：M0 验证结果、已修复问题和已知限制。
+- [docs/m1-report.md](docs/m1-report.md)：M1 媒体库实现、自测结果与已知限制。
 - [AGENTS.md](AGENTS.md)：协作 agent 使用的命令和仓库约定。
 - [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md)：验证命令与证据规范。
 - [runtime/libmpv/README.md](runtime/libmpv/README.md)：libmpv 二进制放置说明。

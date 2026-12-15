@@ -1,0 +1,129 @@
+{
+  "Timestamp": "2026-12-15T23:18:13.2851601+08:00",
+  "App": "ClipVault 0.1.0 (M0)",
+  "VideoPath": "C:\\project\\clipvault\\testdata\\clip_4k_hevc10.mp4",
+  "LibmpvPath": "C:\\project\\clipvault\\runtime\\libmpv\\win-x64\\libmpv-2.dll",
+  "MpvApiVersion": "",
+  "Passed": true,
+  "TotalMs": 2446,
+  "Checks": [
+    {
+      "Name": "SQLite 建表（entries/people/categories/关联表/FTS5，WAL）",
+      "Passed": true,
+      "Detail": "表=entries,people,categories,entry_people,entry_categories,entries_fts；user_version=1；journal_mode=wal"
+    },
+    {
+      "Name": "入库并自动回填技术参数（FFprobe）",
+      "Passed": true,
+      "Detail": "id=1，耗时 11 ms；时长 8.000s，3840×2160，hevc，MP4，13.1 MB，指纹 d22659-cf9a912aa60be1bc"
+    },
+    {
+      "Name": "重复打开同一原片不重复创建条目",
+      "Passed": true,
+      "Detail": "再次入库 created=False，id=1（首次 1），条目总数=1"
+    },
+    {
+      "Name": "按内容指纹识别改名后的同一原片",
+      "Passed": true,
+      "Detail": "改名前后 id=2→2，created=否，路径=C:\\project\\clipvault\\.artifacts\\verify-clipvault\\roots\\m1-hevc\\data\\selftest-library-75587fa989d64f56bb7ed986dea659f0\\rename-b.mp4，条目总数=2"
+    },
+    {
+      "Name": "录入并更新元数据（编号/标题/演员/导演/类别 + FTS 同步）",
+      "Passed": true,
+      "Detail": "编号=M1-UT-001，标题=ClipVault M1 元数据测试，演员=[演员甲,演员乙]，导演=[导演甲]，类别=[评测,自测]；people(演员/导演)=2/1，categories=2；FTS=M1-UT-001 | ClipVault M1 元数据测试 | 演员甲 导演甲 演员乙 | 评测 自测；MATCH ClipVault=1"
+    },
+    {
+      "Name": "编号唯一约束",
+      "Passed": true,
+      "Detail": "重复编号被拒绝=True，提示=「编号已存在：M1-UT-001」，另一条目编号保持为空=True"
+    },
+    {
+      "Name": "重新打开数据库后元数据持久化",
+      "Passed": true,
+      "Detail": "id=1，编号=M1-UT-001，标题=ClipVault M1 元数据测试，演员=2，类别=2"
+    },
+    {
+      "Name": "媒体库界面加载列表并回填编辑字段",
+      "Passed": true,
+      "Detail": "PlayerRoot.Visible=False，LibraryView.Visible=True，条目数=2，选中=ClipVault M1 元数据测试，编号框=M1-UT-001，标题框=ClipVault M1 元数据测试，技术摘要=MP4 · HEVC Main 10 · 3840×2160 · 30 fps · yuv420p10le · 13.8 Mbps · 13.1 MB"
+    },
+    {
+      "Name": "文件选择器入口：媒体库入库（已存在原片复用）",
+      "Passed": true,
+      "Detail": "选择器被调用=True，结果数=1，created=False，id=1，条目数=2，状态栏=入库完成：新建 0 条，已存在 1 条"
+    },
+    {
+      "Name": "界面编辑并保存元数据",
+      "Passed": true,
+      "Detail": "保存成功=True，标题=界面保存的新标题，演员=[演员甲,演员丙,演员乙]，状态栏=已保存条目元数据：界面保存的新标题"
+    },
+    {
+      "Name": "界面重新探测原片并回填技术参数",
+      "Passed": true,
+      "Detail": "成功=True，3840×2160，hevc，状态栏=已重新探测并回填技术参数：clip_4k_hevc10.mp4"
+    },
+    {
+      "Name": "真实外部播放器进程启动（系统默认播放器）",
+      "Passed": true,
+      "Detail": "pid=16048，进程=mpv，可执行=C:\\applications\\mpv\\mpv.exe，标题=「clip_4k_hevc10.mp4 - mpv」，启动后存活=True，已清理退出=True，状态栏=已用系统默认播放器打开：clip_4k_hevc10.mp4"
+    },
+    {
+      "Name": "从媒体库打开条目进入应用内播放器",
+      "Passed": true,
+      "Detail": "加载完成=True，PlayerRoot.Visible=True，LibraryView.Visible=False，mpv 初始化=True"
+    },
+    {
+      "Name": "窗口拖放视频：DragOver 接受并加载到播放器",
+      "Passed": true,
+      "Detail": "拖放文件项=clip_4k_hevc10.mp4，DragOver 效果=Copy，Drop 后加载完成=True，PlayerRoot.Visible=True，LibraryView.Visible=False"
+    },
+    {
+      "Name": "文件选择器入口：播放器打开视频",
+      "Passed": true,
+      "Detail": "选择器被调用=True，加载完成=True，PlayerRoot.Visible=True"
+    },
+    {
+      "Name": "文件状态标记在线/丢失并自动恢复",
+      "Passed": true,
+      "Detail": "删除文件后→丢失（变更 1），恢复文件后→在线（变更 1）"
+    },
+    {
+      "Name": "删除确认对话框：取消保留条目",
+      "Passed": true,
+      "Detail": "对话框文案=「确定删除条目「rename-b.mp4」？只删除媒体库记录，不会删除原片文件。」，确认按钮=「删除」，返回=False，条目仍存在=True"
+    },
+    {
+      "Name": "删除确认对话框：确认删除并级联清理（保留原片）",
+      "Passed": true,
+      "Detail": "对话框文案=「确定删除条目「界面保存的新标题」？只删除媒体库记录，不会删除原片文件。」，确认删除=True；剩余条目=1，people=0，categories=0，关联=0，FTS行=1，原片仍在=True"
+    },
+    {
+      "Name": "清空后无残留条目/FTS/人员",
+      "Passed": true,
+      "Detail": "条目=0，FTS=0，people=0"
+    },
+    {
+      "Name": "系统默认播放器打开（Shell 边界）",
+      "Passed": true,
+      "Detail": "已调用 Shell 打开 C:\\project\\clipvault\\testdata\\clip_4k_hevc10.mp4；缺失文件提示=「原片不存在：C:\\project\\clipvault\\.artifacts\\verify-clipvault\\roots\\m1-hevc\\data\\selftest-library-75587fa989d64f56bb7ed986dea659f0\\not-exist.mp4」且未触发启动=True"
+    }
+  ],
+  "Metrics": {
+    "selftest_mode": "library",
+    "schema_tables": "categories,entries,entries_fts,entry_categories,entry_people,people",
+    "schema_user_version": 1,
+    "journal_mode": "wal",
+    "ingest_entry_id": 1,
+    "ingest_ms": 11,
+    "ingest_technical": "MP4 · HEVC Main 10 · 3840×2160 · 30 fps · yuv420p10le · 13.8 Mbps · 13.1 MB",
+    "fts_text": "M1-UT-001 | ClipVault M1 元数据测试 | 演员甲 导演甲 演员乙 | 评测 自测",
+    "external_player_pid": 16048,
+    "external_player_process": "mpv",
+    "external_player_exe": "C:\\applications\\mpv\\mpv.exe",
+    "external_player_title": "clip_4k_hevc10.mp4 - mpv",
+    "external_player_cleaned": true,
+    "final_entry_count": 0
+  },
+  "Errors": [],
+  "RelevantMpvLogs": []
+}

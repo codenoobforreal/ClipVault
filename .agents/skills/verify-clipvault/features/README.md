@@ -54,3 +54,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Seek with the timeline](./timeline-seek.md) covers click-anywhere exact seek plus play, drag keyframe preview, release exact seek, and keyframe tick marks.
 - [Choose a preview quality tier](./proxy-quality.md) covers original-first default with no auto proxy, on-demand 720p/1080p/480p proxy generation through the ComboBox selection path, state-preserving switching, proxy file shape and duration alignment, switching back to the original, and failure fallback.
 - [Run the green packaged build](./portable-package.md) covers `dist/ClipVault` layout, bundled tool resolution, packaged selftest, packaged GUI launch, `pack` rebuild, and isolated writable root with bundled tools.
+- [Manage the media library](./library.md) covers M1 SQLite library creation, ingest with FFprobe backfill, dedupe, metadata editing, file status, cascade delete, view switching, and system player boundary.

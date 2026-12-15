@@ -5,14 +5,14 @@ description: Drive and prove ClipVault, a Windows desktop GUI app (Avalonia 11 +
 
 # Verify ClipVault (M0)
 
-ClipVault has no HTTP, CLI, or database interface yet. A user touches one window: the `打开视频` button, a startup argument, drag-drop, the `画质档位` ComboBox, the timeline bar, the play/pause button, Space, and ←/→. Scripted driving uses the app's own end-to-end selftest:
+ClipVault has no HTTP or CLI interface; its media library lives in `data/library.db` (SQLite) and is driven through the same window: the `打开视频` button, a startup argument, drag-drop, the `画质档位` ComboBox, the timeline bar, the play/pause button, Space, and ←/→. Scripted driving uses the app's own end-to-end selftest:
 
 ```
 ClipVault.exe --selftest <video> --selftest-report <report.json>
     [--selftest-proxy-height 480|720|1080] [--selftest-proxy-failure]
 ```
 
-It runs the real UI code paths (`OpenFileAsync`, ComboBox `SelectionChanged` -> `OnQualitySelected`, routed window key events through the tunnel shortcut handler, the timeline handlers, proxy failure fallback) on a real Avalonia window with a real libmpv child HWND, real FFmpeg/FFprobe, real hardware decode, and writes a JSON report plus a process exit code. Default scenario = 20 checks; `--selftest-proxy-failure` = 6 checks. GUI-only states (startup, empty window, layout) are proven with window screenshots. Do not inject synthetic OS keyboard/mouse input into the shared desktop and do not move the cursor; the helper never does.
+It runs the real UI code paths (`OpenFileAsync`, ComboBox `SelectionChanged` -> `OnQualitySelected`, routed window key events through the tunnel shortcut handler, the timeline handlers, proxy failure fallback) on a real Avalonia window with a real libmpv child HWND, real FFmpeg/FFprobe, real hardware decode, and writes a JSON report plus a process exit code. Default playback scenario = 20 checks; `--selftest-proxy-failure` = 6 checks; `--selftest-library <video>` = 20 checks (uses an isolated temporary database, never the real library). GUI-only states (startup, empty window, layout) are proven with window screenshots. Do not inject synthetic OS keyboard/mouse input into the shared desktop and do not move the cursor; the helper never does.
 
 ## Launch
 
@@ -27,7 +27,7 @@ Run everything from the repository root.
 - **Isolated writable root** (`--root <dir>` on doctor/selftest/capture/launch): the helper sets `CLIPVAULT_ROOT=<dir>` for the app and uses that dir for `config.json`, `data/clipvault.log`, and `proxies/`. Tools still resolve from the target's bundle root (`AppPaths.BundleRoot`). Use `--root .artifacts/verify-clipvault/roots/<label>` for fresh-profile runs, parallel-safe data, and proof that launch works from an empty data dir. Without `--root`, dev and dist share nothing with each other but concurrent runs of the same target would collide, so the helper still refuses to double-drive.
 - **Ready means usable:**
   - selftest: the run itself is the lifecycle; it is usable only when the process exits 0 **and** `<artifact>/report.json` exists with `Passed: true` and every `Checks[].Passed` true.
-  - GUI (`launch`): the helper waits for a visible top-level window titled `ClipVault · M0 技术验证（libmpv 播放 / 时间轴 seek / 代理切换）` **and** a fresh `mpv initialized:` line in the target root's `data/clipvault.log`, then settles (2.5 s with a startup video so probe + first frame arrive, 0.4 s without). `launch` prints `launch: READY pid=... hwnd=...`.
+  - GUI (`launch`): the helper waits for a visible top-level window titled `ClipVault · 媒体库与播放` **and** a fresh `mpv initialized:` or `library ready:` line in the target root's `data/clipvault.log`, then settles (2.5 s with a startup video so probe + first frame arrive, 0.5 s without). Starting without a video argument opens the media library view; `library ready: entries=N` reports its count. `launch` prints `launch: READY pid=... hwnd=...`.
 - **Empty data dir is fine:** the app creates the root dir (if missing), `data/`, `proxies/`, `thumbs/`, `backups/` and a default `config.json` on startup (`AppPaths` / `AppConfig`). Do not pre-create them.
 - **Teardown:** `capture` and `selftest` tear down themselves. `launch` keeps one recorded PID; stop it with `stop` or `cleanup`. Never kill by process name.
 
@@ -50,7 +50,7 @@ python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command> ..
 | Command | What it does |
 |---|---|
 | `doctor [--target dev\|dist] [--root <dir>]` | read-only health check |
-| `selftest --video <clip> --name <label> [--target dev\|dist] [--root <dir>] [--proxy-height 480\|720\|1080] [--scenario default\|proxy-failure]` | runs the exe `--selftest <abs clip> --selftest-report <artifact>/report.json` (plus matching flags); archives stdout, stderr, exit code, report, and the log lines appended during the run; exits 0 only if exit code is 0 and the report passed. Default proxy tier 720; `--scenario proxy-failure` runs the fallback scenario |
+| `selftest --video <clip> --name <label> [--target dev\|dist] [--root <dir>] [--proxy-height 480\|720\|1080] [--scenario default\|proxy-failure\|library]` | runs the exe `--selftest` / `--selftest-library` with `--selftest-report <artifact>/report.json`; archives stdout, stderr, exit code, report, and the log lines appended during the run; exits 0 only if exit code is 0 and the report passed. Default proxy tier 720; `--scenario proxy-failure` runs the fallback scenario; `--scenario library` runs the 20-check SQLite media library scenario |
 | `launch [--video <clip>] [--target dev\|dist] [--root <dir>]` | starts the GUI detached with an optional startup video; waits ready; records pid/hwnd/root in `.artifacts/verify-clipvault/state.json` |
 | `screenshot --out <png>` | PrintWindow (`PW_RENDERFULLCONTENT`, flag 2) capture of the recorded window; writes `<png>.log.txt` from the recorded root |
 | `status` | shows recorded PID, liveness, window title |
@@ -68,6 +68,7 @@ Stable handles for the user paths:
 - **Proxy failure fallback:** `--scenario proxy-failure` points the proxy service at a non-existent ffmpeg path (failure injected only at the external process boundary); the real `EnsureProxyAsync` fails and `OnProxyJobCompleted` must fall back to the original.
 - **H.264 and HEVC Main10 clips:** test with both `testdata/clip_4k_h264.mp4` and `testdata/clip_4k_hevc10.mp4`.
 - **Packaged build:** append `--target dist` to any command; doctor/selftest log lines confirm bundled `dist/ClipVault/runtime/...` tools are used. Add `--root <dir>` to prove bundled tools still work while data/proxies/log go to an isolated root.
+- **Media library (M1):** `selftest --scenario library --video <clip> --name <label>` drives schema creation, ingest with FFprobe backfill, dedupe, metadata CRUD, FTS sync, UI binding, picker-handler paths, drag-drop routed events, confirm dialog cancel/confirm, view switching into the player, file status, cascade delete, system player Shell boundary, and a real external player process launch (auto-closed by the test). `capture --root <dir> --out <png>` without a video captures the library view; with an existing `data/library.db` it lists and selects entries.
 - **Rebuild package:** `pack`.
 
 Feature recipes live in `features/` (start at `features/README.md`). The selftest and helper do not script: the `打开视频` file picker, drag-drop, real pointer events (clicking the play/pause button, opening or selecting in the ComboBox popup, mouse press, move, and release on the timeline), `config.json` `defaultQuality` values other than `source`, custom tool-path overrides, and copying the package to another machine. Never report those entry points as verified through a different path. Report them as unverified with the attempted path and reason.
@@ -112,3 +113,4 @@ Proof standards:
 - `features/timeline-seek.md` — click-anywhere seek + play, drag keyframe preview, release exact seek, keyframe ticks.
 - `features/proxy-quality.md` — default original with no auto proxy, on-demand 720p/1080p/480p proxy generation via ComboBox path, state preservation, proxy file and duration checks, failure fallback.
 - `features/portable-package.md` — green `dist/ClipVault` layout, bundled tools, packaged selftest and GUI capture, `pack` rebuild, isolated root with bundled tools.
+- `features/library.md` — M1 media library: create/open SQLite library, ingest with FFprobe backfill, edit metadata, dedupe by path/fingerprint, delete cascade, open in player or system player.
