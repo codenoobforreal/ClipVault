@@ -2,7 +2,9 @@
 """Guard rails for mistakes this repo has already made twice.
 
 Checks (each error names the fix to use):
-  - Playback UI state has one owner: MainViewModel.ApplyPlaybackState. PlayPauseLabel is
+  1. FFmpeg/FFprobe process plumbing lives only in Media/MediaProcess.cs. The only other
+     allowed Process.Start is the shell association in Library/SystemPlayer.cs.
+  2. Playback UI state has one owner: MainViewModel.ApplyPlaybackState. PlayPauseLabel is
     computed, and no other file writes PlayPauseLabel / IsPaused / IsEnded directly.
 
 Usage:
@@ -21,6 +23,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = "src/ClipVault"
 STATE_OWNER = f"{SRC}/ViewModels/MainViewModel.cs"
+PROCESS_ALLOWED = {
+    f"{SRC}/Media/MediaProcess.cs",
+    f"{SRC}/Library/SystemPlayer.cs",
+}
+PROCESS_RE = re.compile(r"\bnew\s+ProcessStartInfo\b|\bProcess\.Start\s*\(")
 
 STATE_WRITE_RE = re.compile(r"\.(PlayPauseLabel|IsPaused|IsEnded)\s*=(?!=)")
 STRING_RE = re.compile(r'\$?"(?:[^"\\]|\\.)*"')
@@ -59,6 +66,11 @@ def check(ref: str | None) -> list[str]:
     for rel, text in sources(ref):
         for lineno, line in enumerate(text.splitlines(), 1):
             code = code_only(line)
+            if PROCESS_RE.search(code) and rel not in PROCESS_ALLOWED:
+                errors.append(
+                    f"{rel}:{lineno}: FFmpeg/FFprobe process plumbing here; "
+                    f"use Media/MediaProcess.cs (shell association belongs in Library/SystemPlayer.cs)"
+                )
             if "SyncPausedUi(" in code:
                 errors.append(
                     f"{rel}:{lineno}: SyncPausedUi is gone; call ApplyPlaybackUi(paused, ended) "
@@ -100,7 +112,7 @@ def main() -> int:
         if len(errors) > 60:
             print(f"  ... and {len(errors) - 60} more")
         return 1
-    print(f"PASS [{where}] playback state owner intact")
+    print(f"PASS [{where}] playback state owner and media process boundary intact")
     return 0
 
 
