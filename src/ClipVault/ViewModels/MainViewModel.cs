@@ -13,6 +13,7 @@ public sealed class MainViewModel : ObservableObject
     private string _proxyStatusText = "";
     private string _playPauseLabel = "播放";
     private bool _isPaused = true;
+    private bool _isEnded;
     private string _playbackBadge = "";
     private string _mediaInfoText = "";
     private string _timeText = "--:-- / --:--";
@@ -82,6 +83,13 @@ public sealed class MainViewModel : ObservableObject
     {
         get => _isPaused;
         set => Set(ref _isPaused, value);
+    }
+
+    /// <summary>是否已播放到片尾并停在末帧（此时播放按钮显示「重播」）。</summary>
+    public bool IsEnded
+    {
+        get => _isEnded;
+        set => Set(ref _isEnded, value);
     }
 
     /// <summary>当前播放源徽标：原片/代理 · 分辨率 · 编码 · 硬解。</summary>
@@ -248,6 +256,7 @@ public sealed class MainViewModel : ObservableObject
     {
         DurationSeconds = durationSeconds > 0 ? durationSeconds : 0;
         PositionSeconds = 0;
+        IsEnded = false;
         Keyframes = Array.Empty<double>();
         PlaybackBadge = "";
         MediaInfoText = "";

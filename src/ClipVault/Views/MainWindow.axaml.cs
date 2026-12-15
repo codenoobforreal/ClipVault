@@ -77,6 +77,7 @@ public partial class MainWindow : Window
     private string? _selfTestM4Video;
     private string? _selfTestM5Video;
     private string? _selfTestMediaVideo;
+    private string? _selfTestEofVideo;
     private int _selfTestM5Count = 1000;
     private string? _selfTestReportPath;
     private bool _selfTestProxyFailure;
@@ -211,6 +212,16 @@ public partial class MainWindow : Window
                 _selfTestMediaVideo = a["--selftest-media=".Length..];
                 continue;
             }
+            if (a == "--selftest-eof" && i + 1 < args.Length)
+            {
+                _selfTestEofVideo = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-eof=", StringComparison.Ordinal))
+            {
+                _selfTestEofVideo = a["--selftest-eof=".Length..];
+                continue;
+            }
             if (a == "--selftest-m5-count" && i + 1 < args.Length && int.TryParse(args[++i], out var m5Count))
             {
                 _selfTestM5Count = m5Count;
@@ -248,7 +259,12 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_selfTestMediaVideo != null)
+        if (_selfTestEofVideo != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-eof-report.json");
+            _ = RunEofSelfTestAsync(_selfTestEofVideo, reportPath);
+        }
+        else if (_selfTestMediaVideo != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-media-report.json");
             _ = RunMediaSelfTestAsync(_selfTestMediaVideo, reportPath);
@@ -441,7 +457,14 @@ public partial class MainWindow : Window
         });
         p.PositionChanged += sec => Dispatcher.UIThread.Post(() =>
         {
-            if (!_closing && ReferenceEquals(_player, p)) _vm.SetPosition(sec);
+            if (_closing || !ReferenceEquals(_player, p)) return;
+            if (_vm.IsEnded && p.EofReached)
+            {
+                // 片尾停帧时保持进度条与时间显示在完整时长（mpv 最后一条 time-pos 常为 11.99）
+                _vm.PositionSeconds = _duration > 0 ? _duration : sec;
+                return;
+            }
+            _vm.SetPosition(sec);
         });
         p.DurationChanged += dur => Dispatcher.UIThread.Post(() =>
         {
@@ -456,6 +479,14 @@ public partial class MainWindow : Window
         {
             if (_closing || !ReferenceEquals(_player, p)) return;
             SyncPausedUi(paused);
+        });
+        p.EofChanged += eof => Dispatcher.UIThread.Post(() =>
+        {
+            if (_closing || !ReferenceEquals(_player, p)) return;
+            _vm.IsEnded = eof;
+            if (eof && _duration > 0) _vm.PositionSeconds = _duration;
+            SyncPausedUi(p.IsPaused);
+            UpdatePlaybackBadge();
         });
         p.HwdecChanged += _ => Dispatcher.UIThread.Post(() =>
         {
@@ -474,7 +505,9 @@ public partial class MainWindow : Window
     private void SyncPausedUi(bool paused)
     {
         _vm.IsPaused = paused;
-        _vm.PlayPauseLabel = paused ? "播放" : "暂停";
+        // 注意：不在这里因 paused=false 清除 IsEnded——mpv 的 eof-reached 与 pause 属性事件先后顺序不固定，
+        // eof 事件到达时 pause 可能尚未更新；结束态由显式重播/跳转/换源和 eof-reached=false 清除。
+        _vm.PlayPauseLabel = !paused ? "暂停" : (_vm.IsEnded ? "重播" : "播放");
     }
 
     private void UpdatePlaybackBadge()
@@ -496,6 +529,7 @@ public partial class MainWindow : Window
             "no" => "软件解码",
             _ => $"{hw.ToUpperInvariant()} 硬解",
         });
+        if (_vm.IsEnded) parts.Add("已播放完毕");
         _vm.PlaybackBadge = string.Join(" · ", parts);
     }
 
@@ -694,6 +728,8 @@ public partial class MainWindow : Window
 
             double pos = _resumePos;
             bool paused = _resumePaused;
+            bool atEnd = paused && _duration > 0 && pos >= _duration - 0.05;
+            _vm.IsEnded = atEnd;
             if (pos > 0.01) _player.SeekExact(pos);
             _player.SetPaused(paused);
             SyncPausedUi(paused);
@@ -708,6 +744,7 @@ public partial class MainWindow : Window
         _currentSourceLabel = "原片";
         _vm.HasFile = true;
         _vm.StatusText = "";
+        _vm.IsEnded = false;
         _player.SetPaused(false);
         SyncPausedUi(false);
         UpdatePlaybackBadge();
@@ -999,19 +1036,22 @@ public partial class MainWindow : Window
     private void HandleTimelineScrubStarted(double seconds)
     {
         if (_closing || _player == null || !_vm.HasFile) return;
-        // 单击任意位置：精确 seek 并开始播放（原本暂停则恢复播放）
+        // 单击任意位置：精确 seek 并开始播放（原本暂停或已到片尾则恢复播放）
+        MarkSeekedAwayFromEnd(seconds);
         _player.SeekExact(seconds);
         if (_player.IsPaused || _player.EofReached)
         {
             _player.SetPaused(false);
             SyncPausedUi(false);
         }
+        UpdatePlaybackBadge();
     }
 
     private void HandleTimelineScrubPreview(double seconds)
     {
         if (_closing || _player == null || !_vm.HasFile) return;
         // 拖拽中：关键帧快速 seek
+        MarkSeekedAwayFromEnd(seconds);
         _player.SeekKeyframe(seconds);
     }
 
@@ -1019,6 +1059,7 @@ public partial class MainWindow : Window
     {
         if (_closing || _player == null || !_vm.HasFile) return;
         // 松手：精确 seek
+        MarkSeekedAwayFromEnd(seconds);
         _player.SeekExact(seconds);
     }
 
@@ -1029,10 +1070,15 @@ public partial class MainWindow : Window
         if (_player == null || !_vm.HasFile) return;
         if (_player.IsPaused)
         {
-            if (_player.EofReached)
+            // 片尾重播判定同时看 eof-reached、界面结束态与近似片尾位置，避免属性事件先后竞争导致“点了没反应”
+            bool atEnd = _player.EofReached || _vm.IsEnded
+                         || (_duration > 0 && _player.Position >= _duration - 0.05);
+            if (atEnd)
             {
                 _player.SeekExact(0);
                 _vm.PositionSeconds = 0;
+                _vm.IsEnded = false;
+                UpdatePlaybackBadge();
             }
             _player.SetPaused(false);
             SyncPausedUi(false);
@@ -1050,7 +1096,18 @@ public partial class MainWindow : Window
         double target = _player.Position + delta;
         if (target < 0) target = 0;
         if (_duration > 0 && target > _duration - 0.05) target = Math.Max(0, _duration - 0.05);
+        MarkSeekedAwayFromEnd(target);
         _player.SeekExact(target);
+    }
+
+    /// <summary>seeker 离开片尾时立即清除结束态并刷新按钮文案（不必等待 mpv eof-reached 属性事件）。</summary>
+    private void MarkSeekedAwayFromEnd(double target)
+    {
+        if (!_vm.IsEnded && !_player!.EofReached) return;
+        if (_duration > 0 && target >= _duration - 0.02) return;
+        _vm.IsEnded = false;
+        SyncPausedUi(_player!.IsPaused);
+        UpdatePlaybackBadge();
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)

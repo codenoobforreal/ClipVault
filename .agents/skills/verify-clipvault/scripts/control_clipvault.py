@@ -642,6 +642,8 @@ def cmd_selftest(args: argparse.Namespace) -> int:
             argv += ["--selftest-m5-count", str(args.benchmark_count)]
     elif args.scenario == "media":
         argv = [str(target.exe), "--selftest-media", str(video), "--selftest-report", str(report)]
+    elif args.scenario == "eof":
+        argv = [str(target.exe), "--selftest-eof", str(video), "--selftest-report", str(report)]
     else:
         argv = [str(target.exe), "--selftest", str(video), "--selftest-report", str(report)]
         if args.scenario == "proxy-failure":
@@ -885,7 +887,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--name", required=True, help="evidence folder name under .artifacts/verify-clipvault/")
     sp.add_argument("--proxy-height", type=int, choices=[480, 720, 1080], default=720, help="proxy tier exercised by the selftest (default 720)")
     sp.add_argument("--benchmark-count", type=int, default=None, help="synthetic entry count for --scenario m5 (default 1000)")
-    sp.add_argument("--scenario", choices=["default", "proxy-failure", "library", "m2", "m3", "m4", "m5", "media"], default="default", help="selftest scenario (default, proxy-failure fallback check, library CRUD check, m2 search/relocation check, m3 backup/restore check, m4 editing check, m5 import benchmark, or media process module check)")
+    sp.add_argument("--scenario", choices=["default", "proxy-failure", "library", "m2", "m3", "m4", "m5", "media", "eof"], default="default", help="selftest scenario (default, proxy-failure fallback check, library CRUD check, m2 search/relocation check, m3 backup/restore check, m4 editing check, m5 import benchmark, media process module check, or eof replay check)")
     add_target(sp)
     sp.set_defaults(func=cmd_selftest)
 

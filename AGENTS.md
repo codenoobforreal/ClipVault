@@ -13,6 +13,7 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 - M4 剪辑台实现与自测结果：`docs/m4-report.md`
 - M5 绿色打包与导入压测结果、已知限制：`docs/m5-report.md`
 - 媒体进程 module 深化说明与自测结果：`docs/media-process-module.md`
+- 片尾状态/重播修复说明：`docs/eof-replay-fix.md`
 - libmpv 二进制放置说明：`runtime/libmpv/README.md`
 
 ## 常用命令
@@ -31,6 +32,7 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 - M4 剪辑台自测（17 项，使用独立临时数据库/目录并生成小夹具）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json`
 - M5 压测自测（11 项，默认 1000 合成 + 20 真实小视频，独立临时库）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json`
 - 媒体进程 module 自测（11 项，3 真实 + 8 fake adapter，独立临时目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json`
+- 片尾状态与重播自测（6 项）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json`
 - 绿色打包产物包含 `runtime/VERSIONS.txt` 版本与哈希清单，`scripts/pack.sh` 在打包后校验必需文件与目录。
 - 绿色打包：`bash scripts/pack.sh`，产物为 `dist/ClipVault/`。
 - 验证技能：`.agents/skills/verify-clipvault/`。常用入口为 `python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor`，完整命令见 `.agents/skills/verify-clipvault/SKILL.md`。
