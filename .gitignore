@@ -14,6 +14,9 @@ thumbs/
 backups/
 config.json
 
+# verification evidence (kept locally, never committed)
+.artifacts/
+
 # local test media (regenerate with scripts/make-testdata.sh)
 testdata/*.mp4
 testdata/screenshot-*.png

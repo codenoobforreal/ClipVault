@@ -1,0 +1,47 @@
+# Run the green packaged build
+
+The green build is the self-contained portable directory `dist/ClipVault/`: copy it anywhere and run `ClipVault.exe` with no installer and no registry/AppData writes. It bundles its own .NET runtime, `runtime/ffmpeg/{ffmpeg.exe,ffprobe.exe}`, `runtime/libmpv/win-x64/libmpv-2.dll`, writable dirs, and `config.json`, and resolves tools from its own bundle directory first.
+
+## Sub-features
+
+- `pack-layout` `dist/ClipVault/` contains `ClipVault.exe`, the self-contained .NET runtime DLLs, `runtime/ffmpeg/ffmpeg.exe`, `runtime/ffmpeg/ffprobe.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`, `data/`, `proxies/`, `thumbs/`, `backups/`, and `config.json`.
+- `pack-selftest` the packaged exe passes the full selftest (`20/20`, including keyboard shortcuts pushed to the real ComboBox focus) using bundled tools, proving libmpv and FFmpeg resolve inside `dist/ClipVault`.
+- `pack-root` the packaged app uses `dist/ClipVault` as its bundle/writable root by default: its log goes to `dist/ClipVault/data/clipvault.log` and proxies to `dist/ClipVault/proxies/`.
+- `pack-gui` the packaged exe opens the ClipVault window and plays a 4K original in-app like the dev build.
+- `pack-rebuild` the helper's `pack` command (or `bash scripts/pack.sh`) rebuilds `dist/ClipVault/` from sources.
+- `pack-isolated-root` `--root <dir>` (sets `CLIPVAULT_ROOT`) moves `config.json`, log, and proxies to that dir while tools still resolve from the packaged `dist/ClipVault/runtime/`.
+- `pack-override` `config.json` in the package root can override `ffmpegPath` / `ffprobePath` / `libmpvPath` / `defaultQuality` (not scripted beyond default `source`).
+
+## How to get to it (user POV)
+
+- Copy the `dist/ClipVault` folder to a machine and double-click `ClipVault.exe`, or run `ClipVault.exe <video-path>` from a terminal.
+- From the repo, rebuild the folder with `bash scripts/pack.sh` (optional env: `CONFIG=Release|Debug`, `FFMPEG_DIR=<dir>`, `LIBMPV_DLL=<path>`).
+- Set `CLIPVAULT_ROOT=<dir>` (or use the helper's `--root`) to keep data/proxies/log outside the install folder.
+- Inspect `dist/ClipVault/data/clipvault.log` and `dist/ClipVault/config.json` when troubleshooting the package.
+
+## Driving it with control-clipvault
+
+Preconditions:
+
+- `dist/ClipVault/ClipVault.exe` exists (if missing, run `... control_clipvault.py pack` or report the blocker).
+- `python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor` exits 0 for dev target (test data and clips live in the repo).
+- `dist/ClipVault/config.json` has `"defaultQuality": "source"` and no custom tool-path overrides.
+- No other `ClipVault.exe` is running.
+
+- **Package layout and tool resolution.** Run `python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor --target dist`. Exit code `0`; output confirms `exe: dist/ClipVault/ClipVault.exe ... bundle root=dist/ClipVault`, `libmpv: ...\dist\ClipVault\runtime\libmpv\win-x64\libmpv-2.dll`, `ffmpeg: ...\dist\ClipVault\runtime\ffmpeg\ffmpeg.exe`, `ffprobe: ...\dist\ClipVault\runtime\ffmpeg\ffprobe.exe`, `config: dist/ClipVault/config.json defaultQuality=source`, and `app root: dist/ClipVault writable (...)`; the `git` line records HEAD and whether the tree is dirty.
+- **Packaged selftest with bundled tools.** Run `... control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name package-h264`. Exit code `0` and `20/20` checks pass; `.artifacts/verify-clipvault/package-h264/report.json` records `LibmpvPath` under `dist\ClipVault\runtime\libmpv\win-x64\`; `clipvault-log.txt` starts with a `startup: root=C:\project\clipvault\dist\ClipVault; ffmpeg=...\dist\ClipVault\runtime\ffmpeg\ffmpeg.exe; ffprobe=...\dist\ClipVault\runtime\ffmpeg\ffprobe.exe; libmpv=...\dist\ClipVault\runtime\libmpv\win-x64\libmpv-2.dll` line; `metrics.proxy_path` is under `dist\ClipVault\proxies\`.
+- **HEVC clip in the package.** Run `... control_clipvault.py selftest --target dist --video testdata/clip_4k_hevc10.mp4 --name package-hevc10`. Exit code `0`, `20/20` pass with the same bundled-tool paths.
+- **Packaged GUI proof.** Run `... control_clipvault.py capture --target dist --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/package-gui/opened.png --settle 1.5`. Prints `capture: .artifacts/verify-clipvault/package-gui/opened.png (1216x799) ...`; PNG shows the title bar, 4K video frame, time text, and badge `原片 · 3840×2160 · H.264 · D3D11VA 硬解`; `opened.log.txt` shows `startup: root=C:\project\clipvault\dist\ClipVault` with bundled tool paths; `stopped pid=...` confirms teardown.
+- **Rebuild the package.** Run `... control_clipvault.py pack`. Exit code `0`; prints `pack: PASS exit=0 wall=<s>s exe=present log=.artifacts/verify-clipvault/pack/pack.log`; `pack.log` ends with `[pack] done. size:`; `dist/ClipVault/ClipVault.exe` and `ClipVault.dll` mtimes are refreshed. Re-run doctor/selftest after rebuilding to prove the new binaries.
+- **Isolated writable root with bundled tools.** Run `... control_clipvault.py doctor --target dist --root .artifacts/verify-clipvault/roots/iso-dist` (expects `root override: CLIPVAULT_ROOT -> ...` and tools still under `dist\ClipVault\runtime\`), then `... control_clipvault.py selftest --target dist --root .artifacts/verify-clipvault/roots/iso-dist --video testdata/clip_4k_h264.mp4 --name package-iso`. Exit code `0`, `20/20` checks pass; `clipvault-log.txt` shows `startup: root=C:\project\clipvault\.artifacts\verify-clipvault\roots\iso-dist; ffmpeg=...\dist\ClipVault\runtime\ffmpeg\ffmpeg.exe; ...`; `metrics.proxy_path` is under the isolated root's `proxies\`; the isolated root gains `config.json`, `data\`, `proxies\`.
+- **Unscripted paths.** Copying the folder to another machine/directory, `config.json` overrides, and Windows SmartScreen/first-run prompts are not driven by the helper. Report them as unverified if the task requires them.
+
+## Gotchas
+
+- `dist/` is git-ignored and may be stale relative to sources. `doctor --target dist` prints `git HEAD` and `(dirty tree; dist may not match sources)` when there are local changes; if code changed since packaging, run `pack` first or state that only the older package was verified. Never claim a source change is proven by a stale `dist` run.
+- By default the packaged app writes `data/clipvault.log` and `proxies/` inside `dist/ClipVault/`, not the repo root. With `--root` it writes under that root instead while tools still come from `dist/ClipVault/runtime/`. Evidence always goes to `.artifacts/verify-clipvault/`.
+- Do not move `ClipVault.exe` out of its folder; self-contained runtime DLLs sit beside it. The bundle root is found by walking up from the exe to `runtime/libmpv`.
+- `pack.sh` requires `ffmpeg.exe` and `ffprobe.exe` via `FFMPEG_DIR` or `PATH`, and a `libmpv-2.dll` via `LIBMPV_DLL` or `runtime/libmpv/win-x64/libmpv-2.dll`; it deletes and recreates `dist/ClipVault` (copies ~218 MB ffmpeg binaries and ~114 MB libmpv) and refuses to run through the helper while a launched instance is alive.
+- Running the packaged selftest writes/overwrites the requested tier's proxy under the root's `proxies/`; that is cache, not evidence; leaving it is fine.
+- Isolated root dirs (`.artifacts/verify-clipvault/roots/...`) are scratch cache/log/config, not evidence; `cleanup` does not delete them.
+- Only Windows 10 x64 was validated here (with `d3d11va` hardware decode); macOS packaging/`VideoToolbox` is future work, not verifiable with this helper.
