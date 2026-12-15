@@ -34,7 +34,7 @@ Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name media-process-dist --root .artifacts/verify-clipvault/roots/media-dist2 --scenario media
   ```
   Expect `checks=14/14` and report `ffmpeg_path` under `dist/ClipVault/runtime/ffmpeg/` when applicable.
-- **Regressions:** default `--selftest` 20/20, `--scenario proxy-failure` 6/6, `--scenario library` 23/23, `--scenario m2` 22/22, `--scenario m3` 11/11, `--scenario m4` 17/17, `--scenario m5` 11/11 (dev and dist).
+- **Regressions:** default `--selftest` 20/20, `--scenario proxy-failure` 6/6, `--scenario library` 23/23, `--scenario m2` 22/22, `--scenario m3` 11/11, `--scenario m4` 18/18, `--scenario m5` 11/11 (dev and dist).
 
 ## Gotchas
 

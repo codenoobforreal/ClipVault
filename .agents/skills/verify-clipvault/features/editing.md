@@ -32,7 +32,7 @@ Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m4-edit-desk --scenario m4 --root .artifacts/verify-clipvault/roots/m4-verify
   ```
-  Expect `selftest: PASS checks=17/17`; report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `reencode_mismatch`, `external_player_*`, `system_fallback_launched`.
+  Expect `selftest: PASS checks=18/18`; report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `reencode_mismatch`, `external_player_*`, `system_fallback_launched`.
 - **Packaged M4:**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name m4-dist --scenario m4 --root .artifacts/verify-clipvault/roots/m4-dist2

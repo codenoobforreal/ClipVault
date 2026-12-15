@@ -64,6 +64,7 @@ public partial class MainWindow : Window
         _intake = new LibraryIntake(_libraryStore, _tools.FfprobePath);
         _proxyService = new ProxyService(_tools.FfmpegPath);
         _source = new PlaybackSourceMachine(new PlaybackSourceHost(this), () => _proxyService, _tools.FfmpegPath);
+        _edit = new EditWorkspace(_vm, new EditWorkspaceUi(this), _tools.FfmpegPath, _tools.FfprobePath);
 
         VideoHost.HwndCreated += OnVideoHostCreated;
         VideoHost.HwndDestroyed += OnVideoHostDestroyed;
@@ -331,7 +332,7 @@ public partial class MainWindow : Window
 
     public void ShowLibraryView()
     {
-        if (_editing) ExitEditMode();
+        if (_edit.IsEditing) ExitEditMode();
         if (_player is { IsInitialized: true } && _player.CurrentPath.Length > 0)
         {
             try
@@ -578,7 +579,7 @@ public partial class MainWindow : Window
     public async Task OpenFileAsync(string path)
     {
         if (_closing) return;
-        if (_editing) ExitEditMode();
+        if (_edit.IsEditing) ExitEditMode();
         _systemFallbackAttempted = false;
         if (_player == null || !_player.IsInitialized)
         {
