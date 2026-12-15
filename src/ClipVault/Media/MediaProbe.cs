@@ -1,6 +1,3 @@
-using System.Globalization;
-using System.Text.Json;
-
 namespace ClipVault.Media;
 
 public sealed class VideoStreamInfo
@@ -73,90 +70,17 @@ public sealed class MediaInfo
     }
 }
 
-/// <summary>ffprobe JSON 探测：只读取文件本身的技术参数。</summary>
+/// <summary>ffprobe JSON 探测：只读取文件本身的技术参数（解析由 ProbeSnapshot 统一承担）。</summary>
 public static class MediaProbe
 {
     public static async Task<MediaInfo> ProbeAsync(
         string ffprobePath, string file, CancellationToken ct = default, IMediaProcess? process = null)
     {
-        if (string.IsNullOrEmpty(ffprobePath) || !File.Exists(ffprobePath))
-            throw new InvalidOperationException("未找到 ffprobe.exe");
-
-        var args = new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file };
-        var res = await (process ?? SystemMediaProcess.Instance)
-            .RunAsync(ffprobePath, args, ct: ct).ConfigureAwait(false);
-        res.EnsureSuccess();
-        if (string.IsNullOrWhiteSpace(res.Stdout))
-            throw new InvalidOperationException($"ffprobe 未返回输出（退出码 {res.ExitCode}）：{file}");
-
-        return Parse(file, res.Stdout);
+        var snapshot = await FfprobeProbe.ProbeAsync(ffprobePath, file, ct, process).ConfigureAwait(false);
+        return snapshot.ToMediaInfo();
     }
 
-    public static MediaInfo Parse(string file, string json)
-    {
-        var info = new MediaInfo { Path = file };
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-
-        if (root.TryGetProperty("format", out var fmt) && fmt.ValueKind == JsonValueKind.Object)
-        {
-            info.FormatName = GetStr(fmt, "format_name");
-            info.Duration = GetDouble(fmt, "duration");
-            info.Size = GetLong(fmt, "size");
-            info.BitRate = GetLong(fmt, "bit_rate");
-        }
-
-        if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var s in streams.EnumerateArray())
-            {
-                var type = GetStr(s, "codec_type");
-                if (type == "video")
-                {
-                    bool attachedPic = false;
-                    if (s.TryGetProperty("disposition", out var disp) && disp.ValueKind == JsonValueKind.Object &&
-                        disp.TryGetProperty("attached_pic", out var ap) && ap.ValueKind == JsonValueKind.Number)
-                        attachedPic = ap.GetInt32() != 0;
-                    if (attachedPic) continue;
-
-                    info.VideoStreamCount++;
-                    if (info.Video == null)
-                    {
-                        var v = new VideoStreamInfo
-                        {
-                            Codec = GetStr(s, "codec_name"),
-                            Profile = GetStr(s, "profile"),
-                            Width = (int)GetLong(s, "width"),
-                            Height = (int)GetLong(s, "height"),
-                            PixelFormat = GetStr(s, "pix_fmt"),
-                            BitRate = GetLong(s, "bit_rate"),
-                        };
-                        v.Fps = ParseRational(GetStr(s, "avg_frame_rate"));
-                        if (v.Fps <= 0) v.Fps = ParseRational(GetStr(s, "r_frame_rate"));
-                        info.Video = v;
-                        if (info.Duration <= 0) info.Duration = GetDouble(s, "duration");
-                    }
-                }
-                else if (type == "audio")
-                {
-                    info.AudioStreamCount++;
-                    if (info.Audio == null)
-                    {
-                        info.Audio = new AudioStreamInfo
-                        {
-                            Codec = GetStr(s, "codec_name"),
-                            SampleRate = (int)GetLong(s, "sample_rate"),
-                            Channels = (int)GetLong(s, "channels"),
-                            BitRate = GetLong(s, "bit_rate"),
-                        };
-                        if (info.Duration <= 0) info.Duration = GetDouble(s, "duration");
-                    }
-                }
-            }
-        }
-
-        return info;
-    }
+    public static MediaInfo Parse(string file, string json) => ProbeSnapshot.Parse(file, json).ToMediaInfo();
 
     public static string BuildSummary(MediaInfo? info)
     {
@@ -194,43 +118,4 @@ public static class MediaProbe
         if (mb < 1024) return $"{mb:0.0} MB";
         return $"{mb / 1024.0:0.00} GB";
     }
-
-    private static double ParseRational(string s)
-    {
-        if (string.IsNullOrWhiteSpace(s)) return 0;
-        var parts = s.Split('/');
-        if (parts.Length == 2 &&
-            double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var num) &&
-            double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var den) && den != 0)
-            return num / den;
-        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
-    }
-
-    private static string GetStr(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var el)) return "";
-        return el.ValueKind switch
-        {
-            JsonValueKind.String => el.GetString() ?? "",
-            JsonValueKind.Number => el.GetRawText(),
-            _ => "",
-        };
-    }
-
-    private static double GetDouble(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var el)) return 0;
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var d)) return d;
-        if (el.ValueKind == JsonValueKind.String && double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ds)) return ds;
-        return 0;
-    }
-
-    private static long GetLong(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var el)) return 0;
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var l)) return l;
-        if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ls)) return ls;
-        return 0;
-    }
-
 }

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using ClipVault.Media;
 
 namespace ClipVault.Editing;
@@ -58,16 +57,7 @@ public sealed class ClipTechInfo
 
     public double FpsValue => ParseRational(AvgFrameRate) is > 0 and var a ? a : ParseRational(RFrameRate);
 
-    public static double ParseRational(string s)
-    {
-        if (string.IsNullOrWhiteSpace(s)) return 0;
-        var parts = s.Split('/');
-        if (parts.Length == 2 &&
-            double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var num) &&
-            double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var den) && den != 0)
-            return num / den;
-        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
-    }
+    public static double ParseRational(string s) => ProbeValues.ParseRational(s);
 }
 
 /// <summary>ffprobe 探测剪辑参数（ffprobe -show_streams -show_format -print_format json）。</summary>
@@ -81,67 +71,41 @@ public static class ClipProbe
         if (!File.Exists(file))
             throw new FileNotFoundException("视频文件不存在", file);
 
-        var args = new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file };
-        var res = await (process ?? SystemMediaProcess.Instance)
-            .RunAsync(ffprobePath, args, ct: ct).ConfigureAwait(false);
-        res.EnsureSuccess();
-        if (string.IsNullOrWhiteSpace(res.Stdout))
-            throw new InvalidOperationException($"ffprobe 未返回输出（退出码 {res.ExitCode}）：{file}");
-        return Parse(file, res.Stdout);
+        var snapshot = await FfprobeProbe.ProbeAsync(ffprobePath, file, ct, process).ConfigureAwait(false);
+        return ToClipTechInfo(file, snapshot);
     }
 
-    public static ClipTechInfo Parse(string file, string json)
+    public static ClipTechInfo Parse(string file, string json) => ToClipTechInfo(file, ProbeSnapshot.Parse(file, json));
+
+    private static ClipTechInfo ToClipTechInfo(string file, ProbeSnapshot snapshot)
     {
-        var info = new ClipTechInfo { Path = file };
+        var v = snapshot.FirstVideo ?? throw new InvalidDataException("未探测到视频流：" + file);
         var fi = new FileInfo(file);
-        if (fi.Exists) info.SizeBytes = fi.Length;
-
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        if (root.TryGetProperty("format", out var fmt) && fmt.ValueKind == JsonValueKind.Object)
+        var info = new ClipTechInfo
         {
-            info.FormatName = GetStr(fmt, "format_name");
-            info.DurationSeconds = GetDouble(fmt, "duration");
-        }
-
-        bool videoFound = false;
-        if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
+            Path = file,
+            SizeBytes = fi.Exists ? fi.Length : 0,
+            FormatName = snapshot.FormatName,
+            DurationSeconds = snapshot.Duration,
+            VideoCodec = v.Codec,
+            VideoProfile = v.Profile,
+            Width = v.Width,
+            Height = v.Height,
+            PixelFormat = v.PixelFormat,
+            RFrameRate = v.RFrameRate,
+            AvgFrameRate = v.AvgFrameRate,
+            TimeBase = v.TimeBase,
+            SampleAspectRatio = v.SampleAspectRatio,
+        };
+        if (snapshot.FirstAudio is { } a)
         {
-            foreach (var s in streams.EnumerateArray())
-            {
-                var type = GetStr(s, "codec_type");
-                if (type == "video" && !videoFound)
-                {
-                    if (s.TryGetProperty("disposition", out var disp) && disp.ValueKind == JsonValueKind.Object &&
-                        disp.TryGetProperty("attached_pic", out var ap) && ap.ValueKind == JsonValueKind.Number &&
-                        ap.GetInt32() != 0)
-                        continue;
-                    videoFound = true;
-                    info.VideoCodec = GetStr(s, "codec_name");
-                    info.VideoProfile = GetStr(s, "profile");
-                    info.Width = (int)GetLong(s, "width");
-                    info.Height = (int)GetLong(s, "height");
-                    info.PixelFormat = GetStr(s, "pix_fmt");
-                    info.RFrameRate = GetStr(s, "r_frame_rate");
-                    info.AvgFrameRate = GetStr(s, "avg_frame_rate");
-                    info.TimeBase = GetStr(s, "time_base");
-                    info.SampleAspectRatio = GetStr(s, "sample_aspect_ratio");
-                    if (info.DurationSeconds <= 0) info.DurationSeconds = GetDouble(s, "duration");
-                }
-                else if (type == "audio" && !info.HasAudio)
-                {
-                    info.HasAudio = true;
-                    info.AudioCodec = GetStr(s, "codec_name");
-                    info.AudioProfile = GetStr(s, "profile");
-                    info.AudioSampleRate = (int)GetLong(s, "sample_rate");
-                    info.AudioChannels = (int)GetLong(s, "channels");
-                    info.AudioChannelLayout = GetStr(s, "channel_layout");
-                }
-            }
+            info.HasAudio = true;
+            info.AudioCodec = a.Codec;
+            info.AudioProfile = a.Profile;
+            info.AudioSampleRate = a.SampleRate;
+            info.AudioChannels = a.Channels;
+            info.AudioChannelLayout = a.ChannelLayout;
         }
-
-        if (!videoFound)
-            throw new InvalidDataException("未探测到视频流：" + file);
         return info;
     }
 
@@ -176,34 +140,5 @@ public static class ClipProbe
                 diffs.Add($"声道布局 {a.AudioChannelLayout}≠{b.AudioChannelLayout}");
         }
         return diffs.Count == 0 ? "参数一致" : string.Join("；", diffs);
-    }
-
-    private static string GetStr(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var el)) return "";
-        return el.ValueKind switch
-        {
-            JsonValueKind.String => el.GetString() ?? "",
-            JsonValueKind.Number => el.GetRawText(),
-            _ => "",
-        };
-    }
-
-    private static double GetDouble(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var el)) return 0;
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var d)) return d;
-        if (el.ValueKind == JsonValueKind.String &&
-            double.TryParse(el.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var ds)) return ds;
-        return 0;
-    }
-
-    private static long GetLong(JsonElement obj, string name)
-    {
-        if (!obj.TryGetProperty(name, out var el)) return 0;
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var l)) return l;
-        if (el.ValueKind == JsonValueKind.String &&
-            long.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ls)) return ls;
-        return 0;
     }
 }

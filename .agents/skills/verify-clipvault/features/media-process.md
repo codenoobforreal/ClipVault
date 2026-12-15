@@ -24,21 +24,21 @@ This is an internal module checked through the app's selftest entry; users see i
 
 Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c Debug`), test clips exist, no other `ClipVault.exe` running, interactive desktop, FFmpeg/FFprobe resolvable for the three real-adapter checks.
 
-- **Dev media selftest (14 checks):**
+- **Dev media selftest (15 checks):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name media-process-dev --root .artifacts/verify-clipvault/roots/media-dev --scenario media
   ```
-  Expect `selftest: PASS checks=14/14`; report `Metrics.selftest_mode == "media"`, `real_progress_events > 0`, `real_failure_exit_code != 0`, `real_cancel_ms`, `clip_signature`, `proxy_progress_fractions`, `edit_fake_calls == 2`.
+  Expect `selftest: PASS checks=15/15`; report `Metrics.selftest_mode == "media"`, `real_progress_events > 0`, `real_failure_exit_code != 0`, `real_cancel_ms`, `clip_signature`, `proxy_progress_fractions`, `edit_fake_calls == 2`.
 - **Packaged media selftest:**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name media-process-dist --root .artifacts/verify-clipvault/roots/media-dist2 --scenario media
   ```
-  Expect `checks=14/14` and report `ffmpeg_path` under `dist/ClipVault/runtime/ffmpeg/` when applicable.
+  Expect `checks=15/15` and report `ffmpeg_path` under `dist/ClipVault/runtime/ffmpeg/` when applicable.
 - **Regressions:** default `--selftest` 20/20, `--scenario proxy-failure` 6/6, `--scenario library` 23/23, `--scenario m2` 22/22, `--scenario m3` 11/11, `--scenario m4` 18/18, `--scenario m5` 11/11 (dev and dist).
 
 ## Gotchas
 
-- The 3 real-adapter checks need a working ffmpeg (`_tools.FfmpegPath`); the other 8 fake-adapter checks plus 3 playback-source checks run through fakes and do not need real media tools (the app still resolves them at startup as usual).
+- The 3 real-adapter checks need a working ffmpeg (`_tools.FfmpegPath`); the other 8 fake-adapter checks, 1 unified probe parse check (MediaInfo/ClipTechInfo from one ffprobe JSON) plus 3 playback-source checks run without launching real media tools (the app still resolves them at startup as usual).
 - The media selftest writes unique proxy/thumbnail fingerprints under the target root's `proxies/` and `thumbs/` and deletes them plus its temp directory in `finally`; use `--root` to keep the repo root clean.
 - `ProxyService`/`ThumbnailService` pre-check that the exe path exists before calling the injected runner; tests pass the real resolved path and let the fake intercept.
 - Error wording changed from `ffmpeg 退出码 X：…` to `ffmpeg 失败（退出码 X）：…` with a uniform 400-character stderr tail; thumbnail errors are wrapped with `缩略图条生成失败：`.

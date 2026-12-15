@@ -31,7 +31,7 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 - M3 备份/导入自测（11 项，使用独立临时数据库与目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json`
 - M4 剪辑台自测（18 项，使用独立临时数据库/目录并生成小夹具）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json`
 - M5 压测自测（11 项，默认 1000 合成 + 20 真实小视频，独立临时库）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json`
-- 媒体进程 module 自测（14 项，3 真实 + 8 fake adapter + 3 播放源状态机假 player / 假 proxy，独立临时目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json`
+- 媒体进程 module 自测（15 项，3 真实 + 8 fake adapter + 1 统一探测解析 + 3 播放源状态机假 player / 假 proxy，独立临时目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json`
 - 片尾状态与重播自测（6 项）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json`
 - 绿色打包产物包含 `runtime/VERSIONS.txt` 版本与哈希清单，`scripts/pack.sh` 在打包后校验必需文件与目录。
 - 绿色打包：`bash scripts/pack.sh`，产物为 `dist/ClipVault/`。

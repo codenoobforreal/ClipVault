@@ -230,6 +230,29 @@ internal sealed class MediaVerification
             report.AddCheck("ClipProbe 经 fake adapter：剪辑签名解析与失败错误", clipSuccess && clipErrorOk,
                 $"调用次数={clipFake.Calls.Count}，签名={clipInfo.Signature}，时长={clipInfo.DurationSeconds:0.000}s，失败错误=「{clipErrorMessage}」");
 
+            // ---------- 5a. 统一探测解析：同一 JSON 投影为 MediaInfo 与 ClipTechInfo（跳过封面流、时长回退） ----------
+            const string sharedJson = """
+                {"format":{"format_name":"matroska,webm","size":"2048","bit_rate":"1000000"},
+                 "streams":[
+                   {"codec_type":"video","codec_name":"mjpeg","width":320,"height":240,"disposition":{"attached_pic":1}},
+                   {"codec_type":"video","codec_name":"hevc","profile":"Main 10","width":1280,"height":720,"pix_fmt":"yuv420p10le","r_frame_rate":"30/1","avg_frame_rate":"30000/1001","time_base":"1/90000","sample_aspect_ratio":"1:1","duration":"3.5","bit_rate":"800000"},
+                   {"codec_type":"audio","codec_name":"aac","profile":"LC","sample_rate":"48000","channels":2,"channel_layout":"stereo"}
+                 ]}
+                """;
+            var sharedMedia = MediaProbe.Parse(videoPath, sharedJson);
+            var sharedClip = ClipProbe.Parse(videoPath, sharedJson);
+            bool sharedOk = sharedMedia.VideoStreamCount == 1 && sharedMedia.AudioStreamCount == 1
+                && sharedMedia.Video is { Codec: "hevc", Width: 1280, Height: 720, PixelFormat: "yuv420p10le" }
+                && sharedMedia.Audio is { Codec: "aac", SampleRate: 48000, Channels: 2 }
+                && sharedMedia.ContainerText == "MKV"
+                && Math.Abs(sharedMedia.Duration - 3.5) < 0.001
+                && Math.Abs(sharedMedia.Video!.Fps - 30000.0 / 1001) < 0.001
+                && Math.Abs(sharedClip.DurationSeconds - sharedMedia.Duration) < 0.001
+                && sharedClip.Signature == "hevc|main 10|1280|720|yuv420p10le|30/1|1/90000|1:1|a|aac|lc|48000|2|stereo"
+                && sharedClip.SizeBytes == new FileInfo(videoPath).Length;
+            report.AddCheck("统一探测解析：同一 JSON 投影为媒体参数与剪辑签名（跳过封面流、时长回退）", sharedOk,
+                $"媒体={sharedMedia.Video?.Codec} {sharedMedia.Video?.Width}×{sharedMedia.Video?.Height}，流数(视频/音频)={sharedMedia.VideoStreamCount}/{sharedMedia.AudioStreamCount}，时长={sharedMedia.Duration:0.000}s，fps={sharedMedia.Video?.Fps:0.000}；剪辑签名={sharedClip.Signature}，时长={sharedClip.DurationSeconds:0.000}s");
+
             // ---------- 6. KeyframeService 经 fake adapter + 纯解析 ----------
             var keyFake = new FakeMediaProcess
             {
