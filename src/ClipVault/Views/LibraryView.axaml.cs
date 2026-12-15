@@ -20,6 +20,7 @@ public partial class LibraryView : UserControl
 
     private readonly LibraryViewModel _vm = new();
     private LibraryStore? _store;
+    private LibraryIntake? _intake;
     private EntryQuery _query = new();
 
     /// <summary>自测可替换文件选择器来源；生产为空时使用 Avalonia 原生文件选择器。</summary>
@@ -36,6 +37,7 @@ public partial class LibraryView : UserControl
 
     public LibraryViewModel ViewModel => _vm;
     public LibraryStore? Store => _store;
+    private LibraryIntake? Intake => _store == null ? null : (_intake ??= new LibraryIntake(_store, AppServices.Tools.FfprobePath));
 
     public LibraryView()
     {
@@ -47,6 +49,7 @@ public partial class LibraryView : UserControl
     public void UseStore(LibraryStore store)
     {
         _store = store;
+        _intake = null;
         _query = new EntryQuery();
         Reload();
     }
@@ -194,7 +197,7 @@ public partial class LibraryView : UserControl
             if (mode == ImportMode.Replace)
             {
                 var owner = TopLevel.GetTopLevel(this) as Window;
-                long current = store.CountEntries();
+                long current = store.GetStats().TotalEntries;
                 bool confirmed = owner == null || await ConfirmDialog.ShowAsync(
                     owner,
                     $"清空重建媒体库将删除当前 {current} 条条目、人员与类别，再导入备份包；原片视频文件不会被删除。确定继续？",
@@ -239,13 +242,13 @@ public partial class LibraryView : UserControl
             string modeLabel = mode == ImportMode.Replace ? "重建" : "合并";
             var msg = $"备份导入完成（{modeLabel}）：备份 {summary.TotalInBackup} 条，新增 {summary.Created} 条，合并 {summary.Merged} 条";
             if (mode == ImportMode.Replace) msg += $"，已清空 {summary.ReplacedCleared} 条旧条目";
-            msg += $"，当前缺失 {store.CountMissing()} 条";
+            msg += $"，当前缺失 {summary.MissingCount} 条";
 
             RelocationResult? relocation = null;
-            var missingNew = store.GetMissingEntries(summary.CreatedIds);
-            if (missingNew.Count > 0)
+            var missingNewIds = summary.MissingCreatedIds;
+            if (missingNewIds.Count > 0)
             {
-                _vm.StatusText = msg + $"；有 {missingNew.Count} 条新导入原片缺失，请选择目标目录扫描重绑定…";
+                _vm.StatusText = msg + $"；有 {missingNewIds.Count} 条新导入原片缺失，请选择目标目录扫描重绑定…";
                 string? scanDir = await PickFolderPathAsync("选择目标媒体目录（按内容指纹重新绑定缺失原片）");
                 if (!string.IsNullOrWhiteSpace(scanDir))
                 {
@@ -314,8 +317,7 @@ public partial class LibraryView : UserControl
     public async Task<RelocationResult> RelocateHistoryAsync()
     {
         if (_store == null) return new RelocationResult();
-        var dirs = _store.GetHistoricalDirectories();
-        return await RunRelocationAsync(dirs, null, "历史媒体目录");
+        return await RunRelocationAsync(null, null, "历史媒体目录");
     }
 
     /// <summary>「重定位目录…」按钮路径：选择目录后重定位；若当前选中条目丢失则只重定位该条目，否则重定位全部丢失条目。</summary>
@@ -345,7 +347,7 @@ public partial class LibraryView : UserControl
         return await RunRelocationAsync(new[] { directory }, onlyEntryIds, "指定目录");
     }
 
-    private async Task<RelocationResult> RunRelocationAsync(IReadOnlyList<string> dirs, IReadOnlyCollection<long>? only, string label)
+    private async Task<RelocationResult> RunRelocationAsync(IReadOnlyList<string>? dirs, IReadOnlyCollection<long>? only, string label)
     {
         if (_store == null) return new RelocationResult();
         var store = _store;
@@ -359,7 +361,7 @@ public partial class LibraryView : UserControl
         RelocationResult result;
         try
         {
-            result = await Task.Run(() => new RelocationService().Relocate(store, dirs, only, progress));
+            result = await Task.Run(() => store.RelocateMissing(dirs, only, progress));
         }
         catch (Exception ex)
         {
@@ -381,126 +383,45 @@ public partial class LibraryView : UserControl
         if (hit != null)
             _vm.DetailMessage = $"已重定位：{hit.OldPath} → {hit.NewPath}";
         else if (only != null)
-            _vm.DetailMessage = "未找到匹配的内容指纹：" + (dirs.FirstOrDefault() ?? "");
+            _vm.DetailMessage = "未找到匹配的内容指纹：" + (dirs?.FirstOrDefault() ?? "历史媒体目录");
         else
             _vm.DetailMessage = "";
         return result;
     }
 
-    /// <summary>入库一个或多个本地视频：FFprobe 回填技术参数、计算内容指纹并写入媒体库。</summary>
+    /// <summary>入库一个或多个本地视频：校验原片、探测技术参数、计算内容指纹并写入媒体库。</summary>
     public async Task<List<IngestResult>> IngestFilesAsync(IEnumerable<string> paths)
     {
         var results = new List<IngestResult>();
-        if (_store == null) return results;
-        var store = _store;
+        var intake = Intake;
+        if (intake == null) return results;
         _vm.IsBusy = true;
-        int created = 0, existing = 0;
-        var errors = new List<string>();
-        long? lastId = null;
         try
         {
-            var input = paths.ToList();
-            var validPaths = new List<string>();
-            foreach (var raw in input)
+            _vm.StatusText = "正在入库：并行探测文件…";
+            var outcome = await intake.IngestAsync(paths.ToList());
+            results = outcome.ToIngestResults();
+            foreach (var r in results)
             {
-                try
-                {
-                    var path = Path.GetFullPath(raw);
-                    if (!File.Exists(path)) errors.Add($"{Path.GetFileName(path)}：文件不存在");
-                    else validPaths.Add(path);
-                }
-                catch (Exception ex)
-                {
-                    errors.Add($"{Path.GetFileName(raw)}：{ex.Message}");
-                }
+                DiagLog.Write($"ingest {(r.Created ? "created" : "existing")}: id={r.EntryId} path={r.Entry.FilePath}");
             }
-            if (validPaths.Count == 0)
-            {
-                Reload(null);
-                _vm.StatusText = "入库完成：新建 0 条，已存在 0 条；" + string.Join("；", errors);
-                return results;
-            }
-
-            _vm.StatusText = $"正在入库：并行探测 {validPaths.Count} 个文件…";
-            var probes = new MediaInfo?[validPaths.Count];
-            var fingerprints = new string[validPaths.Count];
-            var perFileErrors = new string?[validPaths.Count];
-            var ffprobe = AppServices.Tools.FfprobePath;
-            using var gate = new SemaphoreSlim(4);
-            var probeTasks = validPaths.Select(async (path, index) =>
-            {
-                await gate.WaitAsync();
-                try
-                {
-                    if (ffprobe.Length > 0)
-                    {
-                        try
-                        {
-                            probes[index] = await MediaProbe.ProbeAsync(ffprobe, path);
-                        }
-                        catch (Exception ex)
-                        {
-                            DiagLog.Write($"library probe failed: {path}: {ex.Message}");
-                            perFileErrors[index] = $"{Path.GetFileName(path)}：探测失败 {ex.Message}";
-                        }
-                    }
-                    else
-                    {
-                        perFileErrors[index] = $"{Path.GetFileName(path)}：未找到 ffprobe.exe，技术参数未回填";
-                    }
-                    fingerprints[index] = await Task.Run(() => Fingerprint.ComputeQuick(path));
-                }
-                catch (Exception ex)
-                {
-                    DiagLog.Write($"ingest prepare failed: {path}: {ex}");
-                    perFileErrors[index] = $"{Path.GetFileName(path)}：{ex.Message}";
-                }
-                finally
-                {
-                    gate.Release();
-                }
-            }).ToList();
-            await Task.WhenAll(probeTasks);
-
-            var candidates = new List<IngestBatchItem>();
-            for (int i = 0; i < validPaths.Count; i++)
-            {
-                if (perFileErrors[i] != null) errors.Add(perFileErrors[i]!);
-                if (string.IsNullOrEmpty(fingerprints[i])) continue;
-                candidates.Add(new IngestBatchItem
-                {
-                    Path = validPaths[i],
-                    Info = probes[i],
-                    Fingerprint = fingerprints[i],
-                });
-            }
-
-            if (candidates.Count > 0)
-            {
-                _vm.StatusText = $"正在写入媒体库：{candidates.Count} 条…";
-                results = await Task.Run(() => store.IngestBatch(candidates));
-                foreach (var result in results)
-                {
-                    lastId = result.EntryId;
-                    if (result.Created) created++; else existing++;
-                    DiagLog.Write($"ingest {(result.Created ? "created" : "existing")}: id={result.EntryId} path={result.Entry.FilePath}");
-                }
-            }
+            long? lastId = results.Count > 0 ? results[^1].EntryId : null;
+            Reload(lastId);
+            var msg = $"入库完成：新建 {outcome.CreatedCount} 条，已存在 {outcome.ExistingCount} 条";
+            var errors = outcome.Errors;
+            if (errors.Count > 0) msg += "；" + string.Join("；", errors);
+            _vm.StatusText = msg;
         }
         catch (Exception ex)
         {
             DiagLog.Write("ingest batch failed: " + ex);
-            errors.Add(ex.Message);
+            Reload(null);
+            _vm.StatusText = "入库完成：新建 0 条，已存在 0 条；" + ex.Message;
         }
         finally
         {
             _vm.IsBusy = false;
         }
-
-        Reload(lastId);
-        var msg = $"入库完成：新建 {created} 条，已存在 {existing} 条";
-        if (errors.Count > 0) msg += "；" + string.Join("；", errors);
-        _vm.StatusText = msg;
         return results;
     }
 
@@ -646,35 +567,19 @@ public partial class LibraryView : UserControl
     public async Task<bool> ReprobeSelectedAsync()
     {
         if (_store == null || _vm.SelectedEntry == null) return false;
-        var store = _store;
+        var intake = Intake!;
         var entry = _vm.SelectedEntry;
-        if (!File.Exists(entry.FilePath))
+        _vm.StatusText = "正在重新探测：" + Path.GetFileName(entry.FilePath);
+        var res = await intake.ReprobeAsync(entry.Id, entry.FilePath);
+        if (res.Error.Length > 0)
         {
-            _vm.DetailMessage = "原片不存在，无法重新探测：" + entry.FilePath;
+            _vm.DetailMessage = res.Error;
             return false;
         }
-        var ffprobe = AppServices.Tools.FfprobePath;
-        if (ffprobe.Length == 0)
-        {
-            _vm.DetailMessage = "未找到 ffprobe.exe，无法重新探测";
-            return false;
-        }
-        try
-        {
-            _vm.StatusText = "正在重新探测：" + Path.GetFileName(entry.FilePath);
-            var info = await MediaProbe.ProbeAsync(ffprobe, entry.FilePath);
-            var fp = await Task.Run(() => Fingerprint.ComputeQuick(entry.FilePath));
-            await Task.Run(() => store.UpdateTechnical(entry.Id, entry.FilePath, info, fp));
-            _vm.DetailMessage = "";
-            Reload(entry.Id);
-            _vm.StatusText = "已重新探测并回填技术参数：" + Path.GetFileName(entry.FilePath);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _vm.DetailMessage = "重新探测失败：" + ex.Message;
-            return false;
-        }
+        _vm.DetailMessage = "";
+        Reload(entry.Id);
+        _vm.StatusText = "已重新探测并回填技术参数：" + Path.GetFileName(entry.FilePath);
+        return true;
     }
 
     private async void OnDeleteClick(object? sender, RoutedEventArgs e)

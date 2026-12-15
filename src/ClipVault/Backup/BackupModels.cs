@@ -97,6 +97,7 @@ public sealed class BackupImportSummary
     public List<long> CreatedIds { get; init; } = new();
     public List<long> MergedIds { get; init; } = new();
     public int MissingCount { get; init; }
+    public List<long> MissingCreatedIds { get; init; } = new();
     public int RelocatedCount { get; init; }
     public RelocationResult? Relocation { get; init; }
 }

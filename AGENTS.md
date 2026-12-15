@@ -25,7 +25,7 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
   - `--selftest-proxy-height 480|720|1080` 指定代理档位，默认 720。
   - `--selftest-proxy-failure` 运行 6 项代理失败回退检查。
   - `CLIPVAULT_ROOT=<目录>` 隔离可写数据目录，工具仍从捆绑目录、配置覆盖或 PATH 查找。
-- 媒体库自测（20 项，使用独立临时数据库）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json`
+- 媒体库自测（23 项，使用独立临时数据库）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json`
 - 媒体库数据库位于数据根目录的 `data/library.db`（SQLite，WAL，FTS5）。
 - M2 搜索/重定位自测（22 项，使用独立临时数据库与目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json`
 - M3 备份/导入自测（11 项，使用独立临时数据库与目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json`

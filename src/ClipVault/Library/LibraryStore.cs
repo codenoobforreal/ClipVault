@@ -8,7 +8,7 @@ namespace ClipVault.Library;
 /// 媒体库 SQLite 存储：建表、入库（自动回填技术参数）、元数据增删改查、FTS5 同步。
 /// 单文件 data/library.db，WAL 模式，外键级联。
 /// </summary>
-public sealed class LibraryStore
+public sealed partial class LibraryStore
 {
     public const int SchemaVersion = 1;
     public const string StatusOnline = "online";
@@ -115,84 +115,8 @@ public sealed class LibraryStore
 
     // ---------------------------------------------------------------- 入库
 
-    public IngestResult Ingest(string path, MediaInfo? info, string fingerprint)
-    {
-        path = Path.GetFullPath(path);
-        var mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).ToString("o") : "";
-        var now = NowIso();
-
-        using var conn = Open();
-        using var tx = conn.BeginTransaction();
-
-        long? existingId = null;
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.Transaction = tx;
-            cmd.CommandText = """
-                SELECT id FROM entries
-                WHERE file_path = $path OR ($fp <> '' AND fingerprint = $fp)
-                ORDER BY (file_path = $path) DESC, id ASC
-                LIMIT 1
-                """;
-            cmd.Parameters.AddWithValue("$path", path);
-            cmd.Parameters.AddWithValue("$fp", fingerprint ?? "");
-            var r = cmd.ExecuteScalar();
-            if (r is long l) existingId = l;
-        }
-
-        long id;
-        bool created;
-        if (existingId is long eid)
-        {
-            using var upd = conn.CreateCommand();
-            upd.Transaction = tx;
-            upd.CommandText = """
-                UPDATE entries SET
-                    duration=$duration, width=$width, height=$height, fps=$fps,
-                    video_codec=$vc, video_profile=$vp, pixel_format=$pf,
-                    audio_codec=$ac, audio_sample_rate=$asr, audio_channels=$ach,
-                    bitrate=$br, file_size=$fs, container=$container,
-                    file_path=$path, fingerprint=$fp, file_status='online',
-                    file_mtime_utc=$mtime, updated_at=$now
-                WHERE id=$id
-                """;
-            BindTechnical(upd, info, path, fingerprint, mtime, now);
-            upd.Parameters.AddWithValue("$id", eid);
-            upd.ExecuteNonQuery();
-            id = eid;
-            created = false;
-        }
-        else
-        {
-            using var ins = conn.CreateCommand();
-            ins.Transaction = tx;
-            ins.CommandText = """
-                INSERT INTO entries (
-                    duration, width, height, fps, video_codec, video_profile, pixel_format,
-                    audio_codec, audio_sample_rate, audio_channels, bitrate, file_size, container,
-                    file_path, fingerprint, file_status, file_mtime_utc, created_at, updated_at
-                ) VALUES (
-                    $duration, $width, $height, $fps, $vc, $vp, $pf,
-                    $ac, $asr, $ach, $br, $fs, $container,
-                    $path, $fp, 'online', $mtime, $now, $now
-                );
-                SELECT last_insert_rowid();
-                """;
-            BindTechnical(ins, info, path, fingerprint, mtime, now);
-            id = (long)ins.ExecuteScalar()!;
-            created = true;
-            SyncFts(conn, tx, id);
-        }
-
-        tx.Commit();
-        return new IngestResult { EntryId = id, Created = created, Entry = GetById(id)! };
-    }
-
-    /// <summary>
-    /// 批量入库（单事务）：逐条按路径或内容指纹复用已有条目，否则新建并同步 FTS。
-    /// 返回结果与输入顺序一致。用于大批量导入与导入工具链。
-    /// </summary>
-    public List<IngestResult> IngestBatch(IReadOnlyList<IngestBatchItem> items)
+    /// <summary>入库核心（单条与批量共用）：单事务逐条按路径或内容指纹复用已有条目，否则新建并同步 FTS。</summary>
+    internal List<IngestResult> IngestPrepared(IReadOnlyList<IngestBatchItem> items)
     {
         var results = new List<IngestResult>(items?.Count ?? 0);
         if (items == null || items.Count == 0) return results;
@@ -203,71 +127,7 @@ public sealed class LibraryStore
         {
             foreach (var item in items)
             {
-                string path = Path.GetFullPath(item.Path);
-                string fingerprint = item.Fingerprint ?? "";
-                var info = item.Info;
-                string mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).ToString("o") : "";
-                string now = NowIso();
-
-                long? existingId = null;
-                using (var cmd = conn.CreateCommand())
-                {
-                    cmd.Transaction = tx;
-                    cmd.CommandText = """
-                        SELECT id FROM entries
-                        WHERE file_path = $path OR ($fp <> '' AND fingerprint = $fp)
-                        ORDER BY (file_path = $path) DESC, id ASC
-                        LIMIT 1
-                        """;
-                    cmd.Parameters.AddWithValue("$path", path);
-                    cmd.Parameters.AddWithValue("$fp", fingerprint);
-                    var r = cmd.ExecuteScalar();
-                    if (r is long l) existingId = l;
-                }
-
-                long id;
-                bool created;
-                if (existingId is long eid)
-                {
-                    using var upd = conn.CreateCommand();
-                    upd.Transaction = tx;
-                    upd.CommandText = """
-                        UPDATE entries SET
-                            duration=$duration, width=$width, height=$height, fps=$fps,
-                            video_codec=$vc, video_profile=$vp, pixel_format=$pf,
-                            audio_codec=$ac, audio_sample_rate=$asr, audio_channels=$ach,
-                            bitrate=$br, file_size=$fs, container=$container,
-                            file_path=$path, fingerprint=$fp, file_status='online',
-                            file_mtime_utc=$mtime, updated_at=$now
-                        WHERE id=$id
-                        """;
-                    BindTechnical(upd, info, path, fingerprint, mtime, now);
-                    upd.Parameters.AddWithValue("$id", eid);
-                    upd.ExecuteNonQuery();
-                    id = eid;
-                    created = false;
-                }
-                else
-                {
-                    using var ins = conn.CreateCommand();
-                    ins.Transaction = tx;
-                    ins.CommandText = """
-                        INSERT INTO entries (
-                            duration, width, height, fps, video_codec, video_profile, pixel_format,
-                            audio_codec, audio_sample_rate, audio_channels, bitrate, file_size, container,
-                            file_path, fingerprint, file_status, file_mtime_utc, created_at, updated_at
-                        ) VALUES (
-                            $duration, $width, $height, $fps, $vc, $vp, $pf,
-                            $ac, $asr, $ach, $br, $fs, $container,
-                            $path, $fp, 'online', $mtime, $now, $now
-                        );
-                        SELECT last_insert_rowid();
-                        """;
-                    BindTechnical(ins, info, path, fingerprint, mtime, now);
-                    id = (long)ins.ExecuteScalar()!;
-                    created = true;
-                    SyncFts(conn, tx, id);
-                }
+                var (id, created) = UpsertEntry(conn, tx, item);
                 pairs.Add((id, created));
             }
             tx.Commit();
@@ -307,6 +167,85 @@ public sealed class LibraryStore
         return results;
     }
 
+    /// <summary>单条入库（内部核心的便捷入口；生产调用方经 LibraryIntake 入库）。</summary>
+    internal IngestResult Ingest(string path, MediaInfo? info, string fingerprint)
+    {
+        var results = IngestPrepared(new[]
+        {
+            new IngestBatchItem { Path = path, Info = info, Fingerprint = fingerprint ?? "" },
+        });
+        return results[0];
+    }
+
+    /// <summary>批量入库（单事务）；与单条入库共用 IngestPrepared 实现。</summary>
+    internal List<IngestResult> IngestBatch(IReadOnlyList<IngestBatchItem> items) => IngestPrepared(items);
+
+    private static (long Id, bool Created) UpsertEntry(SqliteConnection conn, SqliteTransaction tx, IngestBatchItem item)
+    {
+        string path = Path.GetFullPath(item.Path);
+        string fingerprint = item.Fingerprint ?? "";
+        var info = item.Info;
+        string mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).ToString("o") : "";
+        string now = NowIso();
+
+        long? existingId = null;
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                SELECT id FROM entries
+                WHERE file_path = $path OR ($fp <> '' AND fingerprint = $fp)
+                ORDER BY (file_path = $path) DESC, id ASC
+                LIMIT 1
+                """;
+            cmd.Parameters.AddWithValue("$path", path);
+            cmd.Parameters.AddWithValue("$fp", fingerprint);
+            var r = cmd.ExecuteScalar();
+            if (r is long l) existingId = l;
+        }
+
+        if (existingId is long eid)
+        {
+            using var upd = conn.CreateCommand();
+            upd.Transaction = tx;
+            upd.CommandText = """
+                UPDATE entries SET
+                    duration=$duration, width=$width, height=$height, fps=$fps,
+                    video_codec=$vc, video_profile=$vp, pixel_format=$pf,
+                    audio_codec=$ac, audio_sample_rate=$asr, audio_channels=$ach,
+                    bitrate=$br, file_size=$fs, container=$container,
+                    file_path=$path, fingerprint=$fp, file_status='online',
+                    file_mtime_utc=$mtime, updated_at=$now
+                WHERE id=$id
+                """;
+            BindTechnical(upd, info, path, fingerprint, mtime, now);
+            upd.Parameters.AddWithValue("$id", eid);
+            upd.ExecuteNonQuery();
+            return (eid, false);
+        }
+
+        using (var ins = conn.CreateCommand())
+        {
+            ins.Transaction = tx;
+            ins.CommandText = """
+                INSERT INTO entries (
+                    duration, width, height, fps, video_codec, video_profile, pixel_format,
+                    audio_codec, audio_sample_rate, audio_channels, bitrate, file_size, container,
+                    file_path, fingerprint, file_status, file_mtime_utc, created_at, updated_at
+                ) VALUES (
+                    $duration, $width, $height, $fps, $vc, $vp, $pf,
+                    $ac, $asr, $ach, $br, $fs, $container,
+                    $path, $fp, 'online', $mtime, $now, $now
+                );
+                SELECT last_insert_rowid();
+                """;
+            BindTechnical(ins, info, path, fingerprint, mtime, now);
+            long id = (long)ins.ExecuteScalar()!;
+            SyncFts(conn, tx, id);
+            return (id, true);
+        }
+    }
+
     private static void BindTechnical(SqliteCommand cmd, MediaInfo? info, string path, string? fp, string mtime, string now)
     {
         var v = info?.Video;
@@ -332,7 +271,7 @@ public sealed class LibraryStore
 
     // ---------------------------------------------------------------- 查询
 
-    public List<LibraryEntry> GetAll()
+    internal List<LibraryEntry> GetAll()
     {
         using var conn = Open();
         var list = ReadEntries(conn, "SELECT * FROM entries ORDER BY updated_at DESC, id DESC");
@@ -340,7 +279,7 @@ public sealed class LibraryStore
         return list;
     }
 
-    public LibraryEntry? GetById(long id)
+    internal LibraryEntry? GetById(long id)
     {
         using var conn = Open();
         var list = ReadEntries(conn, "SELECT * FROM entries WHERE id=$id", ("$id", id));
@@ -349,30 +288,16 @@ public sealed class LibraryStore
         return list[0];
     }
 
-    /// <summary>按原片路径或内容指纹查找已有条目。</summary>
-    public LibraryEntry? FindByPathOrFingerprint(string path, string fingerprint)
-    {
-        path = Path.GetFullPath(path);
-        using var conn = Open();
-        var list = ReadEntries(conn,
-            """
-            SELECT * FROM entries
-            WHERE file_path=$path OR ($fp <> '' AND fingerprint=$fp)
-            ORDER BY (file_path=$path) DESC, id ASC LIMIT 1
-            """,
-            ("$path", path), ("$fp", fingerprint ?? ""));
-        if (list.Count == 0) return null;
-        LoadRelations(conn, list);
-        return list[0];
-    }
-
-    public long CountEntries()
+    internal long CountEntries()
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT COUNT(*) FROM entries";
         return (long)cmd.ExecuteScalar()!;
     }
+
+    /// <summary>媒体库统计：总条目数与丢失条目数。</summary>
+    public LibraryStats GetStats() => new() { TotalEntries = CountEntries(), MissingCount = CountMissing() };
 
     // ---------------------------------------------------------------- 更新
 
@@ -439,7 +364,7 @@ public sealed class LibraryStore
     }
 
     /// <summary>重新探测原片并回填技术参数。</summary>
-    public void UpdateTechnical(long id, string path, MediaInfo? info, string fingerprint)
+    internal void UpdateTechnical(long id, string path, MediaInfo? info, string fingerprint)
     {
         path = Path.GetFullPath(path);
         var mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).ToString("o") : "";
@@ -698,7 +623,7 @@ public sealed class LibraryStore
 
     // ---------------------------------------------------------------- 文件追踪与重定位
 
-    public List<LibraryEntry> GetMissingEntries(IReadOnlyCollection<long>? onlyIds = null)
+    internal List<LibraryEntry> GetMissingEntries(IReadOnlyCollection<long>? onlyIds = null)
     {
         using var conn = Open();
         var list = new List<LibraryEntry>();
@@ -725,7 +650,7 @@ public sealed class LibraryStore
         return list;
     }
 
-    public int CountMissing()
+    internal int CountMissing()
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
@@ -734,7 +659,7 @@ public sealed class LibraryStore
     }
 
     /// <summary>媒体库中所有条目原片路径所在目录（去重，含已丢失条目的历史目录）。</summary>
-    public List<string> GetHistoricalDirectories()
+    internal List<string> GetHistoricalDirectories()
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
@@ -756,7 +681,7 @@ public sealed class LibraryStore
     }
 
     /// <summary>重定位命中：把条目原片引用改到新路径并标记在线。</summary>
-    public void RelocateEntry(long id, string newPath)
+    internal void RelocateEntry(long id, string newPath)
     {
         newPath = Path.GetFullPath(newPath);
         if (!File.Exists(newPath))
@@ -784,7 +709,22 @@ public sealed class LibraryStore
     /// 导入备份条目：replace=true 先清空媒体库再重建；false 合并进现有库
     /// （按非空编号或内容指纹匹配已有条目并合并元数据，其余新建）。
     /// </summary>
-    public BackupApplyResult ImportEntries(IReadOnlyList<LibraryEntry> incoming, bool replace)
+    /// <summary>
+    /// 导入重建（完整操作）：合并或清空重建媒体库；可选扫描目录重绑定缺失的新条目；
+    /// 结束后刷新文件状态并返回计数、缺失条目与缺失的新条目 ID。
+    /// </summary>
+    public BackupApplyResult ApplyImport(IReadOnlyList<LibraryEntry> incoming, bool replace, string? relocateDirectory = null)
+    {
+        var apply = ImportEntries(incoming, replace);
+        if (!string.IsNullOrWhiteSpace(relocateDirectory) && apply.CreatedIds.Count > 0)
+            apply.Relocation = RelocateMissing(new[] { relocateDirectory! }, apply.CreatedIds);
+        RefreshFileStatuses();
+        apply.MissingCount = CountMissing();
+        apply.MissingCreatedIds = GetMissingEntries(apply.CreatedIds).Select(e => e.Id).ToList();
+        return apply;
+    }
+
+    internal BackupApplyResult ImportEntries(IReadOnlyList<LibraryEntry> incoming, bool replace)
     {
         var result = new BackupApplyResult();
         using var conn = Open();
@@ -1227,7 +1167,7 @@ public sealed class LibraryStore
 
     // ---------------------------------------------------------------- 工具
 
-    public static List<string> NormalizeNames(IEnumerable<string>? names)
+    internal static List<string> NormalizeNames(IEnumerable<string>? names)
     {
         var result = new List<string>();
         if (names == null) return result;
@@ -1242,7 +1182,7 @@ public sealed class LibraryStore
     }
 
     /// <summary>把界面输入的逗号/顿号/分号/换行分隔文本拆成名称列表。</summary>
-    public static List<string> ParseNameList(string? text)
+    internal static List<string> ParseNameList(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return new List<string>();
         var parts = text.Split(new[] { ',', '，', '、', ';', '；', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
@@ -1272,4 +1212,14 @@ public sealed class BackupApplyResult
     public int ReplacedCleared { get; set; }
     public List<long> CreatedIds { get; } = new();
     public List<long> MergedIds { get; } = new();
+    public int MissingCount { get; set; }
+    public List<long> MissingCreatedIds { get; set; } = new();
+    public RelocationResult? Relocation { get; set; }
+}
+
+/// <summary>媒体库统计：总条目数与丢失条目数。</summary>
+public sealed class LibraryStats
+{
+    public long TotalEntries { get; init; }
+    public int MissingCount { get; init; }
 }

@@ -233,17 +233,7 @@ public static class BackupService
         options ??= new ImportOptions();
         var archive = ReadArchive(archivePath);
         var entries = archive.Library.Entries.Select(ToLibraryEntry).ToList();
-        var apply = store.ImportEntries(entries, options.Mode == ImportMode.Replace);
-
-        RelocationResult? relocation = null;
-        if (!string.IsNullOrWhiteSpace(options.RelocateDirectory) && apply.CreatedIds.Count > 0)
-        {
-            relocation = new RelocationService().Relocate(
-                store,
-                new[] { options.RelocateDirectory! },
-                apply.CreatedIds);
-        }
-        store.RefreshFileStatuses();
+        var apply = store.ApplyImport(entries, options.Mode == ImportMode.Replace, options.RelocateDirectory);
 
         return new BackupImportSummary
         {
@@ -253,9 +243,10 @@ public static class BackupService
             ReplacedCleared = apply.ReplacedCleared,
             CreatedIds = apply.CreatedIds,
             MergedIds = apply.MergedIds,
-            MissingCount = store.CountMissing(),
-            RelocatedCount = relocation?.Relocated.Count ?? 0,
-            Relocation = relocation,
+            MissingCount = apply.MissingCount,
+            MissingCreatedIds = apply.MissingCreatedIds,
+            RelocatedCount = apply.Relocation?.Relocated.Count ?? 0,
+            Relocation = apply.Relocation,
         };
     }
 

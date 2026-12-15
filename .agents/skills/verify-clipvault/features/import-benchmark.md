@@ -34,7 +34,7 @@ Preconditions: build target or packaged `dist/ClipVault`, test clips exist, no o
   Expect `11/11`; report `Metrics.ffmpeg_path`/`ffprobe_path` under `dist/ClipVault/runtime/ffmpeg/`.
 - **Copied portable package:** copy `dist/ClipVault` to a fresh directory, then run its `ClipVault.exe --selftest-m5 <abs video> --selftest-report <json>` with `CLIPVAULT_ROOT=<isolated root>`. Expect `11/11` with tool paths inside the copy and an empty `data/` in the copy.
 - **Package checks:** `doctor --target dist` (12/12) and verify `dist/ClipVault/runtime/VERSIONS.txt` plus required files `ClipVault.exe`, `e_sqlite3.dll`, `runtime/ffmpeg/{ffmpeg,ffprobe}.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`.
-- **Regressions:** M1 20/20, M2 22/22, M3 11/11, M4 17/17, M0 20/20 on dev and dist.
+- **Regressions:** M1 23/23, M2 22/22, M3 11/11, M4 17/17, M0 20/20 on dev and dist.
 
 ## Gotchas
 

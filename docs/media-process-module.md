@@ -90,4 +90,4 @@
 - **错误文案统一**：ffmpeg 错误由旧的「ffmpeg 退出码 X：…」统一为「ffmpeg 失败（退出码 X）：…」，尾长统一 400 字符（原 300/400/200 不一）；关键帧失败仍静默返回空。
 - **临时文件命名**：代理临时输出从固定 `.part.mp4` 改为唯一 `.part-<guid>.mp4`，剪辑最终输出保持 `<原名>.part-<guid><扩展名>`；失败/取消由 `MediaTempFile` 清理。
 - **真实 adapter 测试依赖工具**：`--selftest-media` 的 3 项真实 adapter 检查需要 ffmpeg；其余 8 项经 fake adapter 运行，不启动真实工具。`--selftest-media` 与现有自测一样编译进应用，未拆独立测试工程（对应评审候选 08）。
-- **候选 01/03/04/05/07/08 未实施**：入库收口、LibraryStore interface 收窄、导入重建编排、LibraryView 流程外移、播放源状态机、验证 seam 仍待后续。
+- **候选 05/07/08 未实施**：LibraryView 流程外移、播放源状态机、验证 seam 仍待后续；候选 01（入库收口）已实施为 `LibraryIntake` module（`--selftest-library` 新增 3 项入库模块检查）；候选 03（LibraryStore interface 收窄）已实施：17 个公开实例原语收窄为 8 个完整操作，重定位与导入重建编排收进媒体库模块；候选 04（备份导出与导入重建编排）部分实施：备份模块经 `LibraryStore.ApplyImport` 单一编排导入，视图侧选择与提示编排仍留在 `LibraryView`。

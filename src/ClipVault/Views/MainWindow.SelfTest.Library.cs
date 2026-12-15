@@ -427,6 +427,66 @@ public partial class MainWindow
             report.AddCheck("清空后无残留条目/FTS/人员", allGone,
                 $"条目={reopened.CountEntries()}，FTS={Scalar(reopened.DbPath, "SELECT COUNT(*) FROM entries_fts")}，people={Scalar(reopened.DbPath, "SELECT COUNT(*) FROM people")}");
 
+            // ---------- 10c. 入库模块：探测失败 / 指纹失败 / 重复入库 ----------
+            var intakeStore = new LibraryStore(Path.Combine(tempDir, "intake.db"));
+            intakeStore.Initialize();
+            string fakeFfprobe = Path.Combine(tempDir, "fake-ffprobe.exe");
+            await File.WriteAllTextAsync(fakeFfprobe, "fake");
+            string intakeFileA = Path.Combine(tempDir, "intake-a.mp4");
+            await File.WriteAllBytesAsync(intakeFileA, Encoding.UTF8.GetBytes("intake-a-" + new string('x', 512)));
+
+            var probeFailFake = new FakeMediaProcess
+            {
+                Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
+                {
+                    ToolName = "ffprobe",
+                    ExitCode = 1,
+                    Stderr = "simulated probe failure",
+                }),
+            };
+            var probeFailIntake = new LibraryIntake(intakeStore, fakeFfprobe, probeFailFake);
+            var probeFailOutcome = await probeFailIntake.IngestAsync(new[] { intakeFileA });
+            var probeFailItem = probeFailOutcome.Items.Count == 1 ? probeFailOutcome.Items[0] : null;
+            bool probeFailOk = probeFailItem != null && probeFailItem.Ingested && probeFailItem.Created
+                && probeFailItem.Entry != null && probeFailItem.Entry.Width == 0 && probeFailItem.Entry.VideoCodec == ""
+                && probeFailItem.Error.Contains("探测失败")
+                && probeFailOutcome.CreatedCount == 1 && probeFailOutcome.ExistingCount == 0
+                && intakeStore.CountEntries() == 1;
+            report.AddCheck("入库模块：探测失败仍入库并记录错误", probeFailOk,
+                $"ingested={probeFailItem?.Ingested}，created={probeFailItem?.Created}，id={probeFailItem?.EntryId}，错误=「{probeFailItem?.Error}」，条目数={intakeStore.CountEntries()}");
+
+            string lockedFile = Path.Combine(tempDir, "intake-locked.mp4");
+            await File.WriteAllBytesAsync(lockedFile, Encoding.UTF8.GetBytes("intake-locked-" + new string('y', 512)));
+            var okFake = new FakeMediaProcess
+            {
+                Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
+                {
+                    ToolName = "ffprobe",
+                    ExitCode = 0,
+                    Stdout = "{\"format\":{\"duration\":\"1.500000\"},\"streams\":[]}",
+                }),
+            };
+            IngestOutcome lockedOutcome;
+            using (var hold = new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                lockedOutcome = await new LibraryIntake(intakeStore, fakeFfprobe, okFake).IngestAsync(new[] { lockedFile });
+            }
+            var lockedItem = lockedOutcome.Items.Count == 1 ? lockedOutcome.Items[0] : null;
+            bool lockedOk = lockedItem != null && !lockedItem.Ingested && lockedItem.Error.Length > 0
+                && lockedOutcome.CreatedCount == 0 && lockedOutcome.ExistingCount == 0
+                && intakeStore.CountEntries() == 1;
+            report.AddCheck("入库模块：内容指纹计算失败不入库并报错", lockedOk,
+                $"ingested={lockedItem?.Ingested}，错误=「{lockedItem?.Error}」，条目数保持={intakeStore.CountEntries()}");
+
+            var dupOutcome = await new LibraryIntake(intakeStore, fakeFfprobe, okFake).IngestAsync(new[] { intakeFileA });
+            var dupItem = dupOutcome.Items.Count == 1 ? dupOutcome.Items[0] : null;
+            bool dupOk = dupItem != null && dupItem.Ingested && !dupItem.Created
+                && probeFailItem != null && dupItem.EntryId == probeFailItem.EntryId
+                && dupOutcome.ExistingCount == 1 && dupOutcome.CreatedCount == 0
+                && intakeStore.CountEntries() == 1;
+            report.AddCheck("入库模块：重复入库复用已有条目", dupOk,
+                $"ingested={dupItem?.Ingested}，created={dupItem?.Created}，id={dupItem?.EntryId}（首次 {probeFailItem?.EntryId}），条目数={intakeStore.CountEntries()}");
+
             // ---------- 11. 系统默认播放器边界 ----------
             string launchedPath = "";
             string? openErr = SystemPlayer.Open(videoPath, p => launchedPath = p);

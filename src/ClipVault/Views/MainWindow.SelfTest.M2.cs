@@ -301,9 +301,7 @@ public partial class MainWindow
                 $"状态变更 {changed} 条；丢失={Codes(missingBefore)}；R1 仍指向旧路径={store.GetById(r1Id)!.FilePath == r1Orig}");
 
             // ---------- 17. 历史媒体目录重定位（同目录改名 + 诱饵过滤 + 不存在目录容错） ----------
-            var svc = new RelocationService();
-            var histDirs = store.GetHistoricalDirectories();
-            var histRes = await Task.Run(() => svc.Relocate(store, histDirs));
+            var histRes = await Task.Run(() => store.RelocateMissing());
             var r1After = store.GetById(r1Id)!;
             bool histOk = histRes.Relocated.Count == 1
                 && histRes.Relocated[0].EntryId == r1Id
@@ -317,7 +315,7 @@ public partial class MainWindow
                 $"扫描 {histRes.ScannedFiles} 个文件，大小候选 {histRes.SizeCandidates}，重定位 {histRes.Relocated.Count} 条，仍丢失 {histRes.MissingRemaining}；R1 新路径={r1After.FilePath}；容错={string.Join("|", histRes.Errors.Take(2))}");
 
             // ---------- 18. 指定目录不误配同大小不同内容文件 ----------
-            var wrongRes = await Task.Run(() => svc.Relocate(store, new[] { relocWrongDir }));
+            var wrongRes = await Task.Run(() => store.RelocateMissing(new[] { relocWrongDir }));
             var r2Still = store.GetById(r2Id)!;
             bool wrongOk = wrongRes.Relocated.Count == 0 && wrongRes.SizeCandidates >= 1
                 && wrongRes.ScannedFiles >= 2 && !r2Still.IsOnline

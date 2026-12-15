@@ -42,7 +42,7 @@ Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --root .artifacts/verify-clipvault/roots/m4-ui --video testdata/clip_4k_h264.mp4 --edit --out .artifacts/verify-clipvault/m4/edit-desk.png --settle 1.0
   ```
   Expect `edit thumbnails ready:` in the log and a window showing the thumbnail strip, edit panel, keyframes and 0 segments.
-- **Regressions:** `--scenario m3` 11/11, `--scenario m2` 22/22, `--scenario library` 20/20, default `--selftest` 20/20 (dev and dist).
+- **Regressions:** `--scenario m3` 11/11, `--scenario m2` 22/22, `--scenario library` 23/23, default `--selftest` 20/20 (dev and dist).
 
 ## Gotchas
 

@@ -35,7 +35,7 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m3/library-backup-toolbar.png --settle 1.0
   ```
   Expect 导出备份… and 导入备份 ▾ buttons in the toolbar.
-- **Regressions:** `--scenario m2` 22/22, `--scenario library` 20/20, default `--selftest` 20/20.
+- **Regressions:** `--scenario m2` 22/22, `--scenario library` 23/23, default `--selftest` 20/20.
 
 ## Gotchas
 

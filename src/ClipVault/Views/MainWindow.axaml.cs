@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private readonly MediaTools _tools;
     private readonly AppConfig _config;
     private readonly LibraryStore _libraryStore;
+    private readonly LibraryIntake _intake;
     private ProxyService _proxyService;
     private long? _currentEntryId;
 
@@ -94,6 +95,7 @@ public partial class MainWindow : Window
         _tools = AppServices.Tools;
         _config = AppServices.Config;
         _libraryStore = AppServices.Library;
+        _intake = new LibraryIntake(_libraryStore, _tools.FfprobePath);
         _proxyService = new ProxyService(_tools.FfmpegPath);
 
         VideoHost.HwndCreated += OnVideoHostCreated;
@@ -633,46 +635,39 @@ public partial class MainWindow : Window
         _vm.StatusText = $"正在读取媒体信息：{Path.GetFileName(path)}";
         _vm.HasFile = false;
 
+        // 打开本地视频即触发入库（校验原片 → 探测技术参数 → 内容指纹 → 复用或新建条目），
+        // 探测结果同时供播放与界面展示复用，不再重复探测。
         MediaInfo? info = null;
-        if (_tools.FfprobePath.Length > 0)
-        {
-            try
-            {
-                info = await MediaProbe.ProbeAsync(_tools.FfprobePath, path);
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("probe failed: " + ex.Message);
-            }
-        }
-        if (seq != _seq || _closing) return;
-
-        string fp;
+        string fp = "";
+        _currentEntryId = null;
         try
         {
-            fp = await Task.Run(() => Fingerprint.ComputeQuick(path));
+            var outcome = await _intake.IngestAsync(new[] { path });
+            var item = outcome.Items.Count > 0 ? outcome.Items[0] : null;
+            if (item != null)
+            {
+                info = item.MediaInfo;
+                fp = item.Fingerprint;
+                if (item.Ingested)
+                {
+                    _currentEntryId = item.EntryId;
+                    DiagLog.Write($"open ingest {(item.Created ? "created" : "existing")}: id={item.EntryId} path={path}");
+                }
+                else
+                {
+                    DiagLog.Write("open ingest skipped: " + (item.Error.Length > 0 ? item.Error : path));
+                }
+            }
         }
         catch (Exception ex)
         {
-            DiagLog.Write("fingerprint failed: " + ex.Message);
-            fp = $"size{new FileInfo(path).Length:x}";
+            DiagLog.Write("open ingest failed: " + ex.Message);
         }
-        if (seq != _seq || _closing) return;
-
-        // 打开本地视频即触发入库：新文件创建条目，已在库中则直接复用（按路径或内容指纹匹配）
-        _currentEntryId = null;
-        if (AppServices.LibraryError.Length == 0)
+        if (string.IsNullOrEmpty(fp))
         {
-            try
-            {
-                var res = await Task.Run(() => _libraryStore.Ingest(path, info, fp));
-                _currentEntryId = res.EntryId;
-                DiagLog.Write($"open ingest {(res.Created ? "created" : "existing")}: id={res.EntryId} path={path}");
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("open ingest failed: " + ex.Message);
-            }
+            // 内容指纹计算失败仍允许播放：仅为代理命名提供兜底标识，本次不入库
+            try { fp = $"size{new FileInfo(path).Length:x}"; }
+            catch { fp = $"size{path.Length:x}"; }
         }
         if (seq != _seq || _closing) return;
 
