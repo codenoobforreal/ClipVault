@@ -69,10 +69,12 @@ public partial class MainWindow : Window
     private string _lastLoadedPath = "";
 
     private string? _startupFile;
+    private bool _startEdit;
     private string? _selfTestVideo;
     private string? _selfTestLibraryVideo;
     private string? _selfTestM2Video;
     private string? _selfTestM3Video;
+    private string? _selfTestM4Video;
     private string? _selfTestReportPath;
     private bool _selfTestProxyFailure;
     private int _selfTestProxyHeight = 720;
@@ -98,6 +100,7 @@ public partial class MainWindow : Window
 
         LibraryView.BackToPlayerRequested += ShowPlayerView;
         LibraryView.OpenInPlayerRequested += entry => _ = OpenEntryInPlayerAsync(entry);
+        LibraryView.EditRequested += entry => _ = OpenEntryInEditorAsync(entry);
         LibraryView.SystemOpenRequested += OpenEntryWithSystemPlayer;
         if (AppServices.LibraryError.Length == 0) LibraryView.UseStore(_libraryStore);
 
@@ -135,6 +138,11 @@ public partial class MainWindow : Window
                 _selfTestVideo = a["--selftest=".Length..];
                 continue;
             }
+            if (a == "--start-edit")
+            {
+                _startEdit = true;
+                continue;
+            }
             if (a == "--selftest-proxy-failure")
             {
                 _selfTestProxyFailure = true;
@@ -170,6 +178,16 @@ public partial class MainWindow : Window
                 _selfTestM3Video = a["--selftest-m3=".Length..];
                 continue;
             }
+            if (a == "--selftest-m4" && i + 1 < args.Length)
+            {
+                _selfTestM4Video = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-m4=", StringComparison.Ordinal))
+            {
+                _selfTestM4Video = a["--selftest-m4=".Length..];
+                continue;
+            }
             if (a == "--selftest-proxy-height" && i + 1 < args.Length && int.TryParse(args[++i], out var proxyHeight))
             {
                 _selfTestProxyHeight = proxyHeight is 480 or 720 or 1080 ? proxyHeight : 720;
@@ -202,7 +220,12 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_selfTestM3Video != null)
+        if (_selfTestM4Video != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m4-report.json");
+            _ = RunM4SelfTestAsync(_selfTestM4Video, reportPath);
+        }
+        else if (_selfTestM3Video != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m3-report.json");
             _ = RunM3SelfTestAsync(_selfTestM3Video, reportPath);
@@ -226,7 +249,7 @@ public partial class MainWindow : Window
         }
         else if (_startupFile != null)
         {
-            _ = OpenWhenReadyAsync(_startupFile);
+            _ = OpenStartupFileAsync(_startupFile);
         }
         else
         {
@@ -238,6 +261,7 @@ public partial class MainWindow : Window
     {
         _closing = true;
         CancelProxyJob();
+        try { ExitEditMode(); } catch { /* 忽略 */ }
         try
         {
             _player?.Dispose();
@@ -248,6 +272,20 @@ public partial class MainWindow : Window
         }
         _player = null;
         base.OnClosed(e);
+    }
+
+    private async Task OpenStartupFileAsync(string path)
+    {
+        await OpenWhenReadyAsync(path);
+        if (!_startEdit) return;
+        await WaitUntilAsync(
+            () => _vm.HasFile && _player != null && PathEquals(_player.CurrentPath, Path.GetFullPath(path)),
+            15000, 30);
+        if (_vm.HasFile)
+        {
+            await EnterEditModeAsync();
+            await WaitUntilAsync(() => Timeline.ThumbnailStrip != null, 15000, 50);
+        }
     }
 
     private async Task OpenWhenReadyAsync(string path)
@@ -269,6 +307,7 @@ public partial class MainWindow : Window
 
     public void ShowLibraryView()
     {
+        if (_editing) ExitEditMode();
         if (_player is { IsInitialized: true } && _player.CurrentPath.Length > 0)
         {
             try
@@ -499,6 +538,8 @@ public partial class MainWindow : Window
     public async Task OpenFileAsync(string path)
     {
         if (_closing) return;
+        if (_editing) ExitEditMode();
+        _systemFallbackAttempted = false;
         if (_player == null || !_player.IsInitialized)
         {
             _vm.StatusText = _tools.LibmpvPath.Length == 0
@@ -673,6 +714,13 @@ public partial class MainWindow : Window
         }
 
         _vm.HasFile = false;
+        // libmpv 应用内播放失败：兜底用系统默认播放器打开原片（每次打开文件只尝试一次）
+        if (!_systemFallbackAttempted && !_closing && _originalPath != null)
+        {
+            _systemFallbackAttempted = true;
+            if (TrySystemFallback(message)) return;
+            return;
+        }
         _vm.StatusText = "加载失败：" + message;
     }
 

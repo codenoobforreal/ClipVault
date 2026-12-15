@@ -233,6 +233,8 @@
                         Click="OnSaveClick" />
                 <Button x:Name="PlayInAppButton" Content="在应用内播放" Padding="14,7" CornerRadius="6"
                         Click="OnPlayInAppClick" />
+                <Button x:Name="EditButton" Content="剪辑" Padding="14,7" CornerRadius="6"
+                        Click="OnEditClick" />
                 <Button x:Name="OpenSystemButton" Content="系统播放器打开" Padding="14,7" CornerRadius="6"
                         Click="OnOpenSystemClick" />
                 <Button x:Name="ReprobeButton" Content="重新探测" Padding="14,7" CornerRadius="6"

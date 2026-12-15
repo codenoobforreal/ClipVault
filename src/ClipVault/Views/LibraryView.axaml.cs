@@ -12,6 +12,7 @@ public partial class LibraryView : UserControl
 {
     public event Action? BackToPlayerRequested;
     public event Action<LibraryEntry>? OpenInPlayerRequested;
+    public event Action<LibraryEntry>? EditRequested;
     public event Action<LibraryEntry>? SystemOpenRequested;
 
     /// <summary>每页条数（默认 200；自测可调小以验证分页）。</summary>
@@ -567,6 +568,18 @@ public partial class LibraryView : UserControl
             return;
         }
         OpenInPlayerRequested?.Invoke(entry);
+    }
+
+    private void OnEditClick(object? sender, RoutedEventArgs e)
+    {
+        var entry = _vm.SelectedEntry;
+        if (entry == null) return;
+        if (!File.Exists(entry.FilePath))
+        {
+            _vm.DetailMessage = "原片处于丢失状态，无法进入剪辑台：" + entry.FilePath;
+            return;
+        }
+        EditRequested?.Invoke(entry);
     }
 
     private void OnOpenSystemClick(object? sender, RoutedEventArgs e)

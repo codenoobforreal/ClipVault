@@ -1,3 +1,6 @@
+using System.Collections.ObjectModel;
+using ClipVault.Editing;
+
 namespace ClipVault.ViewModels;
 
 public sealed record QualityOption(string Key, string Label);
@@ -18,6 +21,21 @@ public sealed class MainViewModel : ObservableObject
     private IReadOnlyList<double> _keyframes = Array.Empty<double>();
     private IReadOnlyList<QualityOption> _qualityOptions = Array.Empty<QualityOption>();
     private QualityOption? _selectedQuality;
+
+    // ---- 剪辑台（M4） ----
+    private bool _isEditing;
+    private string _editButtonLabel = "剪辑";
+    private string _editStartText = "0.000";
+    private string _editEndText = "";
+    private string _editMessage = "";
+    private string _editSourceText = "";
+    private string _editKeyframeText = "";
+    private string _editSegmentCountText = "片段 0 个";
+    private string _exportStatusText = "";
+    private string _exportProgressText = "";
+    private double _exportProgress;
+    private bool _isExporting;
+    private ClipSegment? _selectedSegment;
 
     public bool HasFile
     {
@@ -122,6 +140,101 @@ public sealed class MainViewModel : ObservableObject
     {
         get => _selectedQuality;
         set => Set(ref _selectedQuality, value);
+    }
+
+    // ---------------------------------------------------------------- 剪辑台（M4）
+
+    /// <summary>当前剪辑台规划的片段列表（按导出顺序）。</summary>
+    public ObservableCollection<ClipSegment> Segments { get; } = new();
+
+    public bool HasSegments => Segments.Count > 0;
+
+    public ClipSegment? SelectedSegment
+    {
+        get => _selectedSegment;
+        set => Set(ref _selectedSegment, value);
+    }
+
+    public bool IsEditing
+    {
+        get => _isEditing;
+        set => Set(ref _isEditing, value);
+    }
+
+    public string EditButtonLabel
+    {
+        get => _editButtonLabel;
+        set => Set(ref _editButtonLabel, value);
+    }
+
+    public string EditSourceText
+    {
+        get => _editSourceText;
+        set => Set(ref _editSourceText, value);
+    }
+
+    public string EditKeyframeText
+    {
+        get => _editKeyframeText;
+        set => Set(ref _editKeyframeText, value);
+    }
+
+    public string EditStartText
+    {
+        get => _editStartText;
+        set => Set(ref _editStartText, value);
+    }
+
+    public string EditEndText
+    {
+        get => _editEndText;
+        set => Set(ref _editEndText, value);
+    }
+
+    public string EditMessage
+    {
+        get => _editMessage;
+        set
+        {
+            if (Set(ref _editMessage, value)) OnPropertyChanged(nameof(HasEditMessage));
+        }
+    }
+
+    public bool HasEditMessage => !string.IsNullOrEmpty(_editMessage);
+
+    public string SegmentCountText
+    {
+        get => _editSegmentCountText;
+        set => Set(ref _editSegmentCountText, value);
+    }
+
+    public string ExportStatusText
+    {
+        get => _exportStatusText;
+        set => Set(ref _exportStatusText, value);
+    }
+
+    public string ExportProgressText
+    {
+        get => _exportProgressText;
+        set => Set(ref _exportProgressText, value);
+    }
+
+    public double ExportProgress
+    {
+        get => _exportProgress;
+        set => Set(ref _exportProgress, Math.Clamp(value, 0, 1));
+    }
+
+    public bool IsExporting
+    {
+        get => _isExporting;
+        set => Set(ref _isExporting, value);
+    }
+
+    public void NotifySegmentsChanged()
+    {
+        OnPropertyChanged(nameof(HasSegments));
     }
 
     public void SetPosition(double seconds)

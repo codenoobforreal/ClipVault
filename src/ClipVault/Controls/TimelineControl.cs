@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using ClipVault.Editing;
 
 namespace ClipVault.Controls;
 
@@ -10,6 +12,7 @@ namespace ClipVault.Controls;
 ///  - 单击：ScrubStarted（精确 seek + 播放）→ 松手 ScrubCompleted
 ///  - 拖拽：节流触发 ScrubPreview（关键帧快速 seek），松手 ScrubCompleted（精确 seek）
 ///  - 关键帧刻度由 Keyframes 提供，仅作视觉参考与拖拽预览
+///  - 剪辑模式：ThumbnailStrip 缩略图条 + Segments 片段区间叠加 + 播放头贯穿缩略图条
 /// </summary>
 public sealed class TimelineControl : Control
 {
@@ -24,6 +27,12 @@ public sealed class TimelineControl : Control
 
     public static readonly StyledProperty<bool> IsScrubbingProperty =
         AvaloniaProperty.Register<TimelineControl, bool>(nameof(IsScrubbing));
+
+    public static readonly StyledProperty<Bitmap?> ThumbnailStripProperty =
+        AvaloniaProperty.Register<TimelineControl, Bitmap?>(nameof(ThumbnailStrip));
+
+    public static readonly StyledProperty<IReadOnlyList<SegmentRange>?> SegmentsProperty =
+        AvaloniaProperty.Register<TimelineControl, IReadOnlyList<SegmentRange>?>(nameof(Segments));
 
     public double Duration
     {
@@ -49,6 +58,20 @@ public sealed class TimelineControl : Control
         private set => SetValue(IsScrubbingProperty, value);
     }
 
+    /// <summary>剪辑台缩略图条（预抽拼图）；为 null 时保持普通播放时间轴外观。</summary>
+    public Bitmap? ThumbnailStrip
+    {
+        get => GetValue(ThumbnailStripProperty);
+        set => SetValue(ThumbnailStripProperty, value);
+    }
+
+    /// <summary>剪辑台已规划的片段区间（叠加高亮）。</summary>
+    public IReadOnlyList<SegmentRange>? Segments
+    {
+        get => GetValue(SegmentsProperty);
+        set => SetValue(SegmentsProperty, value);
+    }
+
     public event Action<double>? ScrubStarted;
     public event Action<double>? ScrubPreview;
     public event Action<double>? ScrubCompleted;
@@ -62,6 +85,12 @@ public sealed class TimelineControl : Control
     private static readonly IBrush KeyframeBrush = new SolidColorBrush(Color.Parse("#8792A6"));
     private static readonly IBrush KnobBrush = Brushes.White;
     private static readonly IBrush KnobRingBrush = new SolidColorBrush(Color.Parse("#93C5FD"));
+    private static readonly IBrush SegmentFillBrush = new SolidColorBrush(Color.Parse("#3B82F6"), 0.24);
+    private static readonly IBrush StripBackBrush = new SolidColorBrush(Color.Parse("#0B0D12"));
+    private static readonly IBrush PlayheadBrush = new SolidColorBrush(Color.Parse("#F8FAFC"), 0.85);
+    private static readonly Pen SegmentPen = new Pen(new SolidColorBrush(Color.Parse("#60A5FA")), 1.4);
+    private static readonly Pen StripKeyframePen = new Pen(new SolidColorBrush(Color.Parse("#E2E8F0"), 0.5), 1);
+    private static readonly Pen PlayheadPen = new Pen(PlayheadBrush, 1.2);
 
     private bool _dragging;
     private bool _hover;
@@ -71,7 +100,9 @@ public sealed class TimelineControl : Control
 
     static TimelineControl()
     {
-        AffectsRender<TimelineControl>(DurationProperty, PositionProperty, KeyframesProperty, IsScrubbingProperty);
+        AffectsRender<TimelineControl>(
+            DurationProperty, PositionProperty, KeyframesProperty, IsScrubbingProperty,
+            ThumbnailStripProperty, SegmentsProperty);
     }
 
     public TimelineControl()
@@ -102,24 +133,89 @@ public sealed class TimelineControl : Control
         double w = Bounds.Width, h = Bounds.Height;
         if (w <= 2 * PadX || h <= 0) return;
 
-        double cy = h * 0.5 + 2;
+        var strip = ThumbnailStrip;
+        bool hasStrip = strip != null && h >= 44;
+        double stripTop = 2;
+        double stripH = hasStrip ? Math.Min(44, h - 24) : 0;
+        var stripRect = hasStrip ? new Rect(PadX, stripTop, w - PadX * 2, stripH) : default;
+        double cy = hasStrip ? h - 11 : h * 0.5 + 2;
         const double trackH = 6;
+        double d = Duration;
+
+        if (hasStrip)
+        {
+            // 缩略图条背景 + 图像（按比例铺满宽度，垂直居中裁剪）
+            context.DrawRectangle(StripBackBrush, null, stripRect, 4, 4);
+            using (context.PushClip(new RoundedRect(stripRect, 4)))
+            {
+                var stripBitmap = strip!;
+                double imgH = stripRect.Width * stripBitmap.PixelSize.Height / Math.Max(1, stripBitmap.PixelSize.Width);
+                double drawTop = stripRect.Y + (stripRect.Height - imgH) / 2;
+                context.DrawImage(stripBitmap, new Rect(0, 0, stripBitmap.PixelSize.Width, stripBitmap.PixelSize.Height),
+                    new Rect(stripRect.X, drawTop, stripRect.Width, Math.Max(stripRect.Height, imgH)));
+            }
+            context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse("#2A313D")), 1), stripRect, 4, 4);
+
+            // 片段区间叠加到缩略图条
+            var segs = Segments;
+            if (segs != null && d > 0)
+            {
+                foreach (var seg in segs)
+                {
+                    if (seg.End <= seg.Start) continue;
+                    double x1 = SecondsToX(seg.Start);
+                    double x2 = SecondsToX(seg.End);
+                    if (x2 - x1 < 1) continue;
+                    var r = new Rect(x1, stripRect.Y, x2 - x1, stripRect.Height);
+                    context.DrawRectangle(SegmentFillBrush, SegmentPen, r, 2, 2);
+                }
+            }
+
+            // 关键帧刻度（叠在缩略图条底部）
+            var kfs = Keyframes;
+            if (kfs is { Count: > 0 } && kfs.Count <= 6000 && d > 0)
+            {
+                foreach (var kf in kfs)
+                {
+                    if (kf < 0 || kf > d) continue;
+                    double x = Math.Round(SecondsToX(kf)) + 0.5;
+                    context.DrawLine(StripKeyframePen,
+                        new Point(x, stripRect.Y + stripRect.Height - 6), new Point(x, stripRect.Y + stripRect.Height));
+                }
+            }
+        }
+
         var trackRect = new Rect(PadX, cy - trackH / 2, w - PadX * 2, trackH);
         context.DrawRectangle(_hover || _dragging ? HoverTrackBrush : TrackBrush, null, trackRect, 3, 3);
 
-        double d = Duration;
         if (d <= 0) return;
 
-        var kfs = Keyframes;
-        if (kfs is { Count: > 0 } && kfs.Count <= 6000)
+        var segsNoStrip = Segments;
+        if (!hasStrip && segsNoStrip != null)
         {
-            var kfPen = new Pen(KeyframeBrush, 1.2);
-            double top = cy - 11, bottom = cy + 9;
-            foreach (var kf in kfs)
+            foreach (var seg in segsNoStrip)
             {
-                if (kf < 0 || kf > d) continue;
-                double x = Math.Round(SecondsToX(kf)) + 0.5;
-                context.DrawLine(kfPen, new Point(x, top), new Point(x, bottom));
+                if (seg.End <= seg.Start) continue;
+                double x1 = SecondsToX(seg.Start);
+                double x2 = SecondsToX(seg.End);
+                if (x2 - x1 < 1) continue;
+                context.DrawRectangle(SegmentFillBrush, SegmentPen, new Rect(x1, cy - 9, x2 - x1, 18), 2, 2);
+            }
+        }
+
+        if (!hasStrip)
+        {
+            var kfs = Keyframes;
+            if (kfs is { Count: > 0 } && kfs.Count <= 6000)
+            {
+                var kfPen = new Pen(KeyframeBrush, 1.2);
+                double top = cy - 11, bottom = cy + 9;
+                foreach (var kf in kfs)
+                {
+                    if (kf < 0 || kf > d) continue;
+                    double x = Math.Round(SecondsToX(kf)) + 0.5;
+                    context.DrawLine(kfPen, new Point(x, top), new Point(x, bottom));
+                }
             }
         }
 
@@ -128,6 +224,11 @@ public sealed class TimelineControl : Control
         double fillW = px - PadX;
         if (fillW > 0.5)
             context.DrawRectangle(ProgressBrush, null, new Rect(PadX, cy - trackH / 2, fillW, trackH), 3, 3);
+
+        if (hasStrip)
+        {
+            context.DrawLine(PlayheadPen, new Point(px, stripRect.Y), new Point(px, stripRect.Y + stripRect.Height));
+        }
 
         context.DrawEllipse(KnobRingBrush, null, new Point(px, cy), 9, 9);
         context.DrawEllipse(KnobBrush, null, new Point(px, cy), 6, 6);

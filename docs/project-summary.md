@@ -1,7 +1,7 @@
 # ClipVault 项目方案
 
 > 记录时间：2026-12-15
-> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位与 M3 `.mblib` 备份导出/导入重建已完成，结果见 `docs/m0-report.md`、`docs/m1-report.md`、`docs/m2-report.md`、`docs/m3-report.md`。下一步进入 M4。
+> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建与 M4 剪辑台已完成，结果见 `docs/m0-report.md`、`docs/m1-report.md`、`docs/m2-report.md`、`docs/m3-report.md`、`docs/m4-report.md`。下一步进入 M5。
 
 ---
 
@@ -186,7 +186,7 @@ ClipVault/
 | **M1（已完成）** | 应用骨架 + SQLite 建表 + 入库/FFprobe 自动回填 + 增删改查 + 系统默认播放器打开 |
 | **M2（已完成）** | 多条件搜索筛选（演员/导演/类别/编号/时长等）+ 文件追踪与重定位 |
 | **M3（已完成）** | `.mblib` 导出 / 导入重建媒体库 |
-| M4 | 剪辑台：内嵌播放器 + 代理预览（720p 可选）+ 关键帧时间轴 + 无损裁剪/合并 + 系统播放器兜底 |
+| **M4（已完成）** | 剪辑台：内嵌播放器 + 代理预览（720p 可选）+ 关键帧时间轴缩略图条 + 无损裁剪/合并（参数不一致自动重编码合并）+ 系统播放器兜底 |
 | M5 | 绿色目录打包（含 ffmpeg、libmpv）、macOS 构建、大批量导入性能压测 |
 
 ---
