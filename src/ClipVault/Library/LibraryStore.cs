@@ -188,6 +188,125 @@ public sealed class LibraryStore
         return new IngestResult { EntryId = id, Created = created, Entry = GetById(id)! };
     }
 
+    /// <summary>
+    /// 批量入库（单事务）：逐条按路径或内容指纹复用已有条目，否则新建并同步 FTS。
+    /// 返回结果与输入顺序一致。用于大批量导入与导入工具链。
+    /// </summary>
+    public List<IngestResult> IngestBatch(IReadOnlyList<IngestBatchItem> items)
+    {
+        var results = new List<IngestResult>(items?.Count ?? 0);
+        if (items == null || items.Count == 0) return results;
+
+        var pairs = new List<(long Id, bool Created)>(items.Count);
+        using var conn = Open();
+        using (var tx = conn.BeginTransaction())
+        {
+            foreach (var item in items)
+            {
+                string path = Path.GetFullPath(item.Path);
+                string fingerprint = item.Fingerprint ?? "";
+                var info = item.Info;
+                string mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).ToString("o") : "";
+                string now = NowIso();
+
+                long? existingId = null;
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = """
+                        SELECT id FROM entries
+                        WHERE file_path = $path OR ($fp <> '' AND fingerprint = $fp)
+                        ORDER BY (file_path = $path) DESC, id ASC
+                        LIMIT 1
+                        """;
+                    cmd.Parameters.AddWithValue("$path", path);
+                    cmd.Parameters.AddWithValue("$fp", fingerprint);
+                    var r = cmd.ExecuteScalar();
+                    if (r is long l) existingId = l;
+                }
+
+                long id;
+                bool created;
+                if (existingId is long eid)
+                {
+                    using var upd = conn.CreateCommand();
+                    upd.Transaction = tx;
+                    upd.CommandText = """
+                        UPDATE entries SET
+                            duration=$duration, width=$width, height=$height, fps=$fps,
+                            video_codec=$vc, video_profile=$vp, pixel_format=$pf,
+                            audio_codec=$ac, audio_sample_rate=$asr, audio_channels=$ach,
+                            bitrate=$br, file_size=$fs, container=$container,
+                            file_path=$path, fingerprint=$fp, file_status='online',
+                            file_mtime_utc=$mtime, updated_at=$now
+                        WHERE id=$id
+                        """;
+                    BindTechnical(upd, info, path, fingerprint, mtime, now);
+                    upd.Parameters.AddWithValue("$id", eid);
+                    upd.ExecuteNonQuery();
+                    id = eid;
+                    created = false;
+                }
+                else
+                {
+                    using var ins = conn.CreateCommand();
+                    ins.Transaction = tx;
+                    ins.CommandText = """
+                        INSERT INTO entries (
+                            duration, width, height, fps, video_codec, video_profile, pixel_format,
+                            audio_codec, audio_sample_rate, audio_channels, bitrate, file_size, container,
+                            file_path, fingerprint, file_status, file_mtime_utc, created_at, updated_at
+                        ) VALUES (
+                            $duration, $width, $height, $fps, $vc, $vp, $pf,
+                            $ac, $asr, $ach, $br, $fs, $container,
+                            $path, $fp, 'online', $mtime, $now, $now
+                        );
+                        SELECT last_insert_rowid();
+                        """;
+                    BindTechnical(ins, info, path, fingerprint, mtime, now);
+                    id = (long)ins.ExecuteScalar()!;
+                    created = true;
+                    SyncFts(conn, tx, id);
+                }
+                pairs.Add((id, created));
+            }
+            tx.Commit();
+        }
+
+        // 一次性读回条目与关联，避免逐条查询
+        var byId = new Dictionary<long, LibraryEntry>();
+        using (var read = conn.CreateCommand())
+        {
+            var distinctIds = pairs.Select(p => p.Id).Distinct().ToList();
+            foreach (var chunk in distinctIds.Chunk(400))
+            {
+                read.Parameters.Clear();
+                var names = new List<string>();
+                for (int i = 0; i < chunk.Length; i++)
+                {
+                    string n = $"$id{i}";
+                    names.Add(n);
+                    read.Parameters.AddWithValue(n, chunk[i]);
+                }
+                read.CommandText = $"SELECT * FROM entries WHERE id IN ({string.Join(",", names)})";
+                foreach (var e in ReadEntriesFromCommand(read)) byId[e.Id] = e;
+            }
+        }
+        LoadRelations(conn, byId.Values.ToList());
+
+        foreach (var (id, created) in pairs)
+        {
+            byId.TryGetValue(id, out var entry);
+            results.Add(new IngestResult
+            {
+                EntryId = id,
+                Created = created,
+                Entry = entry ?? new LibraryEntry { Id = id },
+            });
+        }
+        return results;
+    }
+
     private static void BindTechnical(SqliteCommand cmd, MediaInfo? info, string path, string? fp, string mtime, string now)
     {
         var v = info?.Video;
