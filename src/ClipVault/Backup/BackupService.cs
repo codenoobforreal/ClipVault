@@ -228,12 +228,11 @@ public static class BackupService
 
     // ---------------------------------------------------------------- 导入
 
-    public static BackupImportSummary Import(LibraryStore store, string archivePath, ImportOptions? options = null)
+    public static BackupImportSummary Import(LibraryStore store, string archivePath, ImportMode mode = ImportMode.Merge)
     {
-        options ??= new ImportOptions();
         var archive = ReadArchive(archivePath);
         var entries = archive.Library.Entries.Select(ToLibraryEntry).ToList();
-        var apply = store.ApplyImport(entries, options.Mode == ImportMode.Replace, options.RelocateDirectory);
+        var apply = store.ApplyImport(entries, mode == ImportMode.Replace);
 
         return new BackupImportSummary
         {
@@ -245,8 +244,6 @@ public static class BackupService
             MergedIds = apply.MergedIds,
             MissingCount = apply.MissingCount,
             MissingCreatedIds = apply.MissingCreatedIds,
-            RelocatedCount = apply.Relocation?.Relocated.Count ?? 0,
-            Relocation = apply.Relocation,
         };
     }
 

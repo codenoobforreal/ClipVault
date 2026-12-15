@@ -109,7 +109,7 @@ public partial class MainWindow
             // ---------- 重建导入空库 + 往返一致 ----------
             var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"));
             rebuilt.Initialize();
-            var sumRebuild = await Task.Run(() => BackupService.Import(rebuilt, backupPath, new ImportOptions { Mode = ImportMode.Replace }));
+            var sumRebuild = await Task.Run(() => BackupService.Import(rebuilt, backupPath, ImportMode.Replace));
             var srcEntries = source.GetAll().OrderBy(e => e.Code).ToList();
             var dstEntries = rebuilt.GetAll().OrderBy(e => e.Code).ToList();
             string Signature(LibraryEntry e) =>
@@ -142,7 +142,7 @@ public partial class MainWindow
             var xIngest = replaceStore.Ingest(xFile, xInfo, Fingerprint.ComputeQuick(xFile));
             replaceStore.UpdateMetadata(xIngest.EntryId, "X-OLD-001", "旧条目",
                 LibraryStore.ParseNameList("旧演员"), LibraryStore.ParseNameList("旧导演"), LibraryStore.ParseNameList("旧类别"));
-            var sumReplace = await Task.Run(() => BackupService.Import(replaceStore, backupPath, new ImportOptions { Mode = ImportMode.Replace }));
+            var sumReplace = await Task.Run(() => BackupService.Import(replaceStore, backupPath, ImportMode.Replace));
             bool replaceOk = sumReplace.ReplacedCleared == 1 && sumReplace.Created == 2 && sumReplace.Merged == 0
                 && replaceStore.CountEntries() == 2
                 && replaceStore.Search(new EntryQuery { Keyword = "旧条目" }).TotalCount == 0
@@ -172,7 +172,7 @@ public partial class MainWindow
             mergeStore.UpdateMetadata(localBIngest.EntryId, "", "",
                 LibraryStore.ParseNameList("本地演员B"), Array.Empty<string>(), LibraryStore.ParseNameList("本地分类B"));
 
-            var sumMerge = await Task.Run(() => BackupService.Import(mergeStore, backupPath, new ImportOptions { Mode = ImportMode.Merge }));
+            var sumMerge = await Task.Run(() => BackupService.Import(mergeStore, backupPath, ImportMode.Merge));
             var mergedA = mergeStore.GetById(localAIngest.EntryId)!;
             var mergedB = mergeStore.GetById(localBIngest.EntryId)!;
             bool mergeOk = sumMerge.Created == 0 && sumMerge.Merged == 2 && mergeStore.CountEntries() == 3
@@ -235,10 +235,10 @@ public partial class MainWindow
 
             var missingStore = new LibraryStore(Path.Combine(tempDir, "import-missing.db"));
             missingStore.Initialize();
-            var sumMissing = await Task.Run(() => BackupService.Import(missingStore, backupPath, new ImportOptions { Mode = ImportMode.Merge }));
+            var sumMissing = await Task.Run(() => BackupService.Import(missingStore, backupPath, ImportMode.Merge));
             var missB = missingStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
             var missA = missingStore.Search(new EntryQuery { Code = "A-4K-001" }).Entries.FirstOrDefault();
-            bool missingOk = sumMissing.Created == 2 && sumMissing.RelocatedCount == 0
+            bool missingOk = sumMissing.Created == 2 && sumMissing.MissingCreatedIds.Count == 1
                 && sumMissing.MissingCount == 1 && missA is { IsOnline: true }
                 && missB is { IsOnline: false }
                 && string.Equals(missB.FilePath, Path.GetFullPath(bFile), StringComparison.OrdinalIgnoreCase);
@@ -247,15 +247,17 @@ public partial class MainWindow
 
             var relocImportStore = new LibraryStore(Path.Combine(tempDir, "import-reloc.db"));
             relocImportStore.Initialize();
-            var sumReloc = await Task.Run(() => BackupService.Import(relocImportStore, backupPath,
-                new ImportOptions { Mode = ImportMode.Merge, RelocateDirectory = targetDir }));
+            var relocOutcome = await new BackupModule(relocImportStore).ImportRebuildAsync(
+                backupPath, ImportMode.Merge, relocateDirectory: targetDir);
+            var sumReloc = relocOutcome.Summary!;
             var relocB = relocImportStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
-            bool importRelocOk = sumReloc.Created == 2 && sumReloc.RelocatedCount == 1
-                && sumReloc.MissingCount == 0 && relocB is { IsOnline: true }
-                && string.Equals(relocB.FilePath, Path.GetFullPath(bMoved), StringComparison.OrdinalIgnoreCase)
-                && sumReloc.Relocation != null && sumReloc.Relocation.Relocated.Count == 1;
+            bool importRelocOk = relocOutcome.Completed
+                && sumReloc.Created == 2
+                && relocOutcome.Relocation != null && relocOutcome.Relocation.Relocated.Count == 1
+                && relocOutcome.Relocation.MissingRemaining == 0 && relocB is { IsOnline: true }
+                && string.Equals(relocB.FilePath, Path.GetFullPath(bMoved), StringComparison.OrdinalIgnoreCase);
             report.AddCheck("导入时扫描目标目录自动重绑定（按大小预筛 + 指纹找回改名原片）", importRelocOk,
-                $"新增 {sumReloc.Created}，自动重绑定 {sumReloc.RelocatedCount} 条，缺失 {sumReloc.MissingCount}；B 新路径={relocB?.FilePath}，状态={relocB?.StatusText}");
+                $"新增 {sumReloc.Created}，自动重绑定 {relocOutcome.Relocation?.Relocated.Count ?? 0} 条，仍丢失 {relocOutcome.Relocation?.MissingRemaining}；B 新路径={relocB?.FilePath}，状态={relocB?.StatusText}");
 
             // ---------- 界面导出备份 ----------
             ShowLibraryView();

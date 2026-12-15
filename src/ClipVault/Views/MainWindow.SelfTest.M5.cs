@@ -251,7 +251,7 @@ public partial class MainWindow
             var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"));
             rebuilt.Initialize();
             var swImport = Stopwatch.StartNew();
-            var importRes = BackupService.Import(rebuilt, backupPath, new ImportOptions { Mode = ImportMode.Replace });
+            var importRes = BackupService.Import(rebuilt, backupPath, ImportMode.Replace);
             swImport.Stop();
             var rebuiltMeta = rebuilt.Search(new EntryQuery { Code = "M5-0000" }).Entries.FirstOrDefault();
             bool backupOk = exportRes.EntryCount == syntheticCount

@@ -157,7 +157,8 @@ public partial class LibraryView : UserControl
             var target = path!;
             _vm.IsBusy = true;
             _vm.StatusText = "正在导出备份…";
-            var res = await Task.Run(() => BackupService.Export(store, target));
+            var backup = new BackupModule(store);
+            var res = await backup.ExportBackupAsync(target);
             _vm.IsBusy = false;
             _vm.StatusText = $"备份导出成功：{res.EntryCount} 条条目，{MediaProbe.FormatSize(res.SizeBytes)} → {res.FilePath}";
             DiagLog.Write($"backup export: {res.FilePath} entries={res.EntryCount} size={res.SizeBytes}");
@@ -231,45 +232,33 @@ public partial class LibraryView : UserControl
 
             _vm.IsBusy = true;
             _vm.StatusText = $"正在导入备份：{Path.GetFileName(path)}…";
-            var p = path!;
-            var summary = await Task.Run(() => BackupService.Import(store, p, new ImportOptions { Mode = mode }));
+            var backup = new BackupModule(store);
+            var outcome = await backup.ImportRebuildAsync(
+                path!,
+                mode,
+                chooseRelocateDirectory: async summary =>
+                {
+                    _vm.StatusText = BackupModule.DescribeImport(mode, summary)
+                        + $"；有 {summary.MissingCreatedIds.Count} 条新导入原片缺失，请选择目标目录扫描重绑定…";
+                    return await PickFolderPathAsync("选择目标媒体目录（按内容指纹重新绑定缺失原片）");
+                });
             _vm.IsBusy = false;
 
-            long? selectId = summary.CreatedIds.Count > 0 ? summary.CreatedIds[0]
-                : summary.MergedIds.Count > 0 ? summary.MergedIds[0] : null;
-            ReloadAll(selectId);
-
-            string modeLabel = mode == ImportMode.Replace ? "重建" : "合并";
-            var msg = $"备份导入完成（{modeLabel}）：备份 {summary.TotalInBackup} 条，新增 {summary.Created} 条，合并 {summary.Merged} 条";
-            if (mode == ImportMode.Replace) msg += $"，已清空 {summary.ReplacedCleared} 条旧条目";
-            msg += $"，当前缺失 {summary.MissingCount} 条";
-
-            RelocationResult? relocation = null;
-            var missingNewIds = summary.MissingCreatedIds;
-            if (missingNewIds.Count > 0)
+            if (!outcome.Completed)
             {
-                _vm.StatusText = msg + $"；有 {missingNewIds.Count} 条新导入原片缺失，请选择目标目录扫描重绑定…";
-                string? scanDir = await PickFolderPathAsync("选择目标媒体目录（按内容指纹重新绑定缺失原片）");
-                if (!string.IsNullOrWhiteSpace(scanDir))
-                {
-                    relocation = await RelocateFromDirectoryAsync(scanDir!, summary.CreatedIds);
-                    msg += $"；扫描目录重绑定 {relocation.Relocated.Count} 条，仍丢失 {relocation.MissingRemaining} 条";
-                }
-                else
-                {
-                    msg += "；未选择扫描目录，缺失条目可稍后使用重定位按钮";
-                }
+                _vm.StatusText = "备份导入失败：" + outcome.Message;
+                return outcome;
             }
 
-            _vm.StatusText = msg;
-            DiagLog.Write($"backup import mode={mode} archive={p} created={summary.Created} merged={summary.Merged} cleared={summary.ReplacedCleared} relocated={relocation?.Relocated.Count ?? 0}");
-            return new ImportOutcome
-            {
-                Completed = true,
-                Summary = summary,
-                Relocation = relocation,
-                Message = msg,
-            };
+            var summary = outcome.Summary!;
+            var hit = outcome.Relocation?.Relocated.FirstOrDefault();
+            long? selectId = hit?.EntryId
+                ?? (summary.CreatedIds.Count > 0 ? summary.CreatedIds[0]
+                    : summary.MergedIds.Count > 0 ? summary.MergedIds[0] : null);
+            ReloadAll(selectId);
+            _vm.DetailMessage = hit != null ? $"已重定位：{hit.OldPath} → {hit.NewPath}" : "";
+            _vm.StatusText = outcome.Message;
+            return outcome;
         }
         catch (Exception ex)
         {
@@ -338,13 +327,6 @@ public partial class LibraryView : UserControl
             _vm.StatusText = "重定位失败：" + ex.Message;
             return null;
         }
-    }
-
-    /// <summary>直接从指定目录重定位（可限定条目集合）。</summary>
-    public async Task<RelocationResult> RelocateFromDirectoryAsync(string directory, IReadOnlyCollection<long>? onlyEntryIds = null)
-    {
-        if (_store == null) return new RelocationResult();
-        return await RunRelocationAsync(new[] { directory }, onlyEntryIds, "指定目录");
     }
 
     private async Task<RelocationResult> RunRelocationAsync(IReadOnlyList<string>? dirs, IReadOnlyCollection<long>? only, string label)
@@ -619,12 +601,4 @@ public partial class LibraryView : UserControl
             return false;
         }
     }
-}
-
-public sealed class ImportOutcome
-{
-    public bool Completed { get; init; }
-    public BackupImportSummary? Summary { get; init; }
-    public RelocationResult? Relocation { get; init; }
-    public string Message { get; init; } = "";
 }

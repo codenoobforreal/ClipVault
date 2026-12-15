@@ -710,14 +710,12 @@ public sealed partial class LibraryStore
     /// （按非空编号或内容指纹匹配已有条目并合并元数据，其余新建）。
     /// </summary>
     /// <summary>
-    /// 导入重建（完整操作）：合并或清空重建媒体库；可选扫描目录重绑定缺失的新条目；
-    /// 结束后刷新文件状态并返回计数、缺失条目与缺失的新条目 ID。
+    /// 导入重建（完整操作）：合并或清空重建媒体库；结束后刷新文件状态并返回计数、缺失条目与缺失的新条目 ID。
+    /// 缺失新原片的扫描重定位策略由备份 module 在导入后统一编排。
     /// </summary>
-    public BackupApplyResult ApplyImport(IReadOnlyList<LibraryEntry> incoming, bool replace, string? relocateDirectory = null)
+    public BackupApplyResult ApplyImport(IReadOnlyList<LibraryEntry> incoming, bool replace)
     {
         var apply = ImportEntries(incoming, replace);
-        if (!string.IsNullOrWhiteSpace(relocateDirectory) && apply.CreatedIds.Count > 0)
-            apply.Relocation = RelocateMissing(new[] { relocateDirectory! }, apply.CreatedIds);
         RefreshFileStatuses();
         apply.MissingCount = CountMissing();
         apply.MissingCreatedIds = GetMissingEntries(apply.CreatedIds).Select(e => e.Id).ToList();
@@ -1214,7 +1212,6 @@ public sealed class BackupApplyResult
     public List<long> MergedIds { get; } = new();
     public int MissingCount { get; set; }
     public List<long> MissingCreatedIds { get; set; } = new();
-    public RelocationResult? Relocation { get; set; }
 }
 
 /// <summary>媒体库统计：总条目数与丢失条目数。</summary>

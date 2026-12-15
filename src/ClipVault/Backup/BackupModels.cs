@@ -1,5 +1,3 @@
-using ClipVault.Library;
-
 namespace ClipVault.Backup;
 
 public enum ImportMode
@@ -81,13 +79,6 @@ public sealed class BackupExportResult
     public string ExportedAt { get; init; } = "";
 }
 
-public sealed class ImportOptions
-{
-    public ImportMode Mode { get; set; } = ImportMode.Merge;
-    /// <summary>导入后扫描该目录，把缺失的新条目按内容指纹重新绑定（可选）。</summary>
-    public string? RelocateDirectory { get; set; }
-}
-
 public sealed class BackupImportSummary
 {
     public int TotalInBackup { get; init; }
@@ -98,6 +89,4 @@ public sealed class BackupImportSummary
     public List<long> MergedIds { get; init; } = new();
     public int MissingCount { get; init; }
     public List<long> MissingCreatedIds { get; init; } = new();
-    public int RelocatedCount { get; init; }
-    public RelocationResult? Relocation { get; init; }
 }
