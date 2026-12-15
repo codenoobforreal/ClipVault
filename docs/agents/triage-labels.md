@@ -1,19 +1,15 @@
-# Triage Labels
+# 状态标签
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker.
+本地工单使用五个状态标签，取值与含义如下。
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
-| -------------------------- | -------------------- | ---------------------------------------- |
-| `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
-| `needs-info`               | `needs-info`         | Waiting on reporter for more information |
-| `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
-| `wontfix`                  | `wontfix`            | Will not be actioned                     |
+| 标签 | 含义 |
+|---|---|
+| `needs-triage` | 维护者需要评估问题 |
+| `needs-info` | 等待报告者补充信息 |
+| `ready-for-agent` | 规格完整，可以由 agent 离线执行 |
+| `ready-for-human` | 需要人工实现 |
+| `wontfix` | 不处理 |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
+技能提到某个状态时，使用表中的标签字符串。本地 markdown 工单把这些字符串作为 `Status:` 行的值。
 
-For a local markdown tracker, use these role strings as the `Status:` value in each ticket file.
-
-If the repo has a `SCOPE.md`, judge every issue against it before picking a state. Rejections close as "not planned".
-
-Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
+仓库存在 `SCOPE.md` 时，先按它判断工单是否属于范围。超出范围的工单关闭为“not planned”。

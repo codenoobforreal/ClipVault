@@ -1,8 +1,7 @@
-# ClipVault 项目方案总结
+# ClipVault 项目方案
 
 > 记录时间：2026-12-15
-> 状态：需求已锁定，技术栈已定稿（.NET 10 + Avalonia 11 + libmpv + FFmpeg CLI + SQLite）；**M0 技术验证已通过**（见 `docs/m0-report.md`），下一步 M1
-> 项目目录：`C:\project\clipvault`
+> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证已通过，结果见 `docs/m0-report.md`。下一步进入 M1。
 
 ---
 
@@ -183,7 +182,7 @@ ClipVault/
 
 | 阶段 | 交付 |
 |---|---|
-| **M0 技术验证** | 窗口 + libmpv 硬解播放 4K 原片 + 点击时间轴 seek + 代理/原片切换 + 绿色目录打包 |
+| **M0 技术验证（已完成）** | 窗口、libmpv 硬解播放 4K 原片、时间轴点击与拖拽 seek、按需代理档位与失败回退、绿色目录打包 |
 | M1 | 应用骨架 + SQLite 建表 + 入库/FFprobe 自动回填 + 增删改查 + 系统默认播放器打开 |
 | M2 | 多条件搜索筛选（演员/导演/类别/编号/时长等）+ 文件追踪与重定位 |
 | M3 | `.mblib` 导出 / 导入重建媒体库 |
@@ -192,49 +191,46 @@ ClipVault/
 
 ---
 
-## 8. 环境检查结果（2026-12-15 实测）
+## 8. 环境与依赖（2026-12-15 实测）
 
 | 组件 | 状态 | 详情 |
 |---|---|---|
-| 操作系统 | ✅ | Windows 10.0.19045（x64） |
-| .NET SDK | ✅ 已就绪 | 10.0.405（`C:\Program Files\dotnet\sdk`）；运行时 10.0.16 |
-| FFmpeg / FFprobe | ✅ 已就绪 | 9.0.2-full build，`C:\applications\ffmpeg\bin\ffmpeg.exe`、`ffprobe.exe`（已在 PATH） |
-| mpv（独立播放器） | ✅ 已安装 | v0.42.0-269-gafd386480，`C:\applications\mpv\mpv.exe` |
-| **libmpv-2.dll** | ❌ 项目缺少 | 标准位置未找到；`C:\applications\SubtitleEdit\libmpv-2.dll` 有一份 v0.41.0-923（114MB）可临时开发用 |
-| NuGet 源 | ✅ 可达 | nuget.org 已启用，经本机代理访问正常；首次构建会下载 Avalonia 11 等包 |
-| Avalonia 模板 | 未安装（可选） | 不装也能手写工程；需要时 `dotnet new install Avalonia.Templates` |
-| winget | ✅ 存在 | `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe` |
+| 操作系统 | 可用 | Windows 10.0.19045，x64 |
+| .NET SDK | 已安装 | 10.0.405，位于 `C:\Program Files\dotnet\sdk`；运行时 10.0.16 |
+| FFmpeg 与 FFprobe | 已安装 | 9.0.2-full build，位于 `C:\applications\ffmpeg\bin`，已在 PATH |
+| libmpv | 已放入开发副本 | `runtime/libmpv/win-x64/libmpv-2.dll`，client API 2.5，v0.41.0-923，来自 SubtitleEdit 副本 |
+| NuGet 源 | 可用 | nuget.org 已启用，经本机代理访问正常；Avalonia 11 等包已还原 |
+| Python | 可用，仅验证脚本需要 | 3.13，用于 `.agents/skills/verify-clipvault/scripts/control_clipvault.py` |
 
-### 需要你做的事（按优先级）
+待办：
 
-1. **下载 libmpv（唯一缺的硬依赖）**
-   - 来源：mpv 官方 Windows 构建的 libmpv 包（7z）：`https://sourceforge.net/projects/mpv-player-windows/files/libmpv/`（或 shinchiro 的 mpv-winbuild-cmake Releases 里的 libmpv 压缩包）
-   - 取 64 位包里的 `libmpv-2.dll`，放到：`C:\project\clipvault\runtime\libmpv\win-x64\libmpv-2.dll`
-   - 同包里的 `include\mpv\client.h`、`render.h` 一并保留作 FFI 参考
-   - 临时替代：先把 `C:\applications\SubtitleEdit\libmpv-2.dll` 复制过去跑通开发（版本 v0.41，正式分发前换成固定版本）
-2. **（可选）安装 Avalonia 模板**
-   ```
-   dotnet new install Avalonia.Templates
-   ```
-3. **（可选）确认 NuGet 还原**：`dotnet nuget list source` 已显示 nuget.org，无需额外配置
-
-> 说明：.NET 10 SDK 与 FFmpeg 已就绪，不需要额外安装；Avalonia 通过 NuGet 还原，无需单独安装 SDK。
+- 正式分发前固定 libmpv 官方 Windows 构建，确认 LGPL 或 GPL 合规，并把版本记录到文档。
+- Avalonia 模板未安装。项目使用手写工程文件，不需要模板。
 
 ---
 
-## 9. 风险与待验证事项（M0）
+## 9. 风险与后续验证
 
-- libmpv `wid` 子窗口在 Avalonia `NativeControlHost` 中的尺寸同步、DPI、焦点与弹层遮挡
-- 4K 原片硬解播放 + 点击时间轴 seek 的实际延迟与稳定性
-- 代理/原片切换时的位置对齐与状态恢复
-- Windows 下 libmpv 版本固定与 LGPL/GPL 许可合规（libmpv 默认 GPLv2+，可编译 LGPL 版）
-- macOS 后续适配：VideoToolbox 硬解、`NSView` 嵌入、签名/公证
+M0 已验证以下风险，结果见 `docs/m0-report.md`：
+
+- libmpv `wid` 子窗口在 Avalonia `NativeControlHost` 中的创建、尺寸、焦点，以及 `supportedOS` 清单问题。
+- 4K H.264 和 HEVC Main10 硬解播放、点击时间轴 seek、拖拽关键帧预览和松手精确 seek。
+- 代理档位按需生成、切换时保持位置和暂停状态、失败回退原片。
+- 绿色目录独立运行和 `CLIPVAULT_ROOT` 隔离数据根目录。
+
+仍待处理：
+
+- libmpv 版本固定与 LGPL 或 GPL 许可合规。libmpv 默认 GPLv2+，闭源分发需要 LGPL 构建。
+- 混合 DPI 多屏和 125%、150% 缩放未验证。
+- macOS 适配：VideoToolbox 硬解、`NSView` 嵌入、签名与公证。
+- M1 到 M5 的媒体库、搜索、备份导入、无损剪辑和批量导入压测。
 
 ---
 
 ## 10. 参考资料
 
 - Avalonia：https://avaloniaui.net
-- libmpv：https://mpv.io/manual/master/（client.h / render.h）
+- libmpv 手册：https://mpv.io/manual/master/
+- libmpv Windows 构建：https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
 - FFmpeg：https://ffmpeg.org
-- 考察过的其他方案：https://cpui.io/zh-cn/ ｜ https://gpui-kit.com ｜ https://nsh.dev
+- 其他评估方案：https://cpui.io/zh-cn/，https://gpui-kit.com，https://nsh.dev
