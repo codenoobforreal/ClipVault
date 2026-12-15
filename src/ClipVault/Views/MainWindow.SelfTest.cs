@@ -272,7 +272,7 @@ public partial class MainWindow
             player.SeekExact(3.0);
             await WaitSeekSettledAsync(3.0, 0.35, 5000);
             await WaitUntilAsync(() => player.IsPaused, 1000);
-            SyncPausedUi(true);
+            ApplyPlaybackUi(true, _player?.EofReached ?? false);
             double beforeProxyPos = player.Position;
 
             int eh = EffectiveProxyHeight(proxyHeight);

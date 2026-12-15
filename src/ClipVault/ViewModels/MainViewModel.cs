@@ -11,7 +11,6 @@ public sealed class MainViewModel : ObservableObject
     private string _statusText = "";
     private string _noticeText = "";
     private string _proxyStatusText = "";
-    private string _playPauseLabel = "播放";
     private bool _isPaused = true;
     private bool _isEnded;
     private string _playbackBadge = "";
@@ -73,23 +72,37 @@ public sealed class MainViewModel : ObservableObject
         set => Set(ref _proxyStatusText, value);
     }
 
-    public string PlayPauseLabel
-    {
-        get => _playPauseLabel;
-        set => Set(ref _playPauseLabel, value);
-    }
+    /// <summary>播控按钮文案：由 IsPaused / IsEnded 派生，不允许外部直接赋值。</summary>
+    public string PlayPauseLabel => IsEnded ? "重播" : (IsPaused ? "播放" : "暂停");
 
     public bool IsPaused
     {
         get => _isPaused;
-        set => Set(ref _isPaused, value);
+        set
+        {
+            if (Set(ref _isPaused, value)) OnPropertyChanged(nameof(PlayPauseLabel));
+        }
     }
 
     /// <summary>是否已播放到片尾并停在末帧（此时播放按钮显示「重播」）。</summary>
     public bool IsEnded
     {
         get => _isEnded;
-        set => Set(ref _isEnded, value);
+        set
+        {
+            if (Set(ref _isEnded, value)) OnPropertyChanged(nameof(PlayPauseLabel));
+        }
+    }
+
+    /// <summary>
+    /// 播控 UI 状态的唯一入口。用一次调用写入暂停/结束/位置，派生文案由属性计算得到，
+    /// 避免多个事件先后到达时按钮文案与播放器状态分叉（M0 与片尾两次修复的根因）。
+    /// </summary>
+    public void ApplyPlaybackState(bool paused, bool ended, double? positionSeconds = null)
+    {
+        IsEnded = ended;
+        IsPaused = paused;
+        if (positionSeconds.HasValue) PositionSeconds = positionSeconds.Value;
     }
 
     /// <summary>当前播放源徽标：原片/代理 · 分辨率 · 编码 · 硬解。</summary>
@@ -255,8 +268,7 @@ public sealed class MainViewModel : ObservableObject
     public void ResetForNewFile(double durationSeconds)
     {
         DurationSeconds = durationSeconds > 0 ? durationSeconds : 0;
-        PositionSeconds = 0;
-        IsEnded = false;
+        ApplyPlaybackState(IsPaused, false, 0);
         Keyframes = Array.Empty<double>();
         PlaybackBadge = "";
         MediaInfoText = "";

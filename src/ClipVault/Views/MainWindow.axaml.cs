@@ -367,7 +367,7 @@ public partial class MainWindow : Window
             try
             {
                 _player.SetPaused(true);
-                SyncPausedUi(true);
+                ApplyPlaybackUi(true, _player?.EofReached ?? false);
             }
             catch
             {
@@ -478,15 +478,12 @@ public partial class MainWindow : Window
         p.PausedChanged += paused => Dispatcher.UIThread.Post(() =>
         {
             if (_closing || !ReferenceEquals(_player, p)) return;
-            SyncPausedUi(paused);
+            ApplyPlaybackUi(paused, p.EofReached);
         });
         p.EofChanged += eof => Dispatcher.UIThread.Post(() =>
         {
             if (_closing || !ReferenceEquals(_player, p)) return;
-            _vm.IsEnded = eof;
-            if (eof && _duration > 0) _vm.PositionSeconds = _duration;
-            SyncPausedUi(p.IsPaused);
-            UpdatePlaybackBadge();
+            ApplyPlaybackUi(p.IsPaused, eof, eof && _duration > 0 ? _duration : null);
         });
         p.HwdecChanged += _ => Dispatcher.UIThread.Post(() =>
         {
@@ -502,12 +499,14 @@ public partial class MainWindow : Window
         });
     }
 
-    private void SyncPausedUi(bool paused)
+    /// <summary>
+    /// 播控 UI 状态的唯一入口：暂停、片尾、位置一次写入 MainViewModel.ApplyPlaybackState，
+    /// 按钮文案由 MainViewModel.PlayPauseLabel 派生，避免两个属性事件先后到达时分叉。
+    /// </summary>
+    private void ApplyPlaybackUi(bool paused, bool ended, double? positionSeconds = null)
     {
-        _vm.IsPaused = paused;
-        // 注意：不在这里因 paused=false 清除 IsEnded——mpv 的 eof-reached 与 pause 属性事件先后顺序不固定，
-        // eof 事件到达时 pause 可能尚未更新；结束态由显式重播/跳转/换源和 eof-reached=false 清除。
-        _vm.PlayPauseLabel = !paused ? "暂停" : (_vm.IsEnded ? "重播" : "播放");
+        _vm.ApplyPlaybackState(paused, ended, positionSeconds);
+        UpdatePlaybackBadge();
     }
 
     private void UpdatePlaybackBadge()
@@ -729,13 +728,10 @@ public partial class MainWindow : Window
             double pos = _resumePos;
             bool paused = _resumePaused;
             bool atEnd = paused && _duration > 0 && pos >= _duration - 0.05;
-            _vm.IsEnded = atEnd;
             if (pos > 0.01) _player.SeekExact(pos);
             _player.SetPaused(paused);
-            SyncPausedUi(paused);
-            _vm.PositionSeconds = pos;
+            ApplyPlaybackUi(paused, atEnd, pos);
             _vm.StatusText = "";
-            UpdatePlaybackBadge();
             return;
         }
 
@@ -744,10 +740,8 @@ public partial class MainWindow : Window
         _currentSourceLabel = "原片";
         _vm.HasFile = true;
         _vm.StatusText = "";
-        _vm.IsEnded = false;
         _player.SetPaused(false);
-        SyncPausedUi(false);
-        UpdatePlaybackBadge();
+        ApplyPlaybackUi(false, false);
 
         // 默认只播原片，不自动生成代理；用户主动选择代理档位时才按需生成
         var wanted = _vm.SelectedQuality;
@@ -1042,9 +1036,8 @@ public partial class MainWindow : Window
         if (_player.IsPaused || _player.EofReached)
         {
             _player.SetPaused(false);
-            SyncPausedUi(false);
+            ApplyPlaybackUi(false, _duration > 0 && seconds >= _duration - 0.02);
         }
-        UpdatePlaybackBadge();
     }
 
     private void HandleTimelineScrubPreview(double seconds)
@@ -1073,20 +1066,14 @@ public partial class MainWindow : Window
             // 片尾重播判定同时看 eof-reached、界面结束态与近似片尾位置，避免属性事件先后竞争导致“点了没反应”
             bool atEnd = _player.EofReached || _vm.IsEnded
                          || (_duration > 0 && _player.Position >= _duration - 0.05);
-            if (atEnd)
-            {
-                _player.SeekExact(0);
-                _vm.PositionSeconds = 0;
-                _vm.IsEnded = false;
-                UpdatePlaybackBadge();
-            }
+            if (atEnd) _player.SeekExact(0);
             _player.SetPaused(false);
-            SyncPausedUi(false);
+            ApplyPlaybackUi(false, false, atEnd ? 0 : null);
         }
         else
         {
             _player.SetPaused(true);
-            SyncPausedUi(true);
+            ApplyPlaybackUi(true, false);
         }
     }
 
@@ -1105,9 +1092,7 @@ public partial class MainWindow : Window
     {
         if (!_vm.IsEnded && !_player!.EofReached) return;
         if (_duration > 0 && target >= _duration - 0.02) return;
-        _vm.IsEnded = false;
-        SyncPausedUi(_player!.IsPaused);
-        UpdatePlaybackBadge();
+        ApplyPlaybackUi(_player!.IsPaused, false);
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)

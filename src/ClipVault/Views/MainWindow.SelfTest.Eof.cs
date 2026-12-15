@@ -48,7 +48,7 @@ public partial class MainWindow
 
             // ---------- 1. 播放到自然片尾：明确结束态（重播按钮 + 已播放完毕徽标 + 进度停在总时长） ----------
             player.SetPaused(false);
-            SyncPausedUi(false);
+            ApplyPlaybackUi(false, false);
             double seekAt = Math.Max(0, dur - 0.65);
             var swEof = Stopwatch.StartNew();
             player.SeekExact(seekAt);
@@ -86,7 +86,7 @@ public partial class MainWindow
 
             // ---------- 3. 再由自然片尾点击播放按钮（TogglePlayPause）：从头重播 ----------
             player.SetPaused(false);
-            SyncPausedUi(false);
+            ApplyPlaybackUi(false, false);
             player.SeekExact(Math.Max(0, dur - 0.45));
             bool endedAgain = await WaitUntilAsync(
                 () => player.EofReached && player.IsPaused && _vm.IsEnded && _vm.PlayPauseLabel == "重播",

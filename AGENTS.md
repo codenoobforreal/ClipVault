@@ -50,3 +50,9 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 ### Domain docs
 
 单上下文布局：仓库根目录的 `GLOSSARY.md` 和 `docs/adr/`。它们只在术语或决策确定时创建。规则见 `docs/agents/domain.md`。
+
+## 防复发规则
+
+| 规则 | 强制方式 | 违反时的修复 |
+|---|---|---|
+| 播放状态只有一个所有者：暂停/片尾/位置经 `MainViewModel.ApplyPlaybackState` 写入，`PlayPauseLabel` 只能由 `IsPaused`/`IsEnded` 派生 | `python scripts/check-repeated-mistakes.py`（当前工作树）；`--ref <提交>` 可验证历史错误会被拦住；`--selftest-eof` 与默认 `--selftest` 验证行为 | 错误信息会指出文件/行号：改用 `MainWindow.ApplyPlaybackUi(paused, ended, position)`，不要直接给 `PlayPauseLabel` / `IsPaused` / `IsEnded` 赋值 |

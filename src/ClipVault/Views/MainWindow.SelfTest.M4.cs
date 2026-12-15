@@ -64,7 +64,7 @@ public partial class MainWindow
                 $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
             if (!loaded) throw new InvalidOperationException("原片加载超时");
             player.SetPaused(true);
-            SyncPausedUi(true);
+            ApplyPlaybackUi(true, false);
 
             // ---------- 1. 进入剪辑台 ----------
             bool entered = await EnterEditModeAsync();
