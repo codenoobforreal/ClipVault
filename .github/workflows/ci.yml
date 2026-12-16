@@ -24,12 +24,12 @@ jobs:
     # App 是 Windows-only（Avalonia + libmpv + FFmpeg 本地二进制），换个 runner 跑没有意义。
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # 规则 5 扫 HEAD 最近 20 条提交主题；浅克隆只剩一条，等于把这条规则悄悄关掉。
           fetch-depth: 0
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
           cache: true
