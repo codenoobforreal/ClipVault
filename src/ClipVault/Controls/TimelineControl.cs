@@ -79,17 +79,23 @@ public sealed class TimelineControl : Control
     private const double PadX = 12;
     private const int PreviewIntervalMs = 70;
 
-    private static readonly IBrush TrackBrush = new SolidColorBrush(Color.Parse("#2A313D"));
-    private static readonly IBrush HoverTrackBrush = new SolidColorBrush(Color.Parse("#394352"));
-    private static readonly IBrush ProgressBrush = new SolidColorBrush(Color.Parse("#3B82F6"));
-    private static readonly IBrush KeyframeBrush = new SolidColorBrush(Color.Parse("#8792A6"));
+    // 单一色源：从 Theme/Tokens.axaml 读取，与 XAML 共用 alias token。
+    private static IBrush Token(string key) =>
+        Application.Current is { } app && app.TryGetResource(key, null, out var value) && value is IBrush brush
+            ? brush
+            : Brushes.Transparent;
+
+    private static readonly IBrush TrackBrush = Token("TrackBrush");
+    private static readonly IBrush HoverTrackBrush = Token("Track.Hover");
+    private static readonly IBrush ProgressBrush = Token("AccentBrush");
+    private static readonly IBrush KeyframeBrush = Token("Accent.Muted");
     private static readonly IBrush KnobBrush = Brushes.White;
-    private static readonly IBrush KnobRingBrush = new SolidColorBrush(Color.Parse("#93C5FD"));
-    private static readonly IBrush SegmentFillBrush = new SolidColorBrush(Color.Parse("#3B82F6"), 0.24);
-    private static readonly IBrush StripBackBrush = new SolidColorBrush(Color.Parse("#0B0D12"));
-    private static readonly IBrush PlayheadBrush = new SolidColorBrush(Color.Parse("#F8FAFC"), 0.85);
-    private static readonly Pen SegmentPen = new Pen(new SolidColorBrush(Color.Parse("#60A5FA")), 1.4);
-    private static readonly Pen StripKeyframePen = new Pen(new SolidColorBrush(Color.Parse("#E2E8F0"), 0.5), 1);
+    private static readonly IBrush KnobRingBrush = Token("Accent.Light");
+    private static readonly IBrush SegmentFillBrush = Token("Timeline.SegmentFill");
+    private static readonly IBrush StripBackBrush = Token("Bg.Deep");
+    private static readonly IBrush PlayheadBrush = Token("Timeline.Playhead");
+    private static readonly Pen SegmentPen = new Pen(Token("Accent.Deep"), 1.4);
+    private static readonly Pen StripKeyframePen = new Pen(Token("Timeline.StripKeyframe"), 1);
     private static readonly Pen PlayheadPen = new Pen(PlayheadBrush, 1.2);
 
     private bool _dragging;
@@ -154,7 +160,7 @@ public sealed class TimelineControl : Control
                 context.DrawImage(stripBitmap, new Rect(0, 0, stripBitmap.PixelSize.Width, stripBitmap.PixelSize.Height),
                     new Rect(stripRect.X, drawTop, stripRect.Width, Math.Max(stripRect.Height, imgH)));
             }
-            context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse("#2A313D")), 1), stripRect, 4, 4);
+            context.DrawRectangle(null, new Pen(TrackBrush, 1), stripRect, 4, 4);
 
             // 片段区间叠加到缩略图条
             var segs = Segments;

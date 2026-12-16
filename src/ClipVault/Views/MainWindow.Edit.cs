@@ -71,7 +71,7 @@ public partial class MainWindow
         ShowPlayerView();
         if (!await WaitUntilAsync(() => _player is { IsInitialized: true }, 5000))
         {
-            _vm.StatusText = "播放器尚未就绪，无法进入剪辑台";
+            _vm.ReportStatus("播放器尚未就绪，无法进入剪辑台");
             return false;
         }
         await OpenFileAsync(entry.FilePath);
@@ -80,7 +80,7 @@ public partial class MainWindow
             15000, 30);
         if (!loaded)
         {
-            _vm.StatusText = "打开原片超时，无法进入剪辑台：" + entry.FilePath;
+            _vm.ReportStatus("打开原片超时，无法进入剪辑台：" + entry.FilePath);
             return false;
         }
         return await EnterEditModeAsync();
@@ -92,7 +92,7 @@ public partial class MainWindow
         if (_closing) return false;
         if (_player == null || !_player.IsInitialized || _source.OriginalPath == null || !_vm.HasFile)
         {
-            _vm.StatusText = "请先打开视频再进入剪辑台";
+            _vm.ReportStatus("请先打开视频再进入剪辑台");
             return false;
         }
         ShowPlayerView();
@@ -190,7 +190,7 @@ public partial class MainWindow
         {
             DiagLog.Write("edit thumbnail strip failed: " + ex.Message);
             if (_edit.IsEditing && gen == _editGeneration)
-                _vm.EditMessage = "缩略图条生成失败：" + ex.Message;
+                _vm.ReportEditFeedback("缩略图条生成失败：" + ex.Message);
         }
     }
 
@@ -202,20 +202,20 @@ public partial class MainWindow
         var path = _source.OriginalPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
-            _vm.EditMessage = "原片不存在，无法用系统播放器打开";
+            _vm.ReportEditFeedback("原片不存在，无法用系统播放器打开");
             return false;
         }
         LastSystemPlayerProcess = null;
         var err = SystemPlayer.Open(path, null, p => LastSystemPlayerProcess = p);
         if (err != null)
         {
-            _vm.EditMessage = "系统播放器打开失败：" + err;
-            _vm.StatusText = "系统播放器打开失败：" + err;
+            _vm.ReportEditFeedback("系统播放器打开失败：" + err);
+            _vm.ReportStatus("系统播放器打开失败：" + err);
             return false;
         }
         string msg = $"已用系统默认播放器打开原片：{Path.GetFileName(path)}";
-        _vm.EditMessage = msg;
-        _vm.StatusText = msg;
+        _vm.ReportEditFeedback(msg);
+        _vm.ReportStatus(msg);
         DiagLog.Write("edit open system player: " + path);
         return true;
     }
@@ -229,17 +229,17 @@ public partial class MainWindow
         var path = pathOverride ?? _source.OriginalPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
-            _vm.StatusText = $"应用内播放失败（{reason}），未找到原片，无法用系统播放器兜底";
+            _vm.ReportStatus($"应用内播放失败（{reason}），未找到原片，无法用系统播放器兜底");
             return false;
         }
         var err = SystemPlayer.Open(path, launcher ?? SystemOpenLauncherOverride, started);
         if (err != null)
         {
-            _vm.StatusText = $"应用内播放失败（{reason}），系统播放器兜底失败：{err}";
+            _vm.ReportStatus($"应用内播放失败（{reason}），系统播放器兜底失败：{err}");
             DiagLog.Write($"system fallback failed: reason={reason} err={err}");
             return false;
         }
-        _vm.StatusText = $"应用内播放失败（{reason}），已用系统默认播放器打开：{Path.GetFileName(path)}";
+        _vm.ReportStatus($"应用内播放失败（{reason}），已用系统默认播放器打开：{Path.GetFileName(path)}");
         DiagLog.Write($"system player fallback: reason={reason} path={path}");
         return true;
     }

@@ -48,17 +48,18 @@ public sealed class MainViewModel : ObservableObject
 
     public bool ShowEmptyHint => !_hasFile;
 
+    /// <summary>全局反馈：常驻状态栏。外部请用 ReportStatus，setter 仅类内可用。</summary>
     public string StatusText
     {
         get => _statusText;
-        set => Set(ref _statusText, value);
+        private set => Set(ref _statusText, value);
     }
 
-    /// <summary>启动环境提示（缺工具等），非空时在工具栏右侧以警示色展示。</summary>
+    /// <summary>启动环境提示（缺工具等），非空时在工具栏右侧以警示色展示。外部请用 ReportBlockingNotice。</summary>
     public string NoticeText
     {
         get => _noticeText;
-        set
+        private set
         {
             if (Set(ref _noticeText, value)) OnPropertyChanged(nameof(HasNotice));
         }
@@ -66,10 +67,11 @@ public sealed class MainViewModel : ObservableObject
 
     public bool HasNotice => !string.IsNullOrEmpty(_noticeText);
 
+    /// <summary>就地反馈：画质档位/代理状态，紧贴画质下拉框。外部请用 ReportProxyStatus。</summary>
     public string ProxyStatusText
     {
         get => _proxyStatusText;
-        set => Set(ref _proxyStatusText, value);
+        private set => Set(ref _proxyStatusText, value);
     }
 
     /// <summary>播控按钮文案：由 IsPaused / IsEnded 派生，不允许外部直接赋值。</summary>
@@ -212,10 +214,11 @@ public sealed class MainViewModel : ObservableObject
         set => Set(ref _editEndText, value);
     }
 
+    /// <summary>就地反馈：剪辑台操作结果。transient=true 时 4 秒后自动清空。setter 仅类内可用。</summary>
     public string EditMessage
     {
         get => _editMessage;
-        set
+        private set
         {
             if (Set(ref _editMessage, value)) OnPropertyChanged(nameof(HasEditMessage));
         }
@@ -223,16 +226,54 @@ public sealed class MainViewModel : ObservableObject
 
     public bool HasEditMessage => !string.IsNullOrEmpty(_editMessage);
 
+    // ---- 反馈三通道（单一入口，避免同一消息写多处） ----
+    // 就地：EditMessage / ExportStatusText / ProxyStatusText 紧贴其触发控件
+    // 全局：StatusText 常驻状态栏
+    // 阻断：NoticeText 仅用于环境级错误
+
+    private int _editMessageGeneration;
+
+    /// <summary>就地反馈：剪辑台操作结果。transient=true 时 4 秒后自动清空。</summary>
+    public void ReportEditFeedback(string text, bool transient = false)
+    {
+        var gen = ++_editMessageGeneration;
+        EditMessage = text;
+        if (transient && !string.IsNullOrEmpty(text))
+        {
+            _ = ClearEditMessageAfterAsync(gen, 4000);
+        }
+    }
+
+    private async Task ClearEditMessageAfterAsync(int generation, int delayMs)
+    {
+        await Task.Delay(delayMs);
+        if (generation != _editMessageGeneration) return;
+        EditMessage = "";
+    }
+
+    /// <summary>就地反馈：导出结果（紧贴导出按钮/进度条）。</summary>
+    public void ReportExportFeedback(string text) => ExportStatusText = text;
+
+    /// <summary>就地反馈：画质档位/代理状态（紧贴画质下拉框）。</summary>
+    public void ReportProxyStatus(string text) => ProxyStatusText = text;
+
+    /// <summary>全局反馈：常驻状态栏。</summary>
+    public void ReportStatus(string text) => StatusText = text;
+
+    /// <summary>阻断反馈：仅在缺工具等启动环境错误时使用。</summary>
+    public void ReportBlockingNotice(string text) => NoticeText = text;
+
     public string SegmentCountText
     {
         get => _editSegmentCountText;
         set => Set(ref _editSegmentCountText, value);
     }
 
+    /// <summary>就地反馈：导出结果（紧贴导出按钮/进度条）。setter 仅类内可用。</summary>
     public string ExportStatusText
     {
         get => _exportStatusText;
-        set => Set(ref _exportStatusText, value);
+        private set => Set(ref _exportStatusText, value);
     }
 
     public string ExportProgressText

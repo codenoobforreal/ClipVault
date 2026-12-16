@@ -151,8 +151,14 @@ public sealed class LibraryWorkspace
             var target = path!;
             _vm.IsBusy = true;
             _vm.StatusText = "正在导出备份…";
+            _vm.HasActivity = true;
+            _vm.ActivityProgress = 0;
+            _vm.ActivityText = $"正在导出 {store.GetStats().TotalEntries} 条条目（生成中）";
             var backup = new BackupModule(store);
             var res = await backup.ExportBackupAsync(target);
+            _vm.ActivityProgress = 1;
+            _vm.ActivityText = "导出完成";
+            _vm.HasActivity = false;
             _vm.IsBusy = false;
             _vm.StatusText = $"备份导出成功：{res.EntryCount} 条条目，{MediaProbe.FormatSize(res.SizeBytes)} → {res.FilePath}";
             DiagLog.Write($"backup export: {res.FilePath} entries={res.EntryCount} size={res.SizeBytes}");
@@ -161,6 +167,7 @@ public sealed class LibraryWorkspace
         catch (Exception ex)
         {
             _vm.IsBusy = false;
+            _vm.HasActivity = false;
             DiagLog.Write("backup export failed: " + ex);
             _vm.StatusText = "备份导出失败：" + ex.Message;
             return null;
@@ -189,6 +196,9 @@ public sealed class LibraryWorkspace
 
             _vm.IsBusy = true;
             _vm.StatusText = $"正在导入备份：{Path.GetFileName(path)}…";
+            _vm.HasActivity = true;
+            _vm.ActivityProgress = 0;
+            _vm.ActivityText = "正在导入备份（解析中）";
             var backup = new BackupModule(store);
             var outcome = await backup.ImportRebuildAsync(
                 path!,
@@ -200,6 +210,8 @@ public sealed class LibraryWorkspace
                     return await _ui.PickFolderAsync("选择目标媒体目录（按内容指纹重新绑定缺失原片）");
                 });
             _vm.IsBusy = false;
+            _vm.ActivityProgress = 1;
+            _vm.ActivityText = "导入完成";
 
             if (!outcome.Completed)
             {
@@ -220,6 +232,7 @@ public sealed class LibraryWorkspace
         catch (Exception ex)
         {
             _vm.IsBusy = false;
+            _vm.HasActivity = false;
             DiagLog.Write("backup import failed: " + ex);
             _vm.StatusText = "备份导入失败：" + ex.Message;
             return new ImportOutcome { Message = ex.Message };
@@ -261,9 +274,13 @@ public sealed class LibraryWorkspace
         var store = _store;
         _vm.IsBusy = true;
         _vm.StatusText = $"正在重定位（{label}）…";
+        _vm.HasActivity = true;
+        _vm.ActivityProgress = 0;
+        _vm.ActivityText = "正在重定位 0%";
         var progress = new Progress<RelocationProgress>(p =>
         {
             if (!_vm.IsBusy) return;
+            _vm.ActivityText = $"扫描 {p.ScannedFiles} 个文件 · 大小候选 {p.SizeCandidates} · 已重定位 {p.Relocated} 条";
             _vm.StatusText = $"正在扫描 {p.CurrentDirectory}：已扫描 {p.ScannedFiles} 个文件，大小候选 {p.SizeCandidates}，已重定位 {p.Relocated} 条";
         });
         RelocationResult result;
@@ -275,10 +292,14 @@ public sealed class LibraryWorkspace
         {
             DiagLog.Write("relocate failed: " + ex);
             _vm.IsBusy = false;
+            _vm.HasActivity = false;
             _vm.StatusText = "重定位失败：" + ex.Message;
             return new RelocationResult();
         }
         _vm.IsBusy = false;
+        _vm.ActivityProgress = 1;
+        _vm.ActivityText = "重定位完成";
+        _vm.HasActivity = false;
 
         long? selectId = _vm.SelectedEntry?.Id;
         var hit = result.Relocated.FirstOrDefault(r => r.EntryId == selectId) ?? result.Relocated.FirstOrDefault();
@@ -306,10 +327,16 @@ public sealed class LibraryWorkspace
         var intake = Intake;
         if (intake == null) return results;
         _vm.IsBusy = true;
+        var inputList = paths.ToList();
         try
         {
             _vm.StatusText = "正在入库：并行探测文件…";
-            var outcome = await intake.IngestAsync(paths.ToList());
+            _vm.HasActivity = true;
+            _vm.ActivityProgress = 0;
+            _vm.ActivityText = $"正在入库 {inputList.Count} 个文件 0%";
+            var outcome = await intake.IngestAsync(inputList);
+            _vm.ActivityProgress = 1;
+            _vm.ActivityText = $"入库处理完成 {inputList.Count}/{inputList.Count}";
             results = outcome.ToIngestResults();
             foreach (var r in results)
             {
@@ -330,6 +357,7 @@ public sealed class LibraryWorkspace
         }
         finally
         {
+            _vm.HasActivity = false;
             _vm.IsBusy = false;
         }
         return results;

@@ -85,8 +85,8 @@ public partial class MainWindow : Window
         InitQualityOptions();
         var problems = new List<string>(_tools.Problems);
         if (AppServices.LibraryError.Length > 0) problems.Add(AppServices.LibraryError);
-        _vm.NoticeText = string.Join("；", problems);
-        _vm.StatusText = "点击「打开视频」或将视频文件拖入窗口";
+        _vm.ReportBlockingNotice(string.Join("；", problems));
+        _vm.ReportStatus("点击「打开视频」或将视频文件拖入窗口");
         ParseCommandLine(App.CommandLineArgs);
     }
 
@@ -319,7 +319,7 @@ public partial class MainWindow : Window
         if (await WaitUntilAsync(() => _player is { IsInitialized: true }, 5000))
             await OpenFileAsync(path);
         else
-            _vm.StatusText = "播放器尚未就绪，请稍后重试";
+            _vm.ReportStatus("播放器尚未就绪，请稍后重试");
     }
 
     // ---------------------------------------------------------------- 媒体库 / 播放器视图切换
@@ -381,7 +381,7 @@ public partial class MainWindow : Window
     {
         if (_tools.LibmpvPath.Length == 0)
         {
-            _vm.StatusText = "未找到 libmpv-2.dll，无法初始化播放器（请检查 runtime/libmpv/win-x64 或 config.json）";
+            _vm.ReportStatus("未找到 libmpv-2.dll，无法初始化播放器（请检查 runtime/libmpv/win-x64 或 config.json）");
             return;
         }
         try
@@ -397,7 +397,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             DiagLog.Write("mpv init failed: " + ex);
-            _vm.StatusText = "播放器初始化失败：" + ex.Message;
+            _vm.ReportStatus("播放器初始化失败：" + ex.Message);
         }
     }
 
@@ -556,7 +556,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            _vm.StatusText = "打开文件失败：" + ex.Message;
+            _vm.ReportStatus("打开文件失败：" + ex.Message);
         }
     }
 
@@ -580,20 +580,20 @@ public partial class MainWindow : Window
         _systemFallbackAttempted = false;
         if (_player == null || !_player.IsInitialized)
         {
-            _vm.StatusText = _tools.LibmpvPath.Length == 0
+            _vm.ReportStatus(_tools.LibmpvPath.Length == 0
                 ? "未找到 libmpv-2.dll，无法播放（请检查 runtime/libmpv/win-x64 或 config.json）"
-                : "播放器尚未就绪，请稍后重试";
+                : "播放器尚未就绪，请稍后重试");
             return;
         }
         if (!File.Exists(path))
         {
-            _vm.StatusText = "文件不存在：" + path;
+            _vm.ReportStatus("文件不存在：" + path);
             return;
         }
         path = Path.GetFullPath(path);
 
         int seq = _source.BeginOpen();
-        _vm.StatusText = $"正在读取媒体信息：{Path.GetFileName(path)}";
+        _vm.ReportStatus($"正在读取媒体信息：{Path.GetFileName(path)}");
 
         // 打开本地视频即触发入库（校验原片 → 探测技术参数 → 内容指纹 → 复用或新建条目），
         // 探测结果同时供播放与界面展示复用，不再重复探测。
@@ -637,7 +637,7 @@ public partial class MainWindow : Window
 
         _vm.ResetForNewFile(duration);
         _vm.MediaInfoText = MediaProbe.BuildSummary(info);
-        _vm.StatusText = $"正在加载：{Path.GetFileName(path)}";
+        _vm.ReportStatus($"正在加载：{Path.GetFileName(path)}");
         UpdatePlaybackBadge();
 
         _source.LoadOriginal();
@@ -676,7 +676,7 @@ public partial class MainWindow : Window
             if (TrySystemFallback(message)) return;
             return;
         }
-        _vm.StatusText = "加载失败：" + message;
+        _vm.ReportStatus("加载失败：" + message);
     }
 
     // ---------------------------------------------------------------- 画质档位与代理
@@ -778,10 +778,44 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (!PlayerRoot.IsVisible || _player == null || !_vm.HasFile) return;
-        // 画质下拉展开时把按键让给下拉列表；收起时即使 ComboBox 持有焦点，播控快捷键也优先
-        if (QualityBox.IsDropDownOpen) return;
+        // 文本输入中不劫持按键（含快捷键），下拉展开时让给下拉列表
         if (FocusManager?.GetFocusedElement() is TextBox) return;
+        if (QualityBox.IsDropDownOpen) return;
+
+        // 全局快捷键：Ctrl 组合优先于播控键，且不依赖播放器已加载文件
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        {
+            if (e.Key == Key.E && PlayerRoot.IsVisible && _vm.IsEditing && !_vm.IsExporting)
+            {
+                OnEditExportClick(sender, new RoutedEventArgs());
+                e.Handled = true;
+                return;
+            }
+        }
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            switch (e.Key)
+            {
+                case Key.O:
+                    OnOpenClick(sender, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                case Key.L:
+                    if (LibraryView.IsVisible) ShowPlayerView(); else ShowLibraryView();
+                    e.Handled = true;
+                    return;
+                case Key.E:
+                    if (PlayerRoot.IsVisible) OnEditToggleClick(sender, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                case Key.S:
+                    if (LibraryView.IsVisible) LibraryView.Workspace.SaveSelectedMetadata();
+                    e.Handled = true;
+                    return;
+            }
+        }
+
+        if (!PlayerRoot.IsVisible || _player == null || !_vm.HasFile) return;
 
         switch (e.Key)
         {
@@ -811,8 +845,8 @@ public partial class MainWindow : Window
 
         public void PostToUi(Action action) => Dispatcher.UIThread.Post(action);
         public void SetSelectedQualitySilently(string key) => _w.SetSelectedQualitySilently(key);
-        public void SetProxyStatus(string text) => _w._vm.ProxyStatusText = text;
-        public void SetStatus(string text) => _w._vm.StatusText = text;
+        public void SetProxyStatus(string text) => _w._vm.ReportProxyStatus(text);
+        public void SetStatus(string text) => _w._vm.ReportStatus(text);
         public void SetHasFile(bool hasFile) => _w._vm.HasFile = hasFile;
         public void ApplyPlaybackUi(bool paused, bool ended, double? positionSeconds = null)
             => _w.ApplyPlaybackUi(paused, ended, positionSeconds);
