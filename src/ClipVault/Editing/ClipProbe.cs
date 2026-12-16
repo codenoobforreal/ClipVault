@@ -109,7 +109,7 @@ public static class ClipProbe
         return info;
     }
 
-    /// <summary>列出两组参数的差异字段（中文），用于重编码合并时说明原因。</summary>
+    /// <summary>列出两组参数的差异字段（中文），用于参数不一致拒绝合并时说明原因。</summary>
     public static string DescribeMismatch(ClipTechInfo a, ClipTechInfo b)
     {
         var diffs = new List<string>();

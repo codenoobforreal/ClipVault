@@ -1,6 +1,6 @@
 # Edit with lossless cut and merge (M4)
 
-The edit desk reuses the embedded libmpv player and proxy quality selector. Entering it turns the timeline into a keyframe timeline with a cached 10-frame thumbnail strip; the right panel sets cut starts/ends (snapped to keyframes, end may be EOF), validates manual times, manages an ordered segment list, and exports: one segment with lossless `-c copy` trim; multiple segments by cutting each to temp files, probing parameters, then lossless concat demuxer when signatures match or an automatic x264/AAC re-encode concat when they differ (clearly marked non-lossless). libmpv load failure falls back to the system default player.
+The edit desk reuses the embedded libmpv player and proxy quality selector. Entering it turns the timeline into a keyframe timeline with a cached 10-frame thumbnail strip; the right panel sets cut starts/ends (snapped to keyframes, end may be EOF), validates manual times, manages an ordered segment list, and exports: one segment with lossless `-c copy` trim; multiple segments by cutting each to temp files, probing parameters, then lossless concat demuxer when signatures match; when signatures differ the merge is refused with user-visible feedback listing the mismatched fields (no re-encode fallback). libmpv load failure falls back to the system default player.
 
 ## Sub-features
 
@@ -11,7 +11,7 @@ The edit desk reuses the embedded libmpv player and proxy quality selector. Ente
 - EDIT-5 Proxy preview while editing: real ComboBox selection of 720p/1080p/480p generates proxy on demand via FFmpeg, preserves edit panel, height, strip, segments and original time coordinates; switching back restores original hardware decode.
 - EDIT-6 Export single segment: `single-cut`, lossless, output MP4, source stream parameters/signature preserved, keyframes present.
 - EDIT-7 Export multiple parameter-identical segments: `concat-copy`, lossless, signature preserved, duration ≈ sum of segments.
-- EDIT-8 Export parameter-mismatched segments: `reencode-concat`, lossless=false, message/mismatch summary list differences; output normalized to first segment resolution/fps, yuv420p, AAC 48 kHz stereo (silence added when a segment has no audio); marked 「重编码合并」.
+- EDIT-8 Export parameter-mismatched segments: merge is refused (export returns null, no output file or `.part` left); export feedback and status bar show 「导出失败：片段技术参数不一致，无法合并：段2：…」 listing the differing fields (codec/profile/pixel format/audio presence etc.) and ask the user to unify parameters first; no re-encode is attempted.
 - EDIT-9 Cancel export: kills FFmpeg process tree, reports 「已取消导出」, no output file or `.part` temp left behind; work dir removed.
 - EDIT-10 System player fallback: edit panel button launches the real system-associated player (mpv on the reference machine) with the original; `OnFileLoadFailed` automatically calls `TrySystemFallback` once; missing original reports 「未找到原片」.
 - EDIT-11 UI export uses a save-file picker (injectable via `EditExportPathOverride` for tests) with suggested `<stem>_cut|_merged_<timestamp>.mp4`.
@@ -21,7 +21,7 @@ The edit desk reuses the embedded libmpv player and proxy quality selector. Ente
 - Open a video, click toolbar 「剪辑」 (or library entry 「剪辑」) → edit desk opens with thumbnail timeline, default start = first keyframe, end = duration.
 - Drag/click timeline to seek, press 「起点 = 播放头（吸附）」 / 「终点 = 播放头（吸附）」, optionally type seconds, click 「添加片段」; add more segments; remove/clear as needed.
 - Optionally choose 代理 720p in 「画质档位」; continue editing on proxy, switch back to 原始.
-- Click 「导出片段 / 合并…」, choose an MP4 output path; watch progress; cancel if needed. Result status shows 无损裁剪 / 无损合并 / 重编码合并.
+- Click 「导出片段 / 合并…」, choose an MP4 output path; watch progress; cancel if needed. Result status shows 无损裁剪 / 无损合并; parameter-mismatched segments are refused with a mismatch feedback message.
 - 「退出剪辑」 returns to the plain player timeline; 「系统播放器打开原片」 opens the original externally.
 
 ## Driving it with control-clipvault
@@ -32,7 +32,7 @@ Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m4-edit-desk --scenario m4 --root .artifacts/verify-clipvault/roots/m4-verify
   ```
-  Expect `selftest: PASS checks=18/18`; report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `reencode_mismatch`, `external_player_*`, `system_fallback_launched`.
+  Expect `selftest: PASS checks=18/18`; report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `mismatch_rejected_status`, `external_player_*`, `system_fallback_launched`.
 - **Packaged M4:**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name m4-dist --scenario m4 --root .artifacts/verify-clipvault/roots/m4-dist2
@@ -50,6 +50,6 @@ Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.
 - Keyframe times of the 4K H.264 clip are 0,2,4,6,8,10 s (duration 12 s); the test snaps 2.5→2.0, 5.6→6.0, near-EOF→12.0.
 - Cut output duration includes AAC priming/timestamp alignment (2–6 s yields ~4.147 s); assertions allow a tolerance window.
 - `ClipTechInfo.Signature` excludes `avg_frame_rate` because concat demuxer remux recalculates it; `r_frame_rate`, codec/profile, resolution, pixel format, time base, SAR and audio params are compared.
-- The cancel check manually seeds a mismatched 4K segment pair (H.264 4K + HEVC 4K or the 720p fixture) to force a slow re-encode, waits for `重编码合并` in the progress text, then calls `CancelExport` and asserts no output/`.part` remains.
+- The mismatch check seeds an H.264 4K + HEVC 4K segment pair through the export picker path and asserts the merge is refused with mismatch feedback and no output; the cancel check drives the same UI path with a blocking `FakeMediaProcess`, waits for `裁剪` in the progress text, calls `CancelExport`, and asserts 「已取消导出」 with no output/`.part` left.
 - The real external player check launches the system-associated `mpv.exe`, records PID/name/exe/title, then kills only that process tree and waits for exit. The automatic fallback check injects `SystemOpenLauncherOverride` so it observes `OnFileLoadFailed → TrySystemFallback` without launching a second real player; the missing-original branch uses `pathOverride`.
 - Save-file picker native windows are not OS-automated; `EditExportPathOverride` injects the path and drives the real export handler.

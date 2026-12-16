@@ -51,20 +51,19 @@ public sealed class SegmentCutResult
     public long CutMs { get; set; }
 }
 
-/// <summary>导出结果：单段裁剪、参数一致的无损合并，或参数不一致时的重编码合并。</summary>
+/// <summary>导出结果：单段裁剪，或参数一致的多段无损合并。</summary>
 public sealed class MergeResult
 {
     public string OutputPath { get; set; } = "";
     public int SegmentCount { get; set; }
-    /// <summary>true 表示无损剪辑（裁剪或参数一致的 concat copy）；false 表示重编码合并。</summary>
+    /// <summary>true 表示无损剪辑（裁剪或参数一致的 concat copy）。</summary>
     public bool Lossless { get; set; }
-    /// <summary>single-cut / concat-copy / reencode-concat。</summary>
+    /// <summary>single-cut / concat-copy。</summary>
     public string Mode { get; set; } = "";
     public double DurationSeconds { get; set; }
     public long SizeBytes { get; set; }
     public long ElapsedMs { get; set; }
     public string Message { get; set; } = "";
-    public string MismatchSummary { get; set; } = "";
     public List<SegmentCutResult> Segments { get; set; } = new();
     public List<string> Signatures { get; set; } = new();
 }
