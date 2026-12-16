@@ -26,7 +26,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - 生成测试片：`dotnet run scripts/make-testdata.cs`（产物视频不入库）。
 - 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证的命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（`.githooks/pre-commit` 自动跑；改动前也可手动跑）。
-- 取 GitHub App token：`dotnet run scripts/gh-app-token.cs -- --with-git push origin HEAD`（默认不打印 token；`--with-gh <gh 参数>` 代执行 gh）。
+- 取 GitHub App token：`dotnet run scripts/gh-app-token.cs -- --with-git push origin HEAD`（默认不打印 token；`--with-gh <gh 参数>` 代执行 gh）。本仓库 App ID 是 `6250601`，Installation ID 是 `193688530`（两者都不是秘密），私钥在 `~/.ssh/clipvault-agent.pem`、绝不入库；取 token 时用 `CLIPVAULT_GH_APP_ID` / `CLIPVAULT_GH_INSTALLATION_ID` 或 `--app-id` / `--installation-id` 传入。
 - 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 - 运行时二进制获取：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
 - 进度报告：有人问「进行到哪里了」或「怎么停了」时，先给出进度证据，再给下一步。进度证据取自 `gate` 的步号（如 `(4/8) 裁剪分析 PASS`）或 selftest 的 `N/M` 与 `.artifacts` 证据路径。然后列出已完成、未完成、下一步。不要只回一句「继续」。
