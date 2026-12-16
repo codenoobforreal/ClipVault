@@ -83,11 +83,20 @@ def rel(path: Path | str) -> str:
 
 # --------------------------------------------------------------------------- targets
 
+def csproj_tfm() -> str:
+    """Derive TargetFramework from the csproj so a TFM bump never breaks this path."""
+    csproj = REPO / "src" / "ClipVault" / "ClipVault.csproj"
+    match = re.search(r"<TargetFramework>([^<]+)</TargetFramework>", csproj.read_text(encoding="utf-8"))
+    if not match:
+        raise SystemExit(f"cannot read <TargetFramework> from {csproj}")
+    return match.group(1).strip()
+
+
 class Target:
     def __init__(self, name: str, root_override: str | None = None):
         self.name = name
         if name == "dev":
-            self.exe = REPO / "src" / "ClipVault" / "bin" / "Debug" / "net11.0" / "ClipVault.exe"
+            self.exe = REPO / "src" / "ClipVault" / "bin" / "Debug" / csproj_tfm() / "ClipVault.exe"
         elif name == "dist":
             self.exe = REPO / "dist" / "ClipVault" / "ClipVault.exe"
         else:

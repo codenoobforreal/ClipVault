@@ -69,6 +69,8 @@ EOF
 
 # --- 依赖版本与校验记录 ---
 APP_VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/ClipVault/ClipVault.csproj | head -1)"
+SQLITE_CS_VER="$(sed -n 's:.*<PackageReference Include="Microsoft.Data.Sqlite" Version="\([^"]*\)".*:\1:p' src/ClipVault/ClipVault.csproj | head -1)"
+SQLITE_BUNDLE_VER="$(sed -n 's:.*"SQLitePCLRaw.bundle_e_sqlite3/\([^"]*\)".*:\1:p' src/ClipVault/obj/project.assets.json 2>/dev/null | head -1)"
 FFMPEG_VER="$("$OUT/runtime/ffmpeg/ffmpeg.exe" -version 2>/dev/null | head -1 || true)"
 FFPROBE_VER="$("$OUT/runtime/ffmpeg/ffprobe.exe" -version 2>/dev/null | head -1 || true)"
 LIBMPV_SHA="$(sha256sum "$OUT/runtime/libmpv/win-x64/libmpv-2.dll" | awk '{print $1}')"
@@ -87,55 +89,7 @@ ffmpeg_sha256: $FFMPEG_SHA
 ffprobe: $FFPROBE_VER
 ffprobe_sha256: $FFPROBE_SHA
 libmpv_dll_sha256: $LIBMPV_SHA
-sqlite: Microsoft.Data.Sqlite 11.0.1 / SQLitePCLRaw.bundle_e_sqlite3 3.0.5
-e_sqlite3_dll_sha256: $SQLITE_SHA
-EOF
-
-# --- 打包后必需文件校验 ---
-REQUIRED=(
-  "ClipVault.exe"
-  "ClipVault.dll"
-  "e_sqlite3.dll"
-  "config.json"
-  "runtime/ffmpeg/ffmpeg.exe"
-  "runtime/ffmpeg/ffprobe.exe"
-  "runtime/libmpv/win-x64/libmpv-2.dll"
-  "runtime/VERSIONS.txt"
-)
-for rel in "${REQUIRED[@]}"; do
-  if [ ! -f "$OUT/$rel" ]; then
-    echo "[pack] 错误：打包产物缺少 $rel" >&2
-    exit 1
-  fi
-done
-for d in data proxies thumbs backups; do
-  if [ ! -d "$OUT/$d" ]; then
-    echo "[pack] 错误：打包产物缺少目录 $d" >&2
-    exit 1
-  fi
-done
-
-# --- 依赖版本与校验记录 ---
-APP_VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/ClipVault/ClipVault.csproj | head -1)"
-FFMPEG_VER="$("$OUT/runtime/ffmpeg/ffmpeg.exe" -version 2>/dev/null | head -1 || true)"
-FFPROBE_VER="$("$OUT/runtime/ffmpeg/ffprobe.exe" -version 2>/dev/null | head -1 || true)"
-LIBMPV_SHA="$(sha256sum "$OUT/runtime/libmpv/win-x64/libmpv-2.dll" | awk '{print $1}')"
-FFMPEG_SHA="$(sha256sum "$OUT/runtime/ffmpeg/ffmpeg.exe" | awk '{print $1}')"
-FFPROBE_SHA="$(sha256sum "$OUT/runtime/ffmpeg/ffprobe.exe" | awk '{print $1}')"
-SQLITE_SHA="$(sha256sum "$OUT/e_sqlite3.dll" 2>/dev/null | awk '{print $1}' || true)"
-DOTNET_VER="$(dotnet --version 2>/dev/null || echo unknown)"
-cat > "$OUT/runtime/VERSIONS.txt" <<EOF
-ClipVault portable package (Windows x64)
-app_version: $APP_VERSION
-build_config: $CONFIG
-built_at_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)
-dotnet_sdk: $DOTNET_VER
-ffmpeg: $FFMPEG_VER
-ffmpeg_sha256: $FFMPEG_SHA
-ffprobe: $FFPROBE_VER
-ffprobe_sha256: $FFPROBE_SHA
-libmpv_dll_sha256: $LIBMPV_SHA
-sqlite: Microsoft.Data.Sqlite 11.0.1 / SQLitePCLRaw.bundle_e_sqlite3 3.0.5
+sqlite: Microsoft.Data.Sqlite $SQLITE_CS_VER / SQLitePCLRaw.bundle_e_sqlite3 $SQLITE_BUNDLE_VER
 e_sqlite3_dll_sha256: $SQLITE_SHA
 EOF
 
