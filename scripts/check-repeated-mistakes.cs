@@ -290,10 +290,13 @@ static List<string> CheckVersions(string root, string? gitRef)
 static List<string> CheckCommits(string root)
 {
     var errors = new List<string>();
+    // PR 上 actions/checkout 检出的是 refs/pull/<n>/merge，HEAD 是 GitHub 生成的合成合并提交
+    // （主题形如 "Merge <sha> into <sha>"，英文且不可改写）。它不是人写的提交，跳过。
+    var syntheticMergeRe = new Regex("^Merge [0-9a-f]{40} into [0-9a-f]{40}$");
     var subjects = RunGit(root, ["log", $"-{CommitCount}", "--format=%s"]);
     foreach (var subject in SplitLines(subjects))
     {
-        if (subject.Length == 0)
+        if (subject.Length == 0 || syntheticMergeRe.IsMatch(subject))
         {
             continue;
         }
