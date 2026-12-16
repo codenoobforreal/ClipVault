@@ -39,6 +39,8 @@ python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor [--ta
 
 Read-only; exit 0 only if every check passes. Run it first whenever anything looks off. It checks: Python >= 3.9 on Windows; no foreign `ClipVault.exe` running (refuses double-drive); exe exists, and for dev that it is not stale versus `.cs/.axaml/.csproj/.manifest` sources; libmpv resolves from the root/bundle root; ffmpeg/ffprobe resolve (config override -> bundle `runtime/ffmpeg` -> `PATH`) and execute; `config.json` has `defaultQuality=source` (or is missing, since the app will create defaults); the app root is writable or creatable on launch; both test clips exist and probe as 4K H.264 12.00 s and 4K HEVC 8.00 s; the evidence dir is writable. With `--root`, a passing `root override` line shows the isolated root. `WARN` lines do not fail the check but should be read (for example custom tool paths in `config.json` or a stale helper state file).
 
+Troubleshooting: a dev selftest that fails across every scenario with a bare exit code like `2147516566`, empty stdout, and "You must install or update .NET to run this application" on stderr means the machine-global runtime (`C:\Program Files\dotnet` on Windows) does not cover the TFM in `ClipVault.csproj`. Windows apphosts never fall back to a per-user SDK dir such as `~/.dotnet`; the self-contained dist target is unaffected. Fix: install the matching runtime/SDK machine-wide (merge alongside existing versions; xcopy of the user dir works), or set `DOTNET_ROOT` per process as a stopgap. Do not set `DOTNET_ROOT` persistently — it shadows the machine install for other apps.
+
 ## Drive
 
 Helper (Python 3 stdlib, Win32 via ctypes; never sends synthetic input):
