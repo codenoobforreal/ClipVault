@@ -42,7 +42,7 @@
 | `KeyframeService.GetKeyframesAsync` | 自建进程 + 内联解析 | `runner.RunAsync` + 纯函数 `KeyframeService.Parse(stdout)`；新增可选 `process` |
 | `ProxyService` | 自建进程 + 进度解析 + 固定 `.part.mp4` | 构造注入 `IMediaProcess? process = null`；`RunAsync` + `EnsureSuccess` + `MediaTempFile.Beside` + `MediaFiles.IsUsable` |
 | `ThumbnailService.EnsureStripAsync` | 自建进程 + 本地 `TryDelete` | `RunAsync` + `MediaTempFile.Beside`；新增可选 `process` |
-| `EditService.ExportSegmentsAsync` | 内联 `RunFfmpegAsync` + 手工 `partPath` 管理 | runner 贯穿裁剪/合并/重编码/ClipProbe 探测；`MediaTempFile.Beside` 替代手工 `.part` 路径；新增可选 `process` |
+| `EditService.ExportSegmentsAsync` | 内联 `RunFfmpegAsync` + 手工 `partPath` 管理 | runner 贯穿裁剪/合并/ClipProbe 探测；`MediaTempFile.Beside` 替代手工 `.part` 路径；新增可选 `process` |
 | `MainWindow.SelfTest.M4.cs:RunFfmpegFixtureAsync` | 自建进程生成夹具 | 直接调用 `SystemMediaProcess.Instance.RunAsync` |
 
 调用方代码量：6 个生产文件从 1,318 行降到 1,012 行（−306 行）；新 module 294 行。生产代码里 `ProcessStartInfo` 只剩 `MediaProcess.cs`（以及 Shell 打开系统播放器的 `SystemPlayer.cs`）。
