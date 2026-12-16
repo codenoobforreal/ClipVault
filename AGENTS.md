@@ -42,6 +42,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 | CD | 打 tag `v*` | 同一档 gate → 取运行时二进制 → 打包 → Release 附件 | 分钟级 |
 
 - 启用 hook（每台机器一次）：`git config core.hooksPath .githooks`。hook 只做转发，逻辑不进 shell 脚本（规则 10）。
+- 推送 workflow：`origin` 走单仓 deploy key（`~/.ssh/clipvault_deploy`），它无权增删改 `.github/workflows/`，推这类改动会被 GitHub 拒（`without workflow scope`）。改 workflow 时改走账号凭据：`git -c credential.helper= -c "credential.helper=!gh auth git-credential" push https://github.com/codenoobforreal/ClipVault.git main`（`gh` token 需含 `workflow` scope，`gh auth refresh -s workflow` 可补）。
 - 性能阈值只在本地 `--full` 里跑：共享 runner 的冷启动与内存数字没有参考价值。
 - 断网或 GitHub 不可用：hook 与 gate 全部只依赖 .NET SDK 和仓库内文件，不联网、不降级，本地 `gate --full` 就是唯一权威；CI 缺席不影响提交与打包。只有 `fetch-runtime` 与 NuGet 还原/审计需要网络，失败即真失败，不做「跳过算通过」。
 
