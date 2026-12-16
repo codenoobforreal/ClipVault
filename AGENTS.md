@@ -1,6 +1,6 @@
 # ClipVault
 
-Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS）+ Avalonia 12 + libmpv + FFmpeg CLI + SQLite，绿色目录分发、免安装。已完成 M0–M5 与媒体进程 module（macOS 构建暂缓）；需求、架构与里程碑见 `docs/project-summary.md`。
+Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .NET 11（STS）、Avalonia 12、libmpv、FFmpeg CLI 与 SQLite。绿色目录分发，免安装。已完成 M0–M5 与媒体进程 module。macOS 构建暂缓。需求、架构与里程碑见 `docs/project-summary.md`。
 
 ## 项目文档
 
@@ -16,19 +16,19 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 - 片尾状态/重播修复说明：`docs/eof-replay-fix.md`
 - libmpv 二进制放置说明：`runtime/libmpv/README.md`
 
-`docs/` 下的里程碑报告是各自时间点的历史记录，里面出现的旧命令（当时用 bash/python 调用的打包与验证脚本）反映当时的做法；现行命令以上面的「常用命令」和 `README.md` 为准。
+`docs/` 下的里程碑报告是各自时间点的历史记录。这些报告里的命令由 bash 或 python 调用，只反映当时的做法。现行命令以「常用命令」和 `README.md` 为准。
 
 ## 常用命令
 
 - 构建 Debug：`dotnet build src/ClipVault/ClipVault.csproj -c Debug`
-- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`；提交或打包前 `-- --full`（各档包含哪些步骤见 `--help`）。
-- 单元测试：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`（纯逻辑单测；端到端仍走 `--selftest`）。
+- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`。提交或打包前跑 `-- --full`。每个档位包含哪些步骤，见 `--help`。
+- 单元测试：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`。这套是纯逻辑单测，端到端行为仍由 `--selftest` 覆盖。
 - 生成测试片：`dotnet run scripts/make-testdata.cs`（产物视频不入库）。
-- 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。全部 selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证命令见 `.agents/skills/verify-clipvault/SKILL.md`。
+- 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证的命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（无 CI/hook，改动前必跑）。
 - 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 - 运行时二进制获取：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
-- 进度报告：回答「进行到哪里了 / 怎么停了」时引用 `gate` 的步号（如 `(4/8) 裁剪分析 PASS`）或 selftest 的 `N/M` 与 `.artifacts` 证据路径，再列已完成 / 未完成 / 下一步；不要只写散文或只回「继续」。
+- 进度报告：有人问「进行到哪里了」或「怎么停了」时，先给出进度证据，再给下一步。进度证据取自 `gate` 的步号（如 `(4/8) 裁剪分析 PASS`）或 selftest 的 `N/M` 与 `.artifacts` 证据路径。然后列出已完成、未完成、下一步。不要只回一句「继续」。
 
 ## Agent skills
 
@@ -40,7 +40,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 
 ## 防复发规则
 
-`dotnet run scripts/check-repeated-mistakes.cs` 强制下表规则；错误信息自带文件/行号与改法，`--ref <提交>` 可证明某条规则拦得住历史上的真实错误。**本仓库没有 CI 或 git hook，改动前必须主动跑它**。
+`dotnet run scripts/check-repeated-mistakes.cs` 强制下表规则。每条错误信息都给出文件、行号与改法。`--ref <提交>` 可以证明某条规则拦得住历史上的真实错误。本仓库没有 CI，也没有 git hook，所以改动前必须手动跑这条命令。
 
 | 约束 | 强制点 |
 |---|---|
@@ -59,5 +59,5 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 | 不许留探针文件（`__*probe*`）；证明规则有效用 `--ref`，不往工作区注入临时文件 | 规则 14 |
 | 测量数字（检查项数、耗时、告警条数）不写进文档与注释，取运行时输出 | 规则 15；gate 每步打印去重计数与实测值 |
 | 编辑后行尾/缩进符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate 第 3 步），失败给修复命令 |
-| 诊断数只认 gate 的「去重后」口径（MSBuild 同一诊断输出两次） | gate 每步统一输出去重计数 |
+| 诊断数只认 gate 报的去重后数字。MSBuild 会把同一条诊断输出两次 | gate 每步统一输出去重计数 |
 | 反馈走三通道单一入口：就地 / 全局 / 阻断，同一消息不得写多处 | 编译器 CS0272（`MainViewModel` 相关 setter 为 private）；`--selftest-m4`。`LibraryViewModel.StatusText` 不受此限 |
