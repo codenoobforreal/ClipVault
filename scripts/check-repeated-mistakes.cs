@@ -43,6 +43,13 @@
 //      AnalysisMode=Recommended|All. The app csproj stays the single source of truth for the
 //      TFM, so a TFM bump that forgets the test project or the analyzer level is caught here.
 //      (checked on the working tree)
+//  13. Every script path mentioned in a live surface (README/AGENTS/.agents) exists. Scripts get
+//      renamed and re-languaged; docs that still point at the old file teach the next agent a
+//      command that cannot run. The error names the missing path, so the fix is mechanical.
+//  14. No probe files left behind (`__*probe*`). Proving a rule catches a mistake must use
+//      `--ref <commit>` on this script; injecting temporary files into the working tree and
+//      forgetting them is how a "proof" turns into a broken checkout.
+//      (rules 13 and 14 are checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -112,6 +119,8 @@ try
         errors.AddRange(CheckScriptLanguage(root));
         errors.AddRange(CheckStrictGate(root));
         errors.AddRange(CheckProjectConsistency(root));
+        errors.AddRange(CheckScriptReferences(root));
+        errors.AddRange(CheckProbeLeftovers(root));
     }
 }
 catch (Exception ex)
@@ -134,7 +143,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, and ffmpeg-runtime rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, and ffmpeg-runtime rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -523,6 +532,68 @@ static List<string> CheckProjectConsistency(string root)
         if (!mode.Success || mode.Groups[1].Value is not ("Recommended" or "All"))
         {
             errors.Add($"{rel}: AnalysisMode must be Recommended or All, same as {Csproj}");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 13
+
+static List<string> CheckScriptReferences(string root)
+{
+    var errors = new List<string>();
+    var referenceRe = new Regex(@"((?:\.agents/skills/verify-clipvault/)?scripts/[A-Za-z0-9_.-]+\.(?:cs|py|sh|ps1))");
+    foreach (var (rel, text) in LiveSurfaceFiles(root, null))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            foreach (Match match in referenceRe.Matches(line))
+            {
+                string referenced = match.Groups[1].Value;
+                if (File.Exists(Path.Combine(root, referenced)))
+                {
+                    continue;
+                }
+                errors.Add($"{rel}:{lineno}: 引用了不存在的脚本 {referenced}；脚本已全部是 C# file-based app，" +
+                           "改成真实文件名（或删掉这条过时引用），文档与脚本必须同名同语言");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 14
+
+static List<string> CheckProbeLeftovers(string root)
+{
+    var errors = new List<string>();
+    var probeRe = new Regex(@"^__.*probe.*$", RegexOptions.IgnoreCase);
+    string[] skipped = [".git", "obj", "bin", ".artifacts", "dist"];
+    var pending = new Stack<string>();
+    pending.Push(root);
+    while (pending.Count > 0)
+    {
+        string dir = pending.Pop();
+        foreach (var sub in Directory.EnumerateDirectories(dir))
+        {
+            if (!skipped.Contains(Path.GetFileName(sub)))
+            {
+                pending.Push(sub);
+            }
+        }
+        foreach (var file in Directory.EnumerateFiles(dir))
+        {
+            var name = Path.GetFileName(file);
+            if (!probeRe.IsMatch(name))
+            {
+                continue;
+            }
+            var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+            errors.Add($"{rel}: 探针文件残留；证明某条规则能拦住错误请用 " +
+                       "dotnet run scripts/check-repeated-mistakes.cs -- --ref <提交>，" +
+                       "不要往工作区注入临时文件（用完必须删掉）");
         }
     }
     return errors;

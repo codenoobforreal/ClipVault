@@ -16,7 +16,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 - 片尾状态/重播修复说明：`docs/eof-replay-fix.md`
 - libmpv 二进制放置说明：`runtime/libmpv/README.md`
 
-`docs/` 下的里程碑报告是各自时间点的历史记录，里面出现的 `bash scripts/pack.sh`、`python …/control_clipvault.py` 等命令反映当时的做法；现行命令以上面的「常用命令」和 `README.md` 为准。
+`docs/` 下的里程碑报告是各自时间点的历史记录，里面出现的旧命令（当时用 bash/python 调用的打包与验证脚本）反映当时的做法；现行命令以上面的「常用命令」和 `README.md` 为准。
 
 ## 常用命令
 
@@ -41,7 +41,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 
 ## 防复发规则
 
-`dotnet run scripts/check-repeated-mistakes.cs` 强制下表 12 条规则（`scripts/gate.cs -- --fast` 已包含它）；每条错误信息都给出文件/行号与改法，`--help` 有完整规则说明，`--ref <提交>` 可证明某条规则拦得住历史上的真实错误。**本仓库没有 CI 或 git hook，改动前必须主动跑它**，否则等于没有检查。
+`dotnet run scripts/check-repeated-mistakes.cs` 强制下表 14 条规则（`scripts/gate.cs -- --fast` 已包含它）；每条错误信息都给出文件/行号与改法，`--help` 有完整规则说明，`--ref <提交>` 可证明某条规则拦得住历史上的真实错误。**本仓库没有 CI 或 git hook，改动前必须主动跑它**，否则等于没有检查。
 
 | 规则 | 强制方式 |
 |---|---|
@@ -56,4 +56,8 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 | 不用 `#pragma warning disable` 压制警告；过时 API 要迁移 | 同一脚本；csproj `TreatWarningsAsErrors` 兜底 |
 | 严格档不得降级：`AnalysisMode` 保持 `Recommended`/`All`、`TreatWarningsAsErrors=true`、`.editorconfig` 不许把诊断设成 `none`/`silent`/`suggestion`、csproj 不许用 `NoWarn` 关 CA/IDE | 同一脚本规则 11；`scripts/gate.cs` 用同一档构建 |
 | 所有工程同一档：`tests/ClipVault.Tests` 的 TFM 必须与 `ClipVault.csproj` 一致，且同样 `TreatWarningsAsErrors=true`、`AnalysisMode=Recommended` | 同一脚本规则 12（扫描仓库内所有 csproj） |
+| 文档/技能里引用的脚本必须真实存在（脚本改名后文档同步改） | 同一脚本规则 13，扫描 live surfaces 的脚本路径引用 |
+| 不许留探针文件（`__*probe*`）；证明规则有效用 `--ref <提交>`，不往工作区注入临时文件 | 同一脚本规则 14 |
+| 编辑后行尾/缩进必须符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate --fast 第 3 步），失败信息给出 `dotnet format … whitespace` 修复命令 |
+| 诊断数只认 gate 报的「去重后」口径：MSBuild 会把同一条诊断输出两次 | gate 每个步骤统一输出去重后的错误/警告计数 |
 | 反馈走三通道单一入口：就地（`ReportEditFeedback`/`ReportExportFeedback`/`ReportProxyStatus`）、全局（`ReportStatus`）、阻断（`ReportBlockingNotice`）；同一消息不得写多处 | 编译器：`MainViewModel` 的 `StatusText`/`NoticeText`/`ProxyStatusText`/`EditMessage`/`ExportStatusText` setter 为 private（CS0272）；`--selftest-m4` 验证。`LibraryViewModel.StatusText` 是媒体库侧独立属性，不受此限 |

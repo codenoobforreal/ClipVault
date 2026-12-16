@@ -113,7 +113,7 @@ Proof standards:
 
 ## Helpers
 
-- `scripts/control_clipvault.cs` — the only helper; C# file-based app (Win32 through P/Invoke, PNG encoded in-process), no third-party deps, never sends synthetic input. Its resolution order mirrors the app (`AppPaths.BundleRoot`, `AppPaths.Root`, `MediaTools`), so what it reports is what the app loads. See its header comment and `--help` for per-command flags.
+- `.agents/skills/verify-clipvault/scripts/control_clipvault.cs` — the only helper; C# file-based app (Win32 through P/Invoke, PNG encoded in-process), no third-party deps, never sends synthetic input. Its resolution order mirrors the app (`AppPaths.BundleRoot`, `AppPaths.Root`, `MediaTools`), so what it reports is what the app loads. See its header comment and `--help` for per-command flags.
 
 ## Feature map
 
