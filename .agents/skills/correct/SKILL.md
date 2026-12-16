@@ -38,7 +38,7 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 
 ## 本仓库专有规则（ClipVault）
 
-- **提交语言**：git 提交主题与正文使用中文；Conventional Commits 的 `type` / `scope` / `: ` 规范保持不变（`feat:`、`fix(app):` 等前缀不翻译），只翻译描述。历史提交同样要求中文。改写历史前先导出 bundle 备份，改写后检查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交；不要推送远端。
+- **提交语言**：git 提交主题使用中文；Conventional Commits 的 `type` / `scope` / `: ` 规范保持不变（`feat:`、`fix(app):` 等前缀不翻译），只翻译描述。历史提交同样要求中文。改写历史前先导出 bundle 备份，改写后检查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交；不要推送远端。提交主题已由 `scripts/check-repeated-mistakes.py` 强制（扫描 HEAD 最近 20 条）。
 - **中断报告**：长任务被打断或操作者问“进行到哪里了 / 怎么停止了”时，先列出已完成、未完成、下一步，再继续；不要只回“继续”或静默。
 
-这两条是判断类规则。能由工具强制的部分（提交主题语言检查、长任务检查点）记入 backlog，不写成本 skill 的散文式强制承诺。
+提交主题语言已由 `scripts/check-repeated-mistakes.py` 强制；提交正文语言与长任务检查点是判断类规则，工具化方案记入 backlog，不写成本 skill 的散文式强制承诺。

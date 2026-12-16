@@ -12,6 +12,8 @@ Checks (each error names the fix to use):
      Historical reports in docs/ are exempt.
   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 version strings in
      scripts/. pack.sh derives them from the csproj and obj/project.assets.json.
+  5. Commit subjects on the current branch are Chinese; Conventional Commits prefixes stay
+     untranslated. Scans the last 20 subjects of HEAD.
 
 Usage:
   python scripts/check-repeated-mistakes.py                 # working tree
@@ -47,6 +49,11 @@ TFM_RE = re.compile(r"\bnet\d+\.\d+\b")
 PKG_VER_RE = re.compile(
     r"\b(Microsoft\.Data\.Sqlite|SQLitePCLRaw\.bundle_e_sqlite3)\s+\d+\.\d+\.\d+"
 )
+
+# rule 5: commit subjects must be Chinese (prefixes exempt)
+COMMIT_COUNT = 20
+CONVENTIONAL_PREFIX_RE = re.compile(r"^(?:merge: )?[a-z]+(?:\([a-z0-9._-]+\))?: ")
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def code_only(line: str) -> str:
@@ -150,6 +157,25 @@ def check_versions(ref: str | None) -> list[str]:
     return errors
 
 
+def check_commits() -> list[str]:
+    """Rule 5: recent commit subjects on HEAD must be Chinese (prefix exempt)."""
+    subjects = subprocess.run(
+        ["git", "-C", str(ROOT), "log", f"-{COMMIT_COUNT}", "--format=%s"],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    errors: list[str] = []
+    for subject in subjects:
+        core = CONVENTIONAL_PREFIX_RE.sub("", subject)
+        if CJK_RE.search(core):
+            continue
+        errors.append(
+            f"commit subject is not Chinese: '{subject}'; rewrite with "
+            f"git commit --amend / rebase keeping the Conventional Commits prefix, and "
+            f"export a bundle backup before rewriting history"
+        )
+    return errors
+
+
 def check(ref: str | None) -> list[str]:
     errors: list[str] = []
     owner_seen = False
@@ -187,6 +213,7 @@ def check(ref: str | None) -> list[str]:
     if not owner_seen:
         errors.append(f"missing {STATE_OWNER}")
     errors.extend(check_versions(ref))
+    errors.extend(check_commits())
     return errors
 
 
