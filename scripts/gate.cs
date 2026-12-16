@@ -23,7 +23,7 @@ string controlHelper = Path.Combine(root, ".agents", "skills", "verify-clipvault
 string lockFile = Path.Combine(root, "src", "ClipVault", "packages.lock.json");
 
 // 性能阈值（冷启动中位数与工作集）：回归护栏，不是微基准。
-// 基线实测（dev、library 模式、单次冷启动）：ready≈958 ms、ws≈202 MiB、priv≈159 MiB。
+// 阈值刻意留出数倍余量；当前实测值由「性能阈值」步骤每次运行打印，这里不写基线数字（会漂移）。
 const double MaxReadyMs = 4000;
 const double MaxWorkingSetMib = 700;
 const double MaxPrivateMib = 500;
@@ -54,7 +54,7 @@ var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
 {
     ("规则", () => RunStep("dotnet", root, ["run", Path.Combine(root, "scripts", "check-repeated-mistakes.cs")])),
     ("构建", () => RunStep("dotnet", root, ["build", csproj, "-c", "Debug", "-v", "minimal"])),
-    // 格式放进 fast 档：格式问题在改动当场暴露，比拖到提交时便宜（约 11 s）。
+    // 格式放进 fast 档：格式问题在改动当场暴露，比拖到提交时便宜。
     ("格式", () => RunStep("dotnet", root,
         ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
         "运行 dotnet format src/ClipVault/ClipVault.csproj whitespace 修复后重跑")),

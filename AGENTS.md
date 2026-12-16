@@ -42,7 +42,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 
 ## 防复发规则
 
-`dotnet run scripts/check-repeated-mistakes.cs` 强制下表 14 条规则（`scripts/gate.cs -- --fast` 已包含它）；每条错误信息都给出文件/行号与改法，`--help` 有完整规则说明，`--ref <提交>` 可证明某条规则拦得住历史上的真实错误。**本仓库没有 CI 或 git hook，改动前必须主动跑它**，否则等于没有检查。
+`dotnet run scripts/check-repeated-mistakes.cs` 强制下表 15 条规则（`scripts/gate.cs -- --fast` 已包含它）；每条错误信息都给出文件/行号与改法，`--help` 有完整规则说明，`--ref <提交>` 可证明某条规则拦得住历史上的真实错误。**本仓库没有 CI 或 git hook，改动前必须主动跑它**，否则等于没有检查。
 
 | 规则 | 强制方式 |
 |---|---|
@@ -59,6 +59,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 | 所有工程同一档：`tests/ClipVault.Tests` 的 TFM 必须与 `ClipVault.csproj` 一致，且同样 `TreatWarningsAsErrors=true`、`AnalysisMode=Recommended` | 同一脚本规则 12（扫描仓库内所有 csproj） |
 | 文档/技能里引用的脚本必须真实存在（脚本改名后文档同步改） | 同一脚本规则 13，扫描 live surfaces 的脚本路径引用 |
 | 不许留探针文件（`__*probe*`）；证明规则有效用 `--ref <提交>`，不往工作区注入临时文件 | 同一脚本规则 14 |
+| 测量数字不写进文档与注释（会漂移）：检查项数、耗时、告警条数都取运行时输出 | 同一脚本规则 15（禁「N 项检查」）；其余靠 gate 每步打印的去重计数与性能实测值 |
 | 编辑后行尾/缩进必须符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate --fast 第 3 步），失败信息给出 `dotnet format … whitespace` 修复命令 |
 | 诊断数只认 gate 报的「去重后」口径：MSBuild 会把同一条诊断输出两次 | gate 每个步骤统一输出去重后的错误/警告计数 |
 | 反馈走三通道单一入口：就地（`ReportEditFeedback`/`ReportExportFeedback`/`ReportProxyStatus`）、全局（`ReportStatus`）、阻断（`ReportBlockingNotice`）；同一消息不得写多处 | 编译器：`MainViewModel` 的 `StatusText`/`NoticeText`/`ProxyStatusText`/`EditMessage`/`ExportStatusText` setter 为 private（CS0272）；`--selftest-m4` 验证。`LibraryViewModel.StatusText` 是媒体库侧独立属性，不受此限 |
