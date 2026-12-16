@@ -30,6 +30,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（无 CI/hook，改动前必跑）。
 - 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 - 运行时二进制获取：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
+- 进度报告：回答「进行到哪里了 / 怎么停了」时引用 `gate` 的步号（如 `(4/8) 裁剪分析 PASS`）或 selftest 的 `N/M` 与 `.artifacts` 证据路径，再列已完成 / 未完成 / 下一步；不要只写散文或只回「继续」。
 
 ## Agent skills
 
@@ -61,3 +62,5 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 | 编辑后行尾/缩进必须符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate --fast 第 3 步），失败信息给出 `dotnet format … whitespace` 修复命令 |
 | 诊断数只认 gate 报的「去重后」口径：MSBuild 会把同一条诊断输出两次 | gate 每个步骤统一输出去重后的错误/警告计数 |
 | 反馈走三通道单一入口：就地（`ReportEditFeedback`/`ReportExportFeedback`/`ReportProxyStatus`）、全局（`ReportStatus`）、阻断（`ReportBlockingNotice`）；同一消息不得写多处 | 编译器：`MainViewModel` 的 `StatusText`/`NoticeText`/`ProxyStatusText`/`EditMessage`/`ExportStatusText` setter 为 private（CS0272）；`--selftest-m4` 验证。`LibraryViewModel.StatusText` 是媒体库侧独立属性，不受此限 |
+
+提交正文以中文为主，允许英文标识符、路径与代码片段；只有**主题**语言由规则 5 强制。正文语言与「先报进度再继续」属于判断类：判据要么误报要么形同虚设，且修复要改写历史，故不设自动检查，只保留上面两处约定。
