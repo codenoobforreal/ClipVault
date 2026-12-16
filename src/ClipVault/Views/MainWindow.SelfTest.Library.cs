@@ -201,11 +201,11 @@ public partial class MainWindow
             long seqBeforeDrop = _source.FileLoadedSeq;
             bool overCopy = false, dropRaised = false;
             var storageFile = await TopLevel.GetTopLevel(this)!.StorageProvider.TryGetFileFromPathAsync(videoPath);
-#pragma warning disable CS0618 // Avalonia 11.3 仍支持 IDataObject；自测用它构造真实拖放事件数据
             if (storageFile != null)
             {
-                var dragData = new DataObject();
-                dragData.Set(DataFormats.Files, new IStorageItem[] { storageFile });
+                // Avalonia 12：用 DataTransfer 构造真实拖放事件数据
+                var dragData = new DataTransfer();
+                dragData.Add(DataTransferItem.Create(DataFormat.File, storageFile));
                 var overArgs = new DragEventArgs(DragDrop.DragOverEvent, dragData, this, new Point(200, 200), KeyModifiers.None);
                 RaiseEvent(overArgs);
                 overCopy = overArgs.DragEffects == DragDropEffects.Copy;
@@ -213,7 +213,6 @@ public partial class MainWindow
                 RaiseEvent(dropArgs);
                 dropRaised = true;
             }
-#pragma warning restore CS0618
             bool dropLoaded = await WaitForFileLoadedAsync(seqBeforeDrop, 10000, videoPath);
             bool dropOk = storageFile != null && overCopy && dropRaised && dropLoaded && PlayerRoot.IsVisible && !LibraryView.IsVisible;
             report.AddCheck("窗口拖放视频：DragOver 接受并加载到播放器", dropOk,

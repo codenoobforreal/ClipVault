@@ -87,7 +87,7 @@ ffmpeg_sha256: $FFMPEG_SHA
 ffprobe: $FFPROBE_VER
 ffprobe_sha256: $FFPROBE_SHA
 libmpv_dll_sha256: $LIBMPV_SHA
-sqlite: Microsoft.Data.Sqlite 10.0.16 / SQLitePCLRaw.bundle_e_sqlite3 2.1.14
+sqlite: Microsoft.Data.Sqlite 11.0.1 / SQLitePCLRaw.bundle_e_sqlite3 3.0.5
 e_sqlite3_dll_sha256: $SQLITE_SHA
 EOF
 
@@ -135,7 +135,7 @@ ffmpeg_sha256: $FFMPEG_SHA
 ffprobe: $FFPROBE_VER
 ffprobe_sha256: $FFPROBE_SHA
 libmpv_dll_sha256: $LIBMPV_SHA
-sqlite: Microsoft.Data.Sqlite 10.0.16 / SQLitePCLRaw.bundle_e_sqlite3 2.1.14
+sqlite: Microsoft.Data.Sqlite 11.0.1 / SQLitePCLRaw.bundle_e_sqlite3 3.0.5
 e_sqlite3_dll_sha256: $SQLITE_SHA
 EOF
 

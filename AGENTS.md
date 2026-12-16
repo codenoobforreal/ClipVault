@@ -1,6 +1,6 @@
 # ClipVault
 
-Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .NET 10、Avalonia 11、libmpv、FFmpeg CLI 和 SQLite。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台、M5 Windows 端绿色打包/大批量导入压测，以及架构深化首个模块：媒体进程 module（FFmpeg/FFprobe 统一进程 seam，macOS 构建暂缓）。应用以绿色目录分发，免安装。
+Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .NET 11（STS）、Avalonia 12、libmpv、FFmpeg CLI 和 SQLite。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台、M5 Windows 端绿色打包/大批量导入压测，以及架构深化首个模块：媒体进程 module（FFmpeg/FFprobe 统一进程 seam，macOS 构建暂缓）。应用以绿色目录分发，免安装。
 
 ## 项目文档
 
