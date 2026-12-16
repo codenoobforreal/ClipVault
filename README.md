@@ -27,12 +27,11 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 - FFmpeg 7.1 full shared 构建（GPLv3，含 `libx264`、AAC 与常用解封装/解码器，随包文件位于 `runtime/ffmpeg/`：`ffmpeg.exe`、`ffprobe.exe` 及 `av*/sw*/postproc` 运行时 DLL）。开发运行时依次从 `config.json`、`runtime/ffmpeg/`、`PATH` 查找；打包时优先复制仓库 `runtime/ffmpeg/` 或 `FFMPEG_DIR` 指定目录。
 - libmpv 2.x 的 `libmpv-2.dll`，放在 `runtime/libmpv/win-x64/libmpv-2.dll`。该文件不入库，获取方式见 [runtime/libmpv/README.md](runtime/libmpv/README.md)。
 - 4K 原片的应用内播放依赖 GPU 硬件解码。验证环境使用 AMD Radeon RX 6500 XT，解码后端为 D3D11VA。
-- Python 3.9 或更高版本，仅验证脚本需要。
-- Git Bash，用于执行 `scripts/` 下的脚本。
+- 辅助脚本零额外前置：`scripts/` 与 `.agents/` 下全部脚本都是 C# file-based app（`dotnet run <脚本>.cs -- <参数>`），只依赖上面的 .NET SDK，不需要 Python、Git Bash 或 PowerShell 脚本运行时。
 
 ## 快速开始
 
-1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `powershell -ExecutionPolicy Bypass -File scripts/fetch-runtime.ps1`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
+1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `dotnet run scripts/fetch-runtime.cs`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
 2. 构建 Debug 版本。
 
    ```bash
@@ -42,7 +41,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 3. 生成测试视频。脚本需要带 libx264 和 libx265 的 FFmpeg。`testdata/*.mp4` 不入库。
 
    ```bash
-   bash scripts/make-testdata.sh
+   dotnet run scripts/make-testdata.cs
    ```
 
    脚本生成两个 4K 测试片：`testdata/clip_4k_h264.mp4`（12 秒，H.264 High，AAC）和 `testdata/clip_4k_hevc10.mp4`（8 秒，HEVC Main10，无音频）。
@@ -94,18 +93,20 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本优先从仓库 `runtime/ffmpeg/`（其次 `FFMPEG_DIR` 或 `PATH`）复制 `ffmpeg.exe`、`ffprobe.exe` 及 shared 构建的运行时 DLL，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 复制 libmpv；应用本身以自包含、裁剪、ReadyToRun、单文件压缩方式发布。打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，产物约 295 MB。
 
    ```bash
-   bash scripts/pack.sh
+   dotnet run scripts/pack.cs
    dist/ClipVault/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-packaged.json
    ```
 
 ## 验证脚本
 
+静态门禁一条命令：`dotnet run scripts/gate.cs -- --fast`（11 条防复发规则 + 严格构建 `AnalysisMode=Recommended`、警告即错误 + `dotnet format --verify-no-changes` 格式校验）；提交或打包前用 `-- --full` 追加裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、依赖漏洞审计与 `packages.lock.json` 锁文件检查。
+
 `.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：
 
 ```bash
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name h264
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/demo/opened.png
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name h264
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/demo/opened.png
 ```
 
 证据写到 `.artifacts/verify-clipvault/`，该目录已被 git 忽略。完整命令表、证据格式和每个功能的操作步骤见 [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md) 和 [.agents/skills/verify-clipvault/features/README.md](.agents/skills/verify-clipvault/features/README.md)。

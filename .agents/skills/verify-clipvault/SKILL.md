@@ -23,7 +23,7 @@ Run everything from the repository root.
   dotnet build src/ClipVault/ClipVault.csproj -c Debug
   ```
   Exe: `src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe`. Bundle root resolves upward to the repo root because `runtime/libmpv/` lives there; by default its writable root is also the repo root (`data/`, `proxies/`, `config.json`).
-- **Packaged target** (`--target dist`): `dist/ClipVault/ClipVault.exe` (self-contained green directory). Bundle root is `dist/ClipVault/`; tools come from `dist/ClipVault/runtime/`. Rebuild with `bash scripts/pack.sh` or the helper's `pack` command.
+- **Packaged target** (`--target dist`): `dist/ClipVault/ClipVault.exe` (self-contained green directory). Bundle root is `dist/ClipVault/`; tools come from `dist/ClipVault/runtime/`. Rebuild with `dotnet run scripts/pack.cs` or the helper's `pack` command.
 - **Ad-hoc bundle** (packaging/runtime experiments; the helper's `--target` only knows dev|dist): stage the candidate bundle under `.artifacts/verify-clipvault/<label>/ClipVault/` (copy the current package, then swap binaries inside the copy), set `CLIPVAULT_ROOT` to a fresh isolated dir, and drive `<bundle>/ClipVault.exe --selftest* --selftest-report <artifact>/report.json` directly — same ready/pass rules as above, evidence under `.artifacts/verify-clipvault/`. Validate candidates here first; only swap the canonical `runtime/ffmpeg/` or `runtime/libmpv/` binaries after the candidate is green **and** the user approves (overwriting them breaks dev + pack, they are git-ignored, and the sandbox may reject it).
 - **Isolated writable root** (`--root <dir>` on doctor/selftest/capture/launch): the helper sets `CLIPVAULT_ROOT=<dir>` for the app and uses that dir for `config.json`, `data/clipvault.log`, and `proxies/`. Tools still resolve from the target's bundle root (`AppPaths.BundleRoot`). Use `--root .artifacts/verify-clipvault/roots/<label>` for fresh-profile runs, parallel-safe data, and proof that launch works from an empty data dir. Without `--root`, dev and dist share nothing with each other but concurrent runs of the same target would collide, so the helper still refuses to double-drive.
 - **Ready means usable:**
@@ -35,7 +35,7 @@ Run everything from the repository root.
 ## Doctor
 
 ```
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor [--target dev|dist] [--root <dir>]
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor [--target dev|dist] [--root <dir>]
 ```
 
 Read-only; exit 0 only if every check passes. Run it first whenever anything looks off. It prints one `[OK]`/`[WARN]`/`[FAIL]` line per check (exe freshness, tool resolution, config, root writability, test-clip shape, evidence dir); the detail is in the output, not repeated here. `WARN` lines do not fail the check but should be read (for example custom tool paths in `config.json` or a stale helper state file). With `--root`, a passing `root override` line shows the isolated root.
@@ -44,10 +44,10 @@ Troubleshooting: a dev selftest that fails across every scenario with a bare exi
 
 ## Drive
 
-Helper (Python 3 stdlib, Win32 via ctypes; never sends synthetic input):
+Helper (C# file-based app, Win32 via P/Invoke; never sends synthetic input):
 
 ```
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command> ...
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- <command> ...
 ```
 
 | Command | What it does |
@@ -59,7 +59,7 @@ python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command> ..
 | `status` | shows recorded PID, liveness, window title |
 | `stop` | terminates only the recorded PID (verifies its image name is `ClipVault.exe`), clears state |
 | `capture [--video <clip>] --out <png> [--settle <s>] [--target dev\|dist] [--root <dir>]` | one-shot: launch + ready + settle (default 2.5 s) + screenshot + stop; robust across tool calls |
-| `pack` | runs `bash scripts/pack.sh` (rebuilds `dist/ClipVault/`), archives output to `.artifacts/verify-clipvault/pack/pack.log`; refuses while a launched instance is running. Resolves bash via `_resolve_bash`: if `PATH` gives only the `C:\Windows\System32\bash.exe` WSL stub it falls back to Git Bash (from `git` on PATH or `Program Files\Git\bin`) and fails with a clear message when neither works |
+| `pack` | runs `dotnet run scripts/pack.cs` (rebuilds `dist/ClipVault/`), archives output to `.artifacts/verify-clipvault/pack/pack.log`; refuses while a launched instance is running. Only the .NET SDK is required — there is no bash resolution step any more |
 | `bench [--target dev\|dist] [--runs N] [--video <clip>] [--out <json>]` | cold-start + working-set benchmark: N runs per mode (library; plus video mode when `--video` is given), each run on a fresh isolated root under `.artifacts/verify-clipvault/roots/bench-*`, timing to the `library ready:` / `mpv initialized:` log marker then sampling working set/private bytes via `GetProcessMemoryInfo`; prints per-run rows and medians, writes JSON evidence to `.artifacts/verify-clipvault/bench/` |
 | `cleanup` | stops the recorded instance and removes scratch state; keeps all evidence |
 
@@ -93,7 +93,7 @@ Proof standards:
 
 - Drive the real path: the selftest report must come from the exe under test, and its `VideoPath`, `LibmpvPath`, and metrics must point at the target/root being verified (`startup: root=...` for isolated runs; bundled `runtime/...` paths for dist).
 - Require both the process exit code and `report.json` `Passed: true` with `Checks` all passing; the helper only exits 0 when both hold. A `RESULT PASS` stdout line without the JSON report is not proof.
-- Before verifying a code change, run `python scripts/check-repeated-mistakes.py`; it fails with file/line and the fix on any repeated-mistake violation. Use `--ref <commit>` to prove a new rule rejects a real past mistake.
+- Before verifying a code change, run `dotnet run scripts/gate.cs -- --fast` (repeated-mistake rules + strict build with `AnalysisMode=Recommended` and warnings-as-errors + `dotnet format --verify-no-changes`), or `-- --full` before packaging (adds trim analysis via `EnableTrimAnalyzer`, dependency vulnerability audit and lock-file check). A failing rule names the file/line and the fix; use `--ref <commit>` on the rule script to prove a rule rejects a real past mistake.
 - Verify side effects alongside what is visible: proxy generation must be proven by the `<tier> 代理文件（H.264 High <height>）` and `代理与原片时长对齐` checks (ffprobe reads the file on disk at `metrics.proxy_path`, which must exist under the target root's `proxies/`); decode must be proven by `hwdec-current` being non-empty, not `no`, and not `sw*`; mpv errors by `mpv 运行日志无 error/fatal`.
 - Fallback proof: `代理生成失败自动回退原片` must show `档位=原始`, `下拉选中=source`, `代理状态="代理生成失败，已回退原片"`, `状态栏="代理生成失败：..."`, `播放源=原片`, `播放源文件未变=True`, `代理文件=未生成`; `回退后原片继续播放且保持硬解` must show advancing position, 3840×2160 render, hardware decode.
 - GUI proof: the PNG must show the ClipVault title bar, the loaded video frame, the time text, and the playback badge (`原片 · 3840×2160 · H.264 · D3D11VA 硬解`); state the check IDs/feature IDs with the artifact path.
@@ -113,7 +113,7 @@ Proof standards:
 
 ## Helpers
 
-- `scripts/control_clipvault.py` — the only helper; Python 3 stdlib + Win32 ctypes, no third-party deps, never sends synthetic input. Its resolution order mirrors the app (`AppPaths.BundleRoot`, `AppPaths.Root`, `MediaTools`), so what it reports is what the app loads. See its module docstring and `<command> --help` for per-command flags.
+- `scripts/control_clipvault.cs` — the only helper; C# file-based app (Win32 through P/Invoke, PNG encoded in-process), no third-party deps, never sends synthetic input. Its resolution order mirrors the app (`AppPaths.BundleRoot`, `AppPaths.Root`, `MediaTools`), so what it reports is what the app loads. See its header comment and `--help` for per-command flags.
 
 ## Feature map
 

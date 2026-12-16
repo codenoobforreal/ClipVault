@@ -200,7 +200,7 @@ ClipVault/
 | FFmpeg 与 FFprobe | 随包 shared 构建 | `runtime/ffmpeg/` 为 FFmpeg 7.1 full_build-shared（GPLv3，含 `libx264`、AAC 与常用解封装/解码器）；开发机 PATH 另有 9.0.2-full build |
 | libmpv | 随包 LGPL 构建 | `runtime/libmpv/win-x64/libmpv-2.dll`，client API 2.x，zhongfly LGPL 构建 2026-12-15（mpv `9880c3f7a5`），SHA-256 见 `runtime/libmpv/README.md` |
 | NuGet 源 | 可用 | nuget.org 已启用，经本机代理访问正常；Avalonia 11 等包已还原 |
-| Python | 可用，仅验证脚本需要 | 3.13，用于 `.agents/skills/verify-clipvault/scripts/control_clipvault.py` |
+| 辅助脚本运行时 | 零额外依赖 | `scripts/` 与 `.agents/` 下的脚本均为 C# file-based app（`dotnet run <脚本>.cs`），只依赖 .NET SDK；不再需要 Python、Git Bash 或 PowerShell 脚本运行时 |
 
 待办：
 

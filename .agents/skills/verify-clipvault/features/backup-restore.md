@@ -23,16 +23,16 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
 
 - **M3 self-test (isolated temporary DBs/dirs):**
   ```
-  python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m3-backup-restore --scenario m3 --root .artifacts/verify-clipvault/roots/m3-verify
+  dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name m3-backup-restore --scenario m3 --root .artifacts/verify-clipvault/roots/m3-verify
   ```
   Expect `selftest: PASS checks=11/11`, `Metrics.selftest_mode == "m3"`. Checks cover archive structure + empty export, rebuild round-trip + FTS, replace over non-empty library, merge dedupe/metadata union/code fill, corrupt archive validation, missing marking, import-time auto relocation, UI export, UI merge import with auto relocation, UI replace cancel, UI replace confirm.
 - **Packaged M3:**
   ```
-  python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name m3-dist --scenario m3 --root .artifacts/verify-clipvault/roots/m3-dist
+  dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m3-dist --scenario m3 --root .artifacts/verify-clipvault/roots/m3-dist
   ```
 - **GUI toolbar capture:**
   ```
-  python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m3/library-backup-toolbar.png --settle 1.0
+  dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m3/library-backup-toolbar.png --settle 1.0
   ```
   Expect 导出备份… and 导入备份 ▾ buttons in the toolbar.
 - **Regressions:** `--scenario m2` 22/22, `--scenario library` 23/23, default `--selftest` 20/20.
