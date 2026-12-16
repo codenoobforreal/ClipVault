@@ -52,6 +52,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - 单仓 deploy key 仍保留，但只当「只读/应急」用：它无权改 `.github/workflows/`，正常写入走 App。
 - 改 `.github/workflows/` 只能走 API：deploy key 没有 workflow 权限，HTTPS git 不可用时也没法 `git push`，流程是「建分支 ref → PUT contents → 开 PR」。不要为了改 workflow 去放宽凭据。
 - tag 一律由 App 经 API 创建：`gh api -X POST repos/<owner>/<repo>/git/refs -f ref=refs/tags/vX.Y.Z -f sha=<commit>`，用 `scripts/gh-app-token.cs -- --with-gh` 代执行。这样触发者是 bot，人类才能在 `prevent_self_review=true` 下批准发布。
+- Release 的 `publish` 不 checkout 仓库，`gh release create` 必须带 `-R <owner>/<repo>`，否则报 `fatal: not a git repository`。附件名固定为 `ClipVault-v<tag>-win-x64.zip`。
 - 断网或 GitHub 不可用：hook 与 gate 全离线，`gate --full` 是唯一权威；PR 排队等网络恢复即可。
 - 启用 hook（每台机器一次）：`git config core.hooksPath .githooks`；漏了规则 16 直接报错，不会静默。
 - 性能阈值只在本地 `--full` 里跑：共享 runner 的冷启动与内存数字没有参考价值。
