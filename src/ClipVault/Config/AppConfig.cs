@@ -27,6 +27,8 @@ public sealed class AppConfig
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
+    private static readonly AppJsonContext JsonContext = new(JsonOptions);
+
     public static AppConfig LoadOrCreate(string path)
     {
         if (!File.Exists(path))
@@ -35,7 +37,7 @@ public sealed class AppConfig
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-                File.WriteAllText(path, JsonSerializer.Serialize(created, JsonOptions));
+                File.WriteAllText(path, JsonSerializer.Serialize(created, JsonContext.AppConfig));
             }
             catch
             {
@@ -47,7 +49,7 @@ public sealed class AppConfig
         try
         {
             var json = File.ReadAllText(path);
-            var cfg = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
+            var cfg = JsonSerializer.Deserialize(json, JsonContext.AppConfig);
             return cfg ?? new AppConfig();
         }
         catch

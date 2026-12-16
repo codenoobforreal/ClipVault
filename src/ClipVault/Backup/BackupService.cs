@@ -2,6 +2,8 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using ClipVault.Config;
 using ClipVault.Library;
 
 namespace ClipVault.Backup;
@@ -26,6 +28,8 @@ public static class BackupService
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
+
+    private static readonly AppJsonContext JsonContext = new(JsonOptions);
 
     public static string AppVersion
     {
@@ -147,11 +151,18 @@ public static class BackupService
         };
     }
 
-    private static void WriteJsonEntry<T>(ZipArchive zip, string name, T value)
+    private static void WriteJsonEntry(ZipArchive zip, string name, BackupManifest value)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
         using var stream = entry.Open();
-        JsonSerializer.Serialize(stream, value, JsonOptions);
+        JsonSerializer.Serialize(stream, value, JsonContext.BackupManifest);
+    }
+
+    private static void WriteJsonEntry(ZipArchive zip, string name, BackupLibrary value)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var stream = entry.Open();
+        JsonSerializer.Serialize(stream, value, JsonContext.BackupLibrary);
     }
 
     // ---------------------------------------------------------------- 读取与校验
@@ -174,7 +185,7 @@ public static class BackupService
 
         using (zip)
         {
-            var manifest = ReadJsonEntry<BackupManifest>(zip, ManifestEntryName)
+            var manifest = ReadJsonEntry(zip, ManifestEntryName, JsonContext.BackupManifest)
                 ?? throw new InvalidDataException("备份包缺少 manifest.json 或内容为空");
             if (manifest.SchemaVersion <= 0)
                 throw new InvalidDataException("备份包 manifest.json 的 schemaVersion 无效");
@@ -182,7 +193,7 @@ public static class BackupService
                 throw new InvalidDataException(
                     $"备份包 schema 版本 {manifest.SchemaVersion} 高于当前支持版本 {BackupManifest.SupportedSchemaVersion}，请升级 ClipVault");
 
-            var library = ReadJsonEntry<BackupLibrary>(zip, LibraryEntryName)
+            var library = ReadJsonEntry(zip, LibraryEntryName, JsonContext.BackupLibrary)
                 ?? throw new InvalidDataException("备份包缺少 library.json 或内容为空");
             if (library.SchemaVersion > BackupManifest.SupportedSchemaVersion)
                 throw new InvalidDataException(
@@ -203,14 +214,14 @@ public static class BackupService
         }
     }
 
-    private static T? ReadJsonEntry<T>(ZipArchive zip, string name)
+    private static T? ReadJsonEntry<T>(ZipArchive zip, string name, JsonTypeInfo<T> typeInfo)
     {
         var entry = zip.GetEntry(name)
             ?? throw new InvalidDataException($"备份包缺少 {name}");
         try
         {
             using var stream = entry.Open();
-            return JsonSerializer.Deserialize<T>(stream, JsonOptions);
+            return JsonSerializer.Deserialize(stream, typeInfo);
         }
         catch (JsonException ex)
         {

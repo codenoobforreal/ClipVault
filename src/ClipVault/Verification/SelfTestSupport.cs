@@ -98,11 +98,7 @@ internal static class SelfTestSupport
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-            var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            });
+            var json = report.ToJson();
             File.WriteAllText(reportPath, json, new UTF8Encoding(false));
             Console.WriteLine($"[SELFTEST] report -> {reportPath}");
         }
