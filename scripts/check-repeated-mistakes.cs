@@ -58,6 +58,17 @@
 //      (`selftest: PASS checks=N/M`); a number copied into prose silently goes stale the first
 //      time a scenario gains or loses a check, and nobody notices because nothing fails.
 //      (rules 13-15 are checked on the working tree)
+//  16. core.hooksPath points at .githooks. A fresh clone that never ran
+//      `git config core.hooksPath .githooks` has no hooks at all, and git says nothing about it,
+//      so "the rules run on every commit" quietly becomes false. Skipped when CI is set, because
+//      CI never commits and therefore never installs hooks.
+//  17. .git/config holds no credentials (http.*.extraheader, *-access-token, GitHub token
+//      prefixes, or a URL with userinfo). A token parked in local config is a plaintext secret
+//      that travels with every copy of the working directory and is invisible in review.
+//      Use scripts/gh-app-token.cs instead: 1-hour installation token, minted per session.
+//  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12). The GitHub App key stays
+//      in ~/.ssh/; a committed key is a permanent leak that rewriting history does not undo.
+//      (rules 16-18 are checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -157,6 +168,9 @@ try
         errors.AddRange(CheckScriptReferences(root));
         errors.AddRange(CheckProbeLeftovers(root));
         errors.AddRange(CheckCheckCounts(root));
+        errors.AddRange(CheckHooksPath(root));
+        errors.AddRange(CheckGitConfigCredentials(root));
+        errors.AddRange(CheckPrivateKeys(root));
     }
 }
 catch (Exception ex)
@@ -179,7 +193,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, and ffmpeg-runtime rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, and private-key rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -925,3 +939,77 @@ static string RunGit(string root, string[] gitArgs, bool throwOnError = true)
     }
     return stdout;
 }
+
+// --------------------------------------------------------------------------- rule 16
+
+static List<string> CheckHooksPath(string root)
+{
+    var errors = new List<string>();
+    if (!Directory.Exists(Path.Combine(root, ".githooks")))
+    {
+        return errors;
+    }
+    // 只在 GitHub Actions 里跳过：runner 不执行 git commit，也就从不安装 hook。
+    // 不能只看 CI：agent 的运行环境本身常常设 CI=true，那会让这条规则对最该守规矩的场合失效。
+    if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+    {
+        return errors;
+    }
+    string configured = RunGit(root, ["config", "--get", "core.hooksPath"], throwOnError: false).Trim();
+    if (configured.Replace('\\', '/').TrimEnd('/') == ".githooks")
+    {
+        return errors;
+    }
+    errors.Add($"core.hooksPath 未指向 .githooks（当前：{(configured.Length == 0 ? "未设置" : $"'{configured}'")}）；" +
+               "运行 git config core.hooksPath .githooks —— 否则 hook 静默不生效，" +
+               "提交前的规则检查与中文提交主题校验等于不存在");
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 17
+
+static List<string> CheckGitConfigCredentials(string root)
+{
+    var errors = new List<string>();
+    string[] tokenPrefixes = ["x-access-token", "github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+    var userInfoRe = new Regex(@"[a-z][a-z0-9+.-]*://[^/\s@]+:[^/\s@]+@");
+    // 只报键名，不回显值：一旦把值打出来，凭据就跟着进了终端日志与会话记录。
+    foreach (var line in SplitLines(RunGit(root, ["config", "--local", "--list"], throwOnError: false)))
+    {
+        int eq = line.IndexOf('=', StringComparison.Ordinal);
+        string key = eq < 0 ? line : line[..eq];
+        string value = eq < 0 ? "" : line[(eq + 1)..];
+        bool carriesSecret =
+            (key.StartsWith("http.", StringComparison.OrdinalIgnoreCase) &&
+             key.EndsWith(".extraheader", StringComparison.OrdinalIgnoreCase)) ||
+            tokenPrefixes.Any(p => value.Contains(p, StringComparison.OrdinalIgnoreCase)) ||
+            userInfoRe.IsMatch(value);
+        if (carriesSecret)
+        {
+            errors.Add($"{key}: .git/config 里不许放凭据（明文 token 会随工作区被复制，且审查时看不见）；" +
+                       "改用 scripts/gh-app-token.cs 现取 1 小时 installation token，" +
+                       "配合 --with-git / --with-gh 代执行");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 18
+
+static List<string> CheckPrivateKeys(string root)
+{
+    var errors = new List<string>();
+    string[] keyExtensions = [".pem", ".key", ".pfx", ".p12"];
+    // 只看被跟踪的文件：未跟踪的私钥不会进仓库，也就不会泄露。
+    foreach (var rel in SplitLines(RunGit(root, ["ls-files"], throwOnError: false)))
+    {
+        if (rel.Length == 0 || !keyExtensions.Contains(Path.GetExtension(rel).ToLowerInvariant()))
+        {
+            continue;
+        }
+        errors.Add($"{rel}: 私钥/证书文件不入库；GitHub App 私钥放在 ~/.ssh/clipvault-agent.pem，" +
+                   "由 scripts/gh-app-token.cs 读取。已提交的密钥会被永久留在历史里，改写历史也清不干净");
+    }
+    return errors;
+}
+
