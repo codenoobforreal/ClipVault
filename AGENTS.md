@@ -21,14 +21,29 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 ## 常用命令
 
 - 构建 Debug：`dotnet build src/ClipVault/ClipVault.csproj -c Debug`
-- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`。提交或打包前跑 `-- --full`。每个档位包含哪些步骤，见 `--help`。
+- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`。提交或打包前跑 `-- --full`。CI 用 `-- --ci`（无桌面会话，跳过性能阈值）。每个档位包含哪些步骤，见 `--help`。
 - 单元测试：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`。这套是纯逻辑单测，端到端行为仍由 `--selftest` 覆盖。
 - 生成测试片：`dotnet run scripts/make-testdata.cs`（产物视频不入库）。
 - 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证的命令见 `.agents/skills/verify-clipvault/SKILL.md`。
-- 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（无 CI/hook，改动前必跑）。
+- 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（`.githooks/pre-commit` 自动跑；改动前也可手动跑）。
 - 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 - 运行时二进制获取：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
 - 进度报告：有人问「进行到哪里了」或「怎么停了」时，先给出进度证据，再给下一步。进度证据取自 `gate` 的步号（如 `(4/8) 裁剪分析 PASS`）或 selftest 的 `N/M` 与 `.artifacts` 证据路径。然后列出已完成、未完成、下一步。不要只回一句「继续」。
+
+## CI 与 git hook
+
+分工按「本地优先、CI 复证」：检查的实现在 `scripts/` 里只有一份，hook 和 CI 都只是调用它，不各写一套。
+
+| 层 | 触发 | 跑什么 | 耗时量级 |
+|---|---|---|---|
+| git hook（离线） | `git commit` | `.githooks/pre-commit` 纯静态规则检查；`.githooks/commit-msg` 校验中文主题（规则 5 的唯一判定器） | 秒级 |
+| 本地门禁（权威） | 手动 | `gate --fast` 每次改动后；`gate --full` 提交或打包前 | 分钟级 |
+| CI | PR / push `main` | `gate --ci`：规则 + 严格构建 + 格式 + 裁剪分析 + 单测 + 审计 + 锁文件 | 分钟级 |
+| CD | 打 tag `v*` | 同一档 gate → 取运行时二进制 → 打包 → Release 附件 | 分钟级 |
+
+- 启用 hook（每台机器一次）：`git config core.hooksPath .githooks`。hook 只做转发，逻辑不进 shell 脚本（规则 10）。
+- 性能阈值只在本地 `--full` 里跑：共享 runner 的冷启动与内存数字没有参考价值。
+- 断网或 GitHub 不可用：hook 与 gate 全部只依赖 .NET SDK 和仓库内文件，不联网、不降级，本地 `gate --full` 就是唯一权威；CI 缺席不影响提交与打包。只有 `fetch-runtime` 与 NuGet 还原/审计需要网络，失败即真失败，不做「跳过算通过」。
 
 ## Agent skills
 
@@ -40,18 +55,18 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 ## 防复发规则
 
-`dotnet run scripts/check-repeated-mistakes.cs` 强制下表规则。每条错误信息都给出文件、行号与改法。`--ref <提交>` 可以证明某条规则拦得住历史上的真实错误。本仓库没有 CI，也没有 git hook，所以改动前必须手动跑这条命令。
+`dotnet run scripts/check-repeated-mistakes.cs` 强制下表规则。每条错误信息都给出文件、行号与改法。`--ref <提交>` 可以证明某条规则拦得住历史上的真实错误。CI 与 `.githooks/pre-commit` 跑的是同一条命令；hook 没启用时（新克隆的机器）改动前必须手动跑。
 
 | 约束 | 强制点 |
 |---|---|
 | 播放状态只有一个所有者：暂停/片尾/位置经 `MainViewModel.ApplyPlaybackState`，`PlayPauseLabel` 由 `IsPaused`/`IsEnded` 派生 | 规则 1–2；`--selftest` 与 `--selftest-eof` 验证行为 |
 | FFmpeg/FFprobe 进程调用只在 `Media/MediaProcess.cs`，系统播放器 Shell 关联只在 `Library/SystemPlayer.cs` | 规则 1；`--selftest-media` 验证真实/fake adapter |
-| Git 提交主题中文，Conventional Commits 前缀/scope 不翻译，历史提交同样要求 | 规则 5（扫 HEAD 最近 20 条） |
+| Git 提交主题中文，Conventional Commits 前缀/scope 不翻译，历史提交同样要求 | 规则 5（扫 HEAD 最近 20 条）；`.githooks/commit-msg` 在提交时就拦 |
 | TFM 与依赖包版本只在 `ClipVault.csproj` / `global.json` 硬编码，脚本与活文档动态推导或写占位符 | 规则 3–4（`docs/` 历史报告豁免） |
 | 色值只有一个来源：hex 字面量只允许在 `Theme/Tokens.axaml` | 规则 6 |
 | `App.axaml` 内禁用 `{StaticResource}`（Styles 早于 Resources 解析，启动即崩） | 规则 7（View/Window 不受限） |
 | `runtime/ffmpeg/` 的 shared 运行时成套替换，不许混装或残留旧系列 DLL | 规则 8（PE 导入表比对）；替换后跑 `doctor --target dev` |
-| 辅助脚本只能是 C# file-based app，不许新增 `.py`/`.sh`/`.ps1` | 规则 10 |
+| 辅助脚本只能是 C# file-based app，不许新增 `.py`/`.sh`/`.ps1` | 规则 10（含 `.githooks/`：hook 是无扩展名的转发壳） |
 | 不用 `#pragma warning disable` 压制警告，过时 API 要迁移 | 规则 9；csproj `TreatWarningsAsErrors` 兜底 |
 | 严格档不得降级：`AnalysisMode` 保持 `Recommended`/`All`、`TreatWarningsAsErrors=true`、`.editorconfig` 不许把诊断设成 `none`/`silent`/`suggestion`、csproj 不许用 `NoWarn` 关 CA/IDE | 规则 11；gate 用同一档构建 |
 | 所有工程同一档：`tests/ClipVault.Tests` 与 `ClipVault.csproj` 同 TFM、同 `TreatWarningsAsErrors`/`AnalysisMode` | 规则 12（扫全部 csproj） |

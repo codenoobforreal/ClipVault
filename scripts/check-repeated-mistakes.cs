@@ -13,7 +13,9 @@
 //   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 version strings in
 //      scripts/. scripts/pack.cs derives them from the csproj and obj/project.assets.json.
 //   5. Commit subjects on the current branch are Chinese; Conventional Commits prefixes stay
-//      untranslated. Scans the last 20 subjects of HEAD.
+//      untranslated. Scans the last 20 subjects of HEAD. `--commit-msg <file>` applies the same
+//      check to one message file, so .githooks/commit-msg rejects a bad subject before it lands
+//      instead of leaving it for the next scan.
 //   6. Hex color literals live only in Theme/Tokens.axaml. Views reference alias tokens
 //      ({StaticResource}/{DynamicResource}); C# custom-drawn controls resolve via
 //      Application.Current.TryGetResource — no second palette in code.
@@ -32,6 +34,8 @@
 //      repo's only guaranteed toolchain is the .NET SDK. A .py/.sh/.ps1 script silently adds a
 //      Python / Git Bash / PowerShell prerequisite that a fresh machine usually does not have
 //      (checked on the working tree; historical trees keep the scripts they shipped with).
+//      .githooks/ is scanned too: the extensionless hook shim stays legal because it only
+//      forwards to a .cs script, while a .sh/.ps1 "helper" next to it is flagged.
 //  11. The strict build gate cannot be quietly weakened: ClipVault.csproj must keep
 //      AnalysisMode=Recommended|All and TreatWarningsAsErrors=true, the repo root must keep
 //      .editorconfig, and neither may neutralise analyzer rules (NoWarn with CA/IDE ids, or
@@ -58,6 +62,7 @@
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
 //   dotnet run scripts/check-repeated-mistakes.cs -- --ref <git-ref>  # historical tree (proof of regression)
+//   dotnet run scripts/check-repeated-mistakes.cs -- --commit-msg <file>  # one commit message (git hook)
 
 using System.Diagnostics;
 using System.Text;
@@ -75,12 +80,14 @@ const int CommitCount = 20;
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
 string? gitRef = null;
+string? commitMsgPath = null;
 for (int i = 0; i < args.Length; i++)
 {
     if (args[i] is "-h" or "--help")
     {
         Console.WriteLine("Repeated-mistake guard rails; the numbered rule list is the header comment of scripts/check-repeated-mistakes.cs.");
-        Console.WriteLine("  --ref <git-ref>  scan that commit's tree instead of the working tree");
+        Console.WriteLine("  --ref <git-ref>        scan that commit's tree instead of the working tree");
+        Console.WriteLine("  --commit-msg <file>    check one commit message file (used by .githooks/commit-msg)");
         return 0;
     }
     if (args[i] == "--ref")
@@ -93,8 +100,32 @@ for (int i = 0; i < args.Length; i++)
         gitRef = args[++i];
         continue;
     }
+    if (args[i] == "--commit-msg")
+    {
+        if (i + 1 >= args.Length)
+        {
+            Console.Error.WriteLine("--commit-msg needs the path git passed to the hook (e.g. .git/COMMIT_EDITMSG)");
+            return 2;
+        }
+        commitMsgPath = args[++i];
+        continue;
+    }
     Console.Error.WriteLine($"unknown argument '{args[i]}' (try --help)");
     return 2;
+}
+
+// 提交信息校验不需要工作区，先于仓库根目录解析执行：hook 里越早失败越省时间。
+if (commitMsgPath is not null)
+{
+    string subject = ReadCommitSubject(commitMsgPath);
+    string? problem = CommitSubjectProblem(subject);
+    if (problem is not null)
+    {
+        Console.WriteLine($"FAIL [commit-msg] {problem}");
+        return 1;
+    }
+    Console.WriteLine($"PASS [commit-msg] 中文主题 + 未翻译的 Conventional 前缀：'{subject}'");
+    return 0;
 }
 
 var errors = new List<string>();
@@ -245,8 +276,6 @@ static List<string> CheckVersions(string root, string? gitRef)
 static List<string> CheckCommits(string root)
 {
     var errors = new List<string>();
-    var conventionalPrefixRe = new Regex("^(?:merge: )?[a-z]+(?:\\([a-z0-9._-]+\\))?: ");
-    var cjkRe = new Regex(@"[\u4e00-\u9fff]");
     var subjects = RunGit(root, ["log", $"-{CommitCount}", "--format=%s"]);
     foreach (var subject in SplitLines(subjects))
     {
@@ -254,16 +283,51 @@ static List<string> CheckCommits(string root)
         {
             continue;
         }
-        var core = conventionalPrefixRe.Replace(subject, "");
-        if (cjkRe.IsMatch(core))
+        if (CommitSubjectProblem(subject) is not null)
+        {
+            errors.Add($"commit subject is not Chinese: '{subject}'; rewrite with " +
+                       "git commit --amend / rebase keeping the Conventional Commits prefix, and " +
+                       "export a bundle backup before rewriting history");
+        }
+    }
+    return errors;
+}
+
+// 规则 5 的唯一判定器：历史扫描（CheckCommits）与 .githooks/commit-msg 共用，
+// 避免 hook 和门禁各写一份正则后慢慢漂移。
+static string? CommitSubjectProblem(string subject)
+{
+    var conventionalPrefixRe = new Regex("^(?:merge: )?[a-z]+(?:\\([a-z0-9._-]+\\))?: ");
+    var cjkRe = new Regex(@"[\u4e00-\u9fff]");
+    if (subject.Length == 0)
+    {
+        return "提交信息为空；写 <type>(<scope>): <中文主题>（前缀与 scope 不翻译）";
+    }
+    if (cjkRe.IsMatch(conventionalPrefixRe.Replace(subject, "")))
+    {
+        return null;
+    }
+    return $"提交主题不是中文：'{subject}'；保留 Conventional Commits 前缀与 scope 原文，只把前缀之后的主题写成中文，" +
+           "例如 `fix(playback): 片尾状态不再卡在重播`";
+}
+
+// git 把提交信息写在 .git/COMMIT_EDITMSG：首行是主题，'#' 开头是注释。
+static string ReadCommitSubject(string path)
+{
+    if (!File.Exists(path))
+    {
+        return "";
+    }
+    foreach (var line in File.ReadAllLines(path))
+    {
+        var trimmed = line.Trim();
+        if (trimmed.Length == 0 || trimmed.StartsWith('#'))
         {
             continue;
         }
-        errors.Add($"commit subject is not Chinese: '{subject}'; rewrite with " +
-                   "git commit --amend / rebase keeping the Conventional Commits prefix, and " +
-                   "export a bundle backup before rewriting history");
+        return trimmed;
     }
-    return errors;
+    return "";
 }
 
 // --------------------------------------------------------------------------- rule 6
@@ -406,7 +470,7 @@ static List<string> CheckScriptLanguage(string root)
 {
     var errors = new List<string>();
     string[] foreign = [".py", ".sh", ".ps1", ".bat", ".cmd"];
-    foreach (var dir in new[] { "scripts", ".agents" })
+    foreach (var dir in new[] { "scripts", ".agents", ".githooks" })
     {
         var baseDir = Path.Combine(root, dir);
         if (!Directory.Exists(baseDir))

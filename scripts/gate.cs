@@ -3,7 +3,10 @@
 // 收敛成一条命令。只依赖 .NET SDK。
 //
 //   dotnet run scripts/gate.cs -- --fast   规则检查 + 严格构建 + 格式校验（每次改动后跑）
-//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 单元测试 + 依赖漏洞审计 + 锁文件检查 + 性能阈值（提交/打包前跑）
+//   dotnet run scripts/gate.cs -- --ci     再叠加裁剪分析 + 单元测试 + 依赖漏洞审计 + 锁文件检查
+//                                          （GitHub Actions 用：共享 runner 没有桌面会话，
+//                                           性能阈值在那里既跑不了也没有意义）
+//   dotnet run scripts/gate.cs -- --full   再叠加性能阈值（本地提交/打包前跑，需要桌面会话）
 //
 // 严格档来源：src/ClipVault/ClipVault.csproj 的 AnalysisMode=Recommended +
 // TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
@@ -28,21 +31,25 @@ const double MaxReadyMs = 4000;
 const double MaxWorkingSetMib = 700;
 const double MaxPrivateMib = 500;
 
-bool full = false;
+string tier = "fast";
 foreach (var arg in args)
 {
     switch (arg)
     {
         case "-h" or "--help":
-            Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--full]（默认 --fast）");
+            Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--ci|--full]（默认 --fast）");
             Console.WriteLine("  --fast  规则检查 + 严格构建 + 格式校验");
-            Console.WriteLine("  --full  再叠加裁剪分析、单元测试、依赖漏洞审计、锁文件检查与性能阈值（需要桌面会话：会冷启动一次应用）");
+            Console.WriteLine("  --ci    再叠加裁剪分析、单元测试、依赖漏洞审计与锁文件检查（无桌面会话，CI 用）");
+            Console.WriteLine("  --full  再叠加性能阈值（需要桌面会话：会冷启动一次应用）");
             return 0;
-        case "--full":
-            full = true;
-            break;
         case "--fast":
-            full = false;
+            tier = "fast";
+            break;
+        case "--ci":
+            tier = "ci";
+            break;
+        case "--full":
+            tier = "full";
             break;
         default:
             Console.Error.WriteLine($"[gate] 错误：未知参数 {arg}（--help 查看用法）");
@@ -59,7 +66,7 @@ var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
         ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
         "运行 dotnet format src/ClipVault/ClipVault.csproj whitespace 修复后重跑")),
 };
-if (full)
+if (tier is "ci" or "full")
 {
     // 打包用 PublishTrimmed=true；构建期开裁剪分析，让 IL2xxx 在 gate 阶段就以错误暴露，
     // 而不是等到 pack 才发现（Avalonia + 裁剪对反射路径最敏感）。
@@ -69,11 +76,20 @@ if (full)
         ["test", testProj, "-c", "Debug", "-v", "minimal"])));
     steps.Add(("依赖审计", AuditDependencies));
     steps.Add(("锁文件", LockFileStep));
+}
+if (tier == "full")
+{
     steps.Add(("性能阈值", PerfThresholdStep));
 }
 
 Console.WriteLine($"[gate] {root}");
-Console.WriteLine($"[gate] 档位: {(full ? "full（规则 + 构建 + 格式 + 裁剪分析 + 单元测试 + 审计 + 锁文件 + 性能阈值）" : "fast（规则 + 构建 + 格式）")}");
+string tierLabel = tier switch
+{
+    "ci" => "ci（规则 + 构建 + 格式 + 裁剪分析 + 单元测试 + 审计 + 锁文件；跳过性能阈值）",
+    "full" => "full（规则 + 构建 + 格式 + 裁剪分析 + 单元测试 + 审计 + 锁文件 + 性能阈值）",
+    _ => "fast（规则 + 构建 + 格式）",
+};
+Console.WriteLine($"[gate] 档位: {tierLabel}");
 
 var watch = Stopwatch.StartNew();
 bool allOk = true;

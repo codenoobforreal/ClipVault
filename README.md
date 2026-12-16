@@ -103,6 +103,8 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 提交或打包前改用 `-- --full`。它在上面三步之外追加：裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、单元测试、依赖漏洞审计、`packages.lock.json` 锁文件检查、性能阈值（冷启动中位数与工作集，需要桌面会话）。
 
+`.githooks/` 里有两个 hook：`pre-commit` 跑防复发规则（秒级，只做静态检查），`commit-msg` 校验中文提交主题。克隆后启用一次：`git config core.hooksPath .githooks`。GitHub Actions 用同一套脚本：PR 与 `main` 推送跑 `-- --ci`（无桌面会话，跳过性能阈值），打 `v*` tag 时在同一道门禁之后打包并把绿色包挂到 Release。CI 只是复证，断网或 GitHub 不可用时本地 `-- --full`、`fetch-runtime`、`pack` 是等价路径。
+
 单元测试在 `tests/ClipVault.Tests/`，用 MSTest 4，覆盖纯逻辑：ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件。测试工程与主工程同一严格档。端到端行为仍由下面的 `--selftest` 场景证明。
 
 `.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：

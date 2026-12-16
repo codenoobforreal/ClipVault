@@ -1,0 +1,61 @@
+name: Release
+
+# 职责：tag 触发的交付。CI 只证明"这份代码过得了门禁"，这里才产出可分发的绿色包。
+# 两者跑同一个 gate 档位，发版不会绕过检查。
+#
+# 断网或 GitHub 不可用：本地 `gate --full` + `fetch-runtime` + `pack` 是等价的离线路径，
+# 产物在 dist/ClipVault/；这条 workflow 缺席只是少了一次自动上传。
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            src/ClipVault/packages.lock.json
+            tests/ClipVault.Tests/packages.lock.json
+
+      # 发版前先过门禁：tag 打在红提交上时在这里失败，而不是把坏包发出去。
+      - name: gate --ci
+        run: dotnet run scripts/gate.cs -- --ci
+
+      # runtime/ 不入库（见 .gitignore）：FFmpeg 与 libmpv 每次由脚本按固定 URL + SHA-256 取回，
+      # 因此 runner 上是干净的、可复现的同一套二进制。
+      - name: 取运行时二进制
+        run: dotnet run scripts/fetch-runtime.cs
+
+      - name: 打包绿色目录
+        run: dotnet run scripts/pack.cs
+
+      - name: 压缩产物
+        shell: pwsh
+        run: >-
+          Compress-Archive -Path dist/ClipVault
+          -DestinationPath "dist/ClipVault-${{ github.ref_name }}-win-x64.zip"
+
+      - name: 发布
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "${{ github.ref_name }}"
+          "dist/ClipVault-${{ github.ref_name }}-win-x64.zip"
+          --title "${{ github.ref_name }}" --generate-notes

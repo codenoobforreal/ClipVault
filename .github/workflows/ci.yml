@@ -1,0 +1,43 @@
+name: CI
+
+# 职责：在独立环境里复证本地门禁。本地 gate 是权威，CI 是第二双眼睛——同一个 commit
+# 在别人的机器和干净 checkout 上也得过，所以它跑的是同一条 scripts/gate.cs，不另写检查。
+#
+# 断网或 GitHub 不可用：整条 workflow 可以缺席。hook 与本地 gate 全部离线可跑，
+# 交付不依赖 CI 绿；这里不承担任何"只有 CI 才会做"的检查（见 AGENTS.md「CI 与 git hook」）。
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    # App 是 Windows-only（Avalonia + libmpv + FFmpeg 本地二进制），换个 runner 跑没有意义。
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 规则 5 扫 HEAD 最近 20 条提交主题；浅克隆只剩一条，等于把这条规则悄悄关掉。
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            src/ClipVault/packages.lock.json
+            tests/ClipVault.Tests/packages.lock.json
+
+      # --ci = fast + 裁剪分析 + 单元测试 + 依赖审计 + 锁文件。
+      # 性能阈值不进 CI：共享 runner 的冷启动与内存数字没有参考价值，留在本地 --full。
+      - name: gate --ci
+        run: dotnet run scripts/gate.cs -- --ci
