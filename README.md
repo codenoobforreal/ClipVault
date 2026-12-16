@@ -99,7 +99,9 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 ## 验证脚本
 
-静态门禁一条命令：`dotnet run scripts/gate.cs -- --fast`（11 条防复发规则 + 严格构建 `AnalysisMode=Recommended`、警告即错误 + `dotnet format --verify-no-changes` 格式校验）；提交或打包前用 `-- --full` 追加裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、依赖漏洞审计与 `packages.lock.json` 锁文件检查。
+静态门禁一条命令：`dotnet run scripts/gate.cs -- --fast`（12 条防复发规则 + 严格构建 `AnalysisMode=Recommended`、警告即错误 + `dotnet format --verify-no-changes` 格式校验）；提交或打包前用 `-- --full` 追加裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、单元测试、依赖漏洞审计、`packages.lock.json` 锁文件检查与性能阈值（冷启动中位数 / 工作集，需桌面会话）。
+
+单元测试在 `tests/ClipVault.Tests/`（MSTest 4，纯逻辑：ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件），与主工程同一严格档；端到端行为仍由下方 `--selftest` 场景证明。
 
 `.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：
 
@@ -157,7 +159,8 @@ ClipVault/
 | `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |
 | `src/ClipVault/Views/` | 主窗口、媒体库视图、剪辑台与各里程碑 `--selftest*` 自测 |
 | `src/ClipVault/Config/` | `config.json` 读写 |
-| `scripts/` | 测试视频生成脚本和绿色打包脚本 |
+| `scripts/` | 测试视频生成、绿色打包、取运行时、静态门禁与防复发规则脚本（均为 C# file-based app） |
+| `tests/` | MSTest 单元测试工程（纯逻辑；严格档与主工程一致） |
 | `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |

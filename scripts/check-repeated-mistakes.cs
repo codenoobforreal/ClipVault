@@ -38,6 +38,11 @@
 //      dotnet_diagnostic.<ID>.severity = none|silent|suggestion). Lowering the gate is a
 //      deliberate review decision, never a side effect of fixing one warning.
 //      (checked on the working tree)
+//  12. Every other project in the repo (currently the MSTest project) builds under the same
+//      rules as the app: identical TargetFramework, TreatWarningsAsErrors=true and
+//      AnalysisMode=Recommended|All. The app csproj stays the single source of truth for the
+//      TFM, so a TFM bump that forgets the test project or the analyzer level is caught here.
+//      (checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -106,6 +111,7 @@ try
         errors.AddRange(CheckFfmpegRuntime(root));
         errors.AddRange(CheckScriptLanguage(root));
         errors.AddRange(CheckStrictGate(root));
+        errors.AddRange(CheckProjectConsistency(root));
     }
 }
 catch (Exception ex)
@@ -128,7 +134,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, and ffmpeg-runtime rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, and ffmpeg-runtime rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -463,6 +469,60 @@ static List<string> CheckStrictGate(string root)
                 errors.Add($".editorconfig:{i + 1}: {m.Groups[1].Value} is set to '{m.Groups[2].Value}'; " +
                            "neutralised rules are not a gate — fix the diagnostic, or change AnalysisMode in a review");
             }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 12
+
+static List<string> CheckProjectConsistency(string root)
+{
+    var errors = new List<string>();
+    var appPath = Path.Combine(root, Csproj);
+    if (!File.Exists(appPath))
+    {
+        return errors;
+    }
+    var appTfmMatch = new Regex(@"<TargetFramework>\s*([^<]+?)\s*</TargetFramework>").Match(File.ReadAllText(appPath));
+    if (!appTfmMatch.Success)
+    {
+        return errors;
+    }
+    string appTfm = appTfmMatch.Groups[1].Value;
+
+    foreach (var path in Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+    {
+        if (path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") ||
+            path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+        {
+            continue;
+        }
+        var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+        if (rel == Csproj)
+        {
+            continue;
+        }
+        string text = File.ReadAllText(path);
+        var tfm = new Regex(@"<TargetFramework>\s*([^<]+?)\s*</TargetFramework>").Match(text);
+        if (!tfm.Success)
+        {
+            errors.Add($"{rel}: missing <TargetFramework>; keep it identical to {Csproj} ({appTfm})");
+        }
+        else if (tfm.Groups[1].Value != appTfm)
+        {
+            errors.Add($"{rel}: <TargetFramework>{tfm.Groups[1].Value}</TargetFramework> differs from " +
+                       $"{Csproj} ({appTfm}); the app csproj is the single source of truth, change both together");
+        }
+        if (!new Regex(@"<TreatWarningsAsErrors>\s*true\s*</TreatWarningsAsErrors>").IsMatch(text))
+        {
+            errors.Add($"{rel}: missing <TreatWarningsAsErrors>true</TreatWarningsAsErrors>; " +
+                       "every project builds under the same strict gate (scripts/gate.cs)");
+        }
+        var mode = new Regex(@"<AnalysisMode>\s*([A-Za-z]+)\s*</AnalysisMode>").Match(text);
+        if (!mode.Success || mode.Groups[1].Value is not ("Recommended" or "All"))
+        {
+            errors.Add($"{rel}: AnalysisMode must be Recommended or All, same as {Csproj}");
         }
     }
     return errors;

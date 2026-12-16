@@ -3,7 +3,7 @@
 // 收敛成一条命令。只依赖 .NET SDK。
 //
 //   dotnet run scripts/gate.cs -- --fast   规则检查 + 严格构建 + 格式校验（每次改动后跑）
-//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 依赖漏洞审计 + 锁文件检查（提交/打包前跑）
+//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 单元测试 + 依赖漏洞审计 + 锁文件检查 + 性能阈值（提交/打包前跑）
 //
 // 严格档来源：src/ClipVault/ClipVault.csproj 的 AnalysisMode=Recommended +
 // TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
@@ -12,12 +12,21 @@
 
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
 string root = FindRepoRoot(Environment.CurrentDirectory);
 string csproj = Path.Combine(root, "src", "ClipVault", "ClipVault.csproj");
+string testProj = Path.Combine(root, "tests", "ClipVault.Tests", "ClipVault.Tests.csproj");
+string controlHelper = Path.Combine(root, ".agents", "skills", "verify-clipvault", "scripts", "control_clipvault.cs");
 string lockFile = Path.Combine(root, "src", "ClipVault", "packages.lock.json");
+
+// 性能阈值（冷启动中位数与工作集）：回归护栏，不是微基准。
+// 基线实测（dev、library 模式、单次冷启动）：ready≈958 ms、ws≈202 MiB、priv≈159 MiB。
+const double MaxReadyMs = 4000;
+const double MaxWorkingSetMib = 700;
+const double MaxPrivateMib = 500;
 
 bool full = false;
 foreach (var arg in args)
@@ -27,7 +36,7 @@ foreach (var arg in args)
         case "-h" or "--help":
             Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--full]（默认 --fast）");
             Console.WriteLine("  --fast  规则检查 + 严格构建 + 格式校验");
-            Console.WriteLine("  --full  再叠加裁剪分析、依赖漏洞审计与锁文件检查");
+            Console.WriteLine("  --full  再叠加裁剪分析、单元测试、依赖漏洞审计、锁文件检查与性能阈值（需要桌面会话：会冷启动一次应用）");
             return 0;
         case "--full":
             full = true;
@@ -55,12 +64,15 @@ if (full)
     // 而不是等到 pack 才发现（Avalonia + 裁剪对反射路径最敏感）。
     steps.Add(("裁剪分析", () => RunStep("dotnet", root,
         ["build", csproj, "-c", "Debug", "-p:EnableTrimAnalyzer=true", "-v", "minimal"])));
+    steps.Add(("单元测试", () => RunStep("dotnet", root,
+        ["test", testProj, "-c", "Debug", "-v", "minimal"])));
     steps.Add(("依赖审计", AuditDependencies));
     steps.Add(("锁文件", LockFileStep));
+    steps.Add(("性能阈值", PerfThresholdStep));
 }
 
 Console.WriteLine($"[gate] {root}");
-Console.WriteLine($"[gate] 档位: {(full ? "full（规则 + 构建 + 格式 + 裁剪分析 + 审计 + 锁文件）" : "fast（规则 + 构建 + 格式）")}");
+Console.WriteLine($"[gate] 档位: {(full ? "full（规则 + 构建 + 格式 + 裁剪分析 + 单元测试 + 审计 + 锁文件 + 性能阈值）" : "fast（规则 + 构建 + 格式）")}");
 
 var watch = Stopwatch.StartNew();
 bool allOk = true;
@@ -139,6 +151,46 @@ return allOk ? 0 : 1;
     }
     var info = new FileInfo(lockFile);
     return (true, $"{Path.GetRelativePath(root, lockFile)}（{info.Length / 1024} KB）");
+}
+
+(bool Ok, string Detail) PerfThresholdStep()
+{
+    string outPath = Path.Combine(Path.GetTempPath(), $"clipvault-bench-{Guid.NewGuid():N}.json");
+    try
+    {
+        var (benchOk, _) = RunStep("dotnet", root,
+            ["run", controlHelper, "--", "bench", "--target", "dev", "--runs", "1", "--out", outPath]);
+        if (!benchOk || !File.Exists(outPath))
+        {
+            return (false, "bench 未能完成（需要桌面会话启动一次应用，见 data/clipvault.log）");
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(outPath));
+        if (!doc.RootElement.TryGetProperty("summary", out var summary) ||
+            !summary.TryGetProperty("library", out var library))
+        {
+            return (false, "bench 证据里没有 library 模式的中位数");
+        }
+        double readyMs = library.GetProperty("median_ready_ms").GetDouble();
+        double wsMib = library.GetProperty("median_ws_mib").GetDouble();
+        double privMib = library.GetProperty("median_priv_mib").GetDouble();
+        string measured = $"ready={readyMs:0} ms / ws={wsMib:0.0} MiB / priv={privMib:0.0} MiB";
+        bool withinBudget = readyMs <= MaxReadyMs && wsMib <= MaxWorkingSetMib && privMib <= MaxPrivateMib;
+        return (withinBudget, withinBudget
+            ? measured
+            : $"{measured} 超过阈值 ready<={MaxReadyMs:0} ms / ws<={MaxWorkingSetMib:0} MiB / priv<={MaxPrivateMib:0} MiB");
+    }
+    finally
+    {
+        try
+        {
+            File.Delete(outPath);
+        }
+        catch (IOException)
+        {
+            // 临时证据清理失败不影响结论
+        }
+    }
 }
 
 static string RunCapture(string exe, string workdir, string[] exeArgs)

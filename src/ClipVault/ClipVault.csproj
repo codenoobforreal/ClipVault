@@ -37,6 +37,11 @@
     <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 单元测试程序集需要访问 internal 的纯逻辑（MediaProcess 解析、ParseNameList 等） -->
+    <InternalsVisibleTo Include="ClipVault.Tests" />
+  </ItemGroup>
+
   <Target Name="RemovePdbFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
