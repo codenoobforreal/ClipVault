@@ -20,6 +20,11 @@ Checks (each error names the fix to use):
   7. No StaticResource in App.axaml: Application.Styles is parsed before
      Application.Resources, so StaticResource there throws KeyNotFoundException at startup
      while the build still passes. Use DynamicResource.
+  8. FFmpeg shared runtime in runtime/ffmpeg/ is replaced as a set. If any avcodec-*.dll
+     is present, ffmpeg.exe/ffprobe.exe must import exactly the av*/sw*/postproc DLL set
+     that exists in the directory — no missing DLL, no stray DLL from another library
+     series. A partially replaced directory (e.g. 6.x DLLs next to an 8.x exe) breaks the
+     dev build and pack.sh while git stays green, because these binaries are not tracked.
 
 Usage:
   python scripts/check-repeated-mistakes.py                 # working tree
@@ -30,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -67,6 +73,11 @@ PKG_VER_RE = re.compile(
 COMMIT_COUNT = 20
 CONVENTIONAL_PREFIX_RE = re.compile(r"^(?:merge: )?[a-z]+(?:\([a-z0-9._-]+\))?: ")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+# rule 8: FFmpeg shared runtime in runtime/ffmpeg/ must be replaced as a set
+FFMPEG_RUNTIME_DIR = "runtime/ffmpeg"
+FFMPEG_RUNTIME_EXES = ("ffmpeg.exe", "ffprobe.exe")
+FFMPEG_DLL_RE = re.compile(r"^(avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)-\d+\.dll$")
 
 
 def code_only(line: str) -> str:
@@ -255,6 +266,82 @@ def check_app_resources(ref: str | None) -> list[str]:
     return errors
 
 
+def _pe_dll_imports(path: Path) -> list[str]:
+    """Return the DLL names a PE imports (import directory, name table only)."""
+    data = path.read_bytes()
+    e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[e_lfanew:e_lfanew + 4] != b"PE\x00\x00":
+        return []
+    coff = struct.unpack_from("<HHIIIHH", data, e_lfanew + 4)
+    n_sections, opt_size = coff[1], coff[5]
+    opt = e_lfanew + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    dd_off = opt + (112 if magic == 0x20B else 96)
+    import_rva, _ = struct.unpack_from("<II", data, dd_off + 8)
+    sec_off = opt + opt_size
+    sections = []
+    for i in range(n_sections):
+        vsize, vaddr, raw_size, raw_ptr = struct.unpack_from("<IIII", data, sec_off + i * 40 + 8)
+        sections.append((vsize, vaddr, raw_size, raw_ptr))
+
+    def rva_to_off(rva: int) -> int | None:
+        for vsize, vaddr, raw_size, raw_ptr in sections:
+            if vaddr <= rva < vaddr + max(vsize, raw_size):
+                return raw_ptr + (rva - vaddr)
+        return None
+
+    off = rva_to_off(import_rva)
+    if off is None:
+        return []
+    names: list[str] = []
+    while True:
+        _, _, _, name_rva, _ = struct.unpack_from("<IIIII", data, off)
+        if name_rva == 0:
+            break
+        name_off = rva_to_off(name_rva)
+        if name_off is None:
+            break
+        names.append(data[name_off:data.index(b"\x00", name_off)].decode("ascii", "replace").lower())
+        off += 20
+    return names
+
+
+def check_ffmpeg_runtime() -> list[str]:
+    """Rule 8: runtime/ffmpeg/ shared runtime is replaced as a set (working tree only —
+    these binaries are git-ignored, so a ref scan has nothing to compare against)."""
+    errors: list[str] = []
+    runtime = ROOT / FFMPEG_RUNTIME_DIR
+    if not runtime.is_dir():
+        return errors
+    dlls = {p.name.lower() for p in runtime.iterdir() if p.is_file() and FFMPEG_DLL_RE.match(p.name)}
+    if not dlls and not any((runtime / exe).exists() for exe in FFMPEG_RUNTIME_EXES):
+        return errors  # static-build layout or empty dir: nothing to cross-check
+    for exe_name in FFMPEG_RUNTIME_EXES:
+        exe = runtime / exe_name
+        if not exe.exists():
+            errors.append(
+                f"{FFMPEG_RUNTIME_DIR}/{exe_name}: missing while shared runtime DLLs are present; "
+                f"replace the FFmpeg shared runtime as a whole set (exe + all av*/sw*/postproc DLLs), "
+                f"not file by file"
+            )
+            continue
+        needed = {n for n in _pe_dll_imports(exe) if FFMPEG_DLL_RE.match(n)}
+        missing = sorted(needed - dlls)
+        extra = sorted(dlls - needed)
+        if missing:
+            errors.append(
+                f"{FFMPEG_RUNTIME_DIR}/{exe_name}: imports {', '.join(missing)} which are absent from "
+                f"{FFMPEG_RUNTIME_DIR}/; the shared runtime was partially replaced — copy the whole "
+                f"set (exe + all av*/sw*/postproc DLLs) from one build, then run doctor"
+            )
+        if extra:
+            errors.append(
+                f"{FFMPEG_RUNTIME_DIR}: stray DLL(s) {', '.join(extra)} not imported by {exe_name}; "
+                f"delete the leftovers from the previous build so the runtime stays one consistent set"
+            )
+    return errors
+
+
 def check(ref: str | None) -> list[str]:
     errors: list[str] = []
     owner_seen = False
@@ -295,6 +382,8 @@ def check(ref: str | None) -> list[str]:
     errors.extend(check_commits())
     errors.extend(check_colors(ref))
     errors.extend(check_app_resources(ref))
+    if ref is None:
+        errors.extend(check_ffmpeg_runtime())
     return errors
 
 
@@ -311,7 +400,7 @@ def main() -> int:
         if len(errors) > 60:
             print(f"  ... and {len(errors) - 60} more")
         return 1
-    print(f"PASS [{where}] playback state owner, media process boundary, version-source, color-token, and app-resource rules intact")
+    print(f"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, and ffmpeg-runtime rules intact")
     return 0
 
 
