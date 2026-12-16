@@ -56,7 +56,8 @@ var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
     ("构建", () => RunStep("dotnet", root, ["build", csproj, "-c", "Debug", "-v", "minimal"])),
     // 格式放进 fast 档：格式问题在改动当场暴露，比拖到提交时便宜（约 11 s）。
     ("格式", () => RunStep("dotnet", root,
-        ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"])),
+        ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
+        "运行 dotnet format src/ClipVault/ClipVault.csproj whitespace 修复后重跑")),
 };
 if (full)
 {
@@ -110,20 +111,67 @@ return allOk ? 0 : 1;
 
 // --------------------------------------------------------------------------- steps
 
-(bool Ok, string Detail) RunStep(string exe, string workdir, string[] stepArgs)
+(bool Ok, string Detail) RunStep(string exe, string workdir, string[] stepArgs, string fixHint = "")
 {
     var psi = new ProcessStartInfo(exe)
     {
         WorkingDirectory = workdir,
         UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
     };
     foreach (var a in stepArgs)
     {
         psi.ArgumentList.Add(a);
     }
+
+    // MSBuild 会把同一条诊断输出两次（编译期 + 汇总），逐行数会翻倍。
+    // 门禁是诊断数的唯一口径：这里按整行去重后报数，避免人手数错。
+    var diagnostics = new HashSet<string>(StringComparer.Ordinal);
+    void Consume(string? line)
+    {
+        if (line is null)
+        {
+            return;
+        }
+        Console.WriteLine("    " + line);
+        if (line.Contains(": error ", StringComparison.Ordinal) || line.Contains(": warning ", StringComparison.Ordinal))
+        {
+            diagnostics.Add(line.Trim());
+        }
+    }
+
     using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"无法启动 {exe}");
+    var outTask = Task.Run(() =>
+    {
+        string? line;
+        while ((line = proc.StandardOutput.ReadLine()) is not null)
+        {
+            Consume(line);
+        }
+    });
+    var errTask = Task.Run(() =>
+    {
+        string? line;
+        while ((line = proc.StandardError.ReadLine()) is not null)
+        {
+            Consume(line);
+        }
+    });
     proc.WaitForExit();
-    return (proc.ExitCode == 0, proc.ExitCode == 0 ? "" : $"exit {proc.ExitCode}");
+    Task.WaitAll(outTask, errTask);
+
+    int errors = diagnostics.Count(d => d.Contains(": error ", StringComparison.Ordinal));
+    int warnings = diagnostics.Count - errors;
+    string counts = diagnostics.Count == 0 ? "无诊断" : $"去重后 {errors} 错误 / {warnings} 警告";
+    if (proc.ExitCode == 0)
+    {
+        return (true, counts);
+    }
+    string detail = $"exit {proc.ExitCode}（{counts}）";
+    return (false, fixHint.Length > 0 ? detail + "；" + fixHint : detail);
 }
 
 (bool Ok, string Detail) AuditDependencies()
