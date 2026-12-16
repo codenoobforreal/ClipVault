@@ -20,11 +20,9 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 
 ## 常用命令
 
-所有辅助脚本都是 C# file-based app（`dotnet run <脚本>.cs -- <参数>`），只需 .NET SDK，不再需要 Python / Git Bash / PowerShell。
-
 - 构建 Debug：`dotnet build src/ClipVault/ClipVault.csproj -c Debug`
-- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast` = 防复发规则 + 严格构建（`AnalysisMode=Recommended` + 警告即错误）+ 格式校验；提交或打包前跑 `dotnet run scripts/gate.cs -- --full`，再叠加裁剪分析（`IL2xxx`）、单元测试、依赖漏洞审计、锁文件检查与性能阈值（需桌面会话，会冷启动一次应用）。
-- 单元测试：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`（MSTest，纯逻辑单测；端到端仍走 `--selftest` 场景）。
+- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`；提交或打包前 `-- --full`（各档包含哪些步骤见 `--help`）。
+- 单元测试：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`（纯逻辑单测；端到端仍走 `--selftest`）。
 - 生成测试片：`dotnet run scripts/make-testdata.cs`（产物视频不入库）。
 - 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。全部 selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（无 CI/hook，改动前必跑）。
@@ -42,26 +40,24 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具，.NET 11（STS�
 
 ## 防复发规则
 
-`dotnet run scripts/check-repeated-mistakes.cs` 强制下表 15 条规则（`scripts/gate.cs -- --fast` 已包含它）；每条错误信息都给出文件/行号与改法，`--help` 有完整规则说明，`--ref <提交>` 可证明某条规则拦得住历史上的真实错误。**本仓库没有 CI 或 git hook，改动前必须主动跑它**，否则等于没有检查。
+`dotnet run scripts/check-repeated-mistakes.cs` 强制下表规则；错误信息自带文件/行号与改法，`--ref <提交>` 可证明某条规则拦得住历史上的真实错误。**本仓库没有 CI 或 git hook，改动前必须主动跑它**。
 
-| 规则 | 强制方式 |
+| 约束 | 强制点 |
 |---|---|
-| 播放状态只有一个所有者：暂停/片尾/位置经 `MainViewModel.ApplyPlaybackState` 写入，`PlayPauseLabel` 只能由 `IsPaused`/`IsEnded` 派生 | 同一脚本；`--selftest-eof` 与默认 `--selftest` 验证行为 |
-| FFmpeg/FFprobe 进程调用只能写在 `Media/MediaProcess.cs`；系统播放器 Shell 关联除外（`Library/SystemPlayer.cs`） | 同一脚本；`--selftest-media` 验证真实/fake adapter |
-| Git 提交主题使用中文；Conventional Commits 前缀/scope 不变；历史提交同样要求 | 同一脚本，扫描 HEAD 最近 20 条 |
-| 目标框架（TFM）与依赖包版本只能在 `ClipVault.csproj` / `global.json` 硬编码；脚本与 README/SKILL 动态推导或写占位符（`bin/Debug/<TargetFramework>`），`docs/` 历史报告豁免 | 同一脚本 |
-| 色值只有一个来源：hex 字面量只允许出现在 `Theme/Tokens.axaml` | 同一脚本 |
-| `App.axaml` 内禁用 `{StaticResource}`（`Application.Styles` 解析早于 `Application.Resources`，启动即崩） | 同一脚本；View/Window 内不受限 |
-| `runtime/ffmpeg/` 的 FFmpeg shared 运行时必须成套替换，不许逐文件混装或残留旧系列 DLL | 同一脚本，PE 导入表比对；替换用 `scripts/fetch-runtime.cs` 后跑 `doctor --target dev` |
-| 辅助脚本只能是 C# file-based app（`dotnet run <脚本>.cs`），不许新增 `.py`/`.sh`/`.ps1` | 同一脚本，扫描 `scripts/` 与 `.agents/`；只有 .NET SDK 是新机器上确定存在的工具链 |
-| 不用 `#pragma warning disable` 压制警告；过时 API 要迁移 | 同一脚本；csproj `TreatWarningsAsErrors` 兜底 |
-| 严格档不得降级：`AnalysisMode` 保持 `Recommended`/`All`、`TreatWarningsAsErrors=true`、`.editorconfig` 不许把诊断设成 `none`/`silent`/`suggestion`、csproj 不许用 `NoWarn` 关 CA/IDE | 同一脚本规则 11；`scripts/gate.cs` 用同一档构建 |
-| 所有工程同一档：`tests/ClipVault.Tests` 的 TFM 必须与 `ClipVault.csproj` 一致，且同样 `TreatWarningsAsErrors=true`、`AnalysisMode=Recommended` | 同一脚本规则 12（扫描仓库内所有 csproj） |
-| 文档/技能里引用的脚本必须真实存在（脚本改名后文档同步改） | 同一脚本规则 13，扫描 live surfaces 的脚本路径引用 |
-| 不许留探针文件（`__*probe*`）；证明规则有效用 `--ref <提交>`，不往工作区注入临时文件 | 同一脚本规则 14 |
-| 测量数字不写进文档与注释（会漂移）：检查项数、耗时、告警条数都取运行时输出 | 同一脚本规则 15（禁「N 项检查」）；其余靠 gate 每步打印的去重计数与性能实测值 |
-| 编辑后行尾/缩进必须符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate --fast 第 3 步），失败信息给出 `dotnet format … whitespace` 修复命令 |
-| 诊断数只认 gate 报的「去重后」口径：MSBuild 会把同一条诊断输出两次 | gate 每个步骤统一输出去重后的错误/警告计数 |
-| 反馈走三通道单一入口：就地（`ReportEditFeedback`/`ReportExportFeedback`/`ReportProxyStatus`）、全局（`ReportStatus`）、阻断（`ReportBlockingNotice`）；同一消息不得写多处 | 编译器：`MainViewModel` 的 `StatusText`/`NoticeText`/`ProxyStatusText`/`EditMessage`/`ExportStatusText` setter 为 private（CS0272）；`--selftest-m4` 验证。`LibraryViewModel.StatusText` 是媒体库侧独立属性，不受此限 |
-
-提交正文以中文为主，允许英文标识符、路径与代码片段；只有**主题**语言由规则 5 强制。正文语言与「先报进度再继续」属于判断类：判据要么误报要么形同虚设，且修复要改写历史，故不设自动检查，只保留上面两处约定。
+| 播放状态只有一个所有者：暂停/片尾/位置经 `MainViewModel.ApplyPlaybackState`，`PlayPauseLabel` 由 `IsPaused`/`IsEnded` 派生 | 规则 1–2；`--selftest` 与 `--selftest-eof` 验证行为 |
+| FFmpeg/FFprobe 进程调用只在 `Media/MediaProcess.cs`，系统播放器 Shell 关联只在 `Library/SystemPlayer.cs` | 规则 1；`--selftest-media` 验证真实/fake adapter |
+| Git 提交主题中文，Conventional Commits 前缀/scope 不翻译，历史提交同样要求 | 规则 5（扫 HEAD 最近 20 条） |
+| TFM 与依赖包版本只在 `ClipVault.csproj` / `global.json` 硬编码，脚本与活文档动态推导或写占位符 | 规则 3–4（`docs/` 历史报告豁免） |
+| 色值只有一个来源：hex 字面量只允许在 `Theme/Tokens.axaml` | 规则 6 |
+| `App.axaml` 内禁用 `{StaticResource}`（Styles 早于 Resources 解析，启动即崩） | 规则 7（View/Window 不受限） |
+| `runtime/ffmpeg/` 的 shared 运行时成套替换，不许混装或残留旧系列 DLL | 规则 8（PE 导入表比对）；替换后跑 `doctor --target dev` |
+| 辅助脚本只能是 C# file-based app，不许新增 `.py`/`.sh`/`.ps1` | 规则 10 |
+| 不用 `#pragma warning disable` 压制警告，过时 API 要迁移 | 规则 9；csproj `TreatWarningsAsErrors` 兜底 |
+| 严格档不得降级：`AnalysisMode` 保持 `Recommended`/`All`、`TreatWarningsAsErrors=true`、`.editorconfig` 不许把诊断设成 `none`/`silent`/`suggestion`、csproj 不许用 `NoWarn` 关 CA/IDE | 规则 11；gate 用同一档构建 |
+| 所有工程同一档：`tests/ClipVault.Tests` 与 `ClipVault.csproj` 同 TFM、同 `TreatWarningsAsErrors`/`AnalysisMode` | 规则 12（扫全部 csproj） |
+| 文档/技能里引用的脚本必须真实存在 | 规则 13 |
+| 不许留探针文件（`__*probe*`）；证明规则有效用 `--ref`，不往工作区注入临时文件 | 规则 14 |
+| 测量数字（检查项数、耗时、告警条数）不写进文档与注释，取运行时输出 | 规则 15；gate 每步打印去重计数与实测值 |
+| 编辑后行尾/缩进符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate 第 3 步），失败给修复命令 |
+| 诊断数只认 gate 的「去重后」口径（MSBuild 同一诊断输出两次） | gate 每步统一输出去重计数 |
+| 反馈走三通道单一入口：就地 / 全局 / 阻断，同一消息不得写多处 | 编译器 CS0272（`MainViewModel` 相关 setter 为 private）；`--selftest-m4`。`LibraryViewModel.StatusText` 不受此限 |

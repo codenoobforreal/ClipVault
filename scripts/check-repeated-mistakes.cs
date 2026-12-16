@@ -79,7 +79,7 @@ for (int i = 0; i < args.Length; i++)
 {
     if (args[i] is "-h" or "--help")
     {
-        Console.WriteLine("Repeated-mistake guard rails (9 rules; see the header of scripts/check-repeated-mistakes.cs).");
+        Console.WriteLine("Repeated-mistake guard rails; the numbered rule list is the header comment of scripts/check-repeated-mistakes.cs.");
         Console.WriteLine("  --ref <git-ref>  scan that commit's tree instead of the working tree");
         return 0;
     }

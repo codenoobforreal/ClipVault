@@ -38,7 +38,7 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 
 ## 本仓库专有规则（ClipVault）
 
-- **提交语言**：git 提交主题使用中文；Conventional Commits 的 `type` / `scope` / `: ` 规范保持不变（`feat:`、`fix(app):` 等前缀不翻译），只翻译描述。历史提交同样要求中文。改写历史前先导出 bundle 备份，改写后检查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交；不要推送远端。
+- **提交语言**：git 提交主题使用中文；Conventional Commits 的 `type` / `scope` / `: ` 规范保持不变（`feat:`、`fix(app):` 等前缀不翻译），只翻译描述。历史提交同样要求中文。正文以中文为主，允许英文标识符、路径与代码片段（正文语言不可靠判定，不做检查）。改写历史前先导出 bundle 备份，改写后检查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交；不要推送远端。
 - **中断报告**：长任务被打断或操作者问“进行到哪里了 / 怎么停止了”时，先列出已完成、未完成、下一步，再继续；不要只回“继续”或静默。
 
 提交主题语言已由 `scripts/check-repeated-mistakes.cs` 强制（扫描 HEAD 最近 20 条）。提交正文语言与「先报进度再继续」已评估为不工具化：判据不可靠（正文混排英文标识符、进度是对话行为），修复成本高（改写历史）；两者的替代约定写在 `AGENTS.md` 的「常用命令 · 进度报告」与规则表末尾，不再作为 backlog 悬挂。
