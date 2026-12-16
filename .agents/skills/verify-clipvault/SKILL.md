@@ -59,7 +59,8 @@ python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command> ..
 | `status` | shows recorded PID, liveness, window title |
 | `stop` | terminates only the recorded PID (verifies its image name is `ClipVault.exe`), clears state |
 | `capture [--video <clip>] --out <png> [--settle <s>] [--target dev\|dist] [--root <dir>]` | one-shot: launch + ready + settle (default 2.5 s) + screenshot + stop; robust across tool calls |
-| `pack` | runs `bash scripts/pack.sh` (rebuilds `dist/ClipVault/`), archives output to `.artifacts/verify-clipvault/pack/pack.log`; refuses while a launched instance is running. If it fails instantly with mojibake WSL text, `bash` resolved to the `C:\Windows\system32\bash.exe` stub — prepend the real Git Bash (e.g. `C:\code\Git\bin`) to `PATH` first |
+| `pack` | runs `bash scripts/pack.sh` (rebuilds `dist/ClipVault/`), archives output to `.artifacts/verify-clipvault/pack/pack.log`; refuses while a launched instance is running. Resolves bash via `_resolve_bash`: if `PATH` gives only the `C:\Windows\System32\bash.exe` WSL stub it falls back to Git Bash (from `git` on PATH or `Program Files\Git\bin`) and fails with a clear message when neither works |
+| `bench [--target dev\|dist] [--runs N] [--video <clip>] [--out <json>]` | cold-start + working-set benchmark: N runs per mode (library; plus video mode when `--video` is given), each run on a fresh isolated root under `.artifacts/verify-clipvault/roots/bench-*`, timing to the `library ready:` / `mpv initialized:` log marker then sampling working set/private bytes via `GetProcessMemoryInfo`; prints per-run rows and medians, writes JSON evidence to `.artifacts/verify-clipvault/bench/` |
 | `cleanup` | stops the recorded instance and removes scratch state; keeps all evidence |
 
 Stable handles for the user paths:
@@ -86,6 +87,7 @@ Everything goes under `.artifacts/verify-clipvault/` (git-ignored). Evidence sur
 - **selftest** (`<name>/`): `command.txt`, `report.json` (`Passed`, `Checks[]` name/passed/detail, `Metrics`, `RelevantMpvLogs`), `stdout.txt` (the `[SELFTEST] PASS|FAIL | name | detail` lines), `stderr.txt`, `exitcode.txt`, `clipvault-log.txt` (only log lines appended during this run).
 - **GUI**: `<out>.png` (whole window including title bar and video area) plus `<out>.log.txt` (log lines appended since this launch).
 - **pack**: `.artifacts/verify-clipvault/pack/pack.log` and `pack.exit.txt`.
+- **bench**: `.artifacts/verify-clipvault/bench/bench-<target>-<timestamp>.json` (`summary` medians + per-run `rows`).
 
 Proof standards:
 

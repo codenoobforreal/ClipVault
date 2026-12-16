@@ -1,5 +1,7 @@
 # libmpv：第三方二进制
 
+推荐用 `powershell -ExecutionPolicy Bypass -File scripts/fetch-runtime.ps1` 获取本文件与 `runtime/ffmpeg/` 所需的全部二进制（固定 URL + SHA-256 校验，GitHub 走 gh-proxy 镜像回退，FFmpeg 成套安装）。以下为手工放置说明。
+
 开发运行和 `--selftest` 需要 64 位 `libmpv-2.dll`，client API 为 2.x。该二进制不入库，放到下面的路径：
 
 ```text
