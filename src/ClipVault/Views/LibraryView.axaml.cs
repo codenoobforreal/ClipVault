@@ -15,6 +15,16 @@ public partial class LibraryView : UserControl
     public event Action<LibraryEntry>? EditRequested;
     public event Action<LibraryEntry>? SystemOpenRequested;
 
+    /// <summary>视频选择器接受的扩展名（只读复用，避免每次打开对话框重新分配；MainWindow 同用）。</summary>
+    internal static readonly string[] VideoPatterns =
+    [
+        "*.mp4", "*.mkv", "*.mov", "*.m4v", "*.avi", "*.ts", "*.m2ts", "*.mts",
+        "*.webm", "*.flv", "*.wmv", "*.mpg", "*.mpeg", "*.vob", "*.3gp",
+    ];
+
+    /// <summary>备份包选择器接受的扩展名。</summary>
+    private static readonly string[] BackupPatterns = ["*.mblib"];
+
     /// <summary>媒体库工作台 module：持有视图模型并编排用例。</summary>
     public LibraryWorkspace Workspace { get; }
 
@@ -107,11 +117,7 @@ public partial class LibraryView : UserControl
                 {
                     new FilePickerFileType("视频文件")
                     {
-                        Patterns = new[]
-                        {
-                            "*.mp4", "*.mkv", "*.mov", "*.m4v", "*.avi", "*.ts", "*.m2ts", "*.mts",
-                            "*.webm", "*.flv", "*.wmv", "*.mpg", "*.mpeg", "*.vob", "*.3gp",
-                        },
+                        Patterns = VideoPatterns,
                     },
                     FilePickerFileTypes.All,
                 },
@@ -130,7 +136,7 @@ public partial class LibraryView : UserControl
                 DefaultExtension = "mblib",
                 FileTypeChoices = new[]
                 {
-                    new FilePickerFileType("ClipVault 备份包") { Patterns = new[] { "*.mblib" } },
+                    new FilePickerFileType("ClipVault 备份包") { Patterns = BackupPatterns },
                 },
             });
             return file?.TryGetLocalPath();
@@ -146,7 +152,7 @@ public partial class LibraryView : UserControl
                 AllowMultiple = false,
                 FileTypeFilter = new[]
                 {
-                    new FilePickerFileType("ClipVault 备份包") { Patterns = new[] { "*.mblib" } },
+                    new FilePickerFileType("ClipVault 备份包") { Patterns = BackupPatterns },
                     FilePickerFileTypes.All,
                 },
             });

@@ -7,6 +7,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- clippy 等价档：推荐规则集全部当警告，再由 TreatWarningsAsErrors 升级为错误。
+         All 档实测 791 条（CA2007 ConfigureAwait、CA1303 本地化字符串等）与 Avalonia GUI 冲突，明确不采用。
+         第三方分析器同样不引入：Meziantou.Analyzer 实测新增 1162 条，其中 MA0004(ConfigureAwait)、MA0048(文件名匹配)、
+         MA0006、MA0016、MA0051 合计 1046 条对本项目是反的，必须逐条关掉才能用——那是更多 mute，不是更严格。
+         要改这个决定，须同步改 scripts/check-repeated-mistakes.cs 规则 11 并走评审。 -->
+    <AnalysisMode>Recommended</AnalysisMode>
+    <!-- 依赖审计覆盖传递依赖，漏洞告警同样被 TreatWarningsAsErrors 升级为错误 -->
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <!-- 还原可复现：锁文件入库，验证与打包使用同一组依赖版本 -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <AssemblyName>ClipVault</AssemblyName>
     <RootNamespace>ClipVault</RootNamespace>
     <Version>0.1.0</Version>
@@ -15,6 +25,8 @@
     <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+    <!-- 仅 LibraryImport 生成的 UTF-8 封送代码需要 unsafe；应用代码本身不写 unsafe 块 -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

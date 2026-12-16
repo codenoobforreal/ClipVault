@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using ClipVault.Backup;
@@ -16,6 +17,16 @@ namespace ClipVault.Verification;
 /// </summary>
 internal sealed class BackupVerification
 {
+    // 断言期望值：同一份只读数组在本次 selftest 内复用，避免每次比较重新分配（CA1861）。
+    private static readonly string[] SourceActorsA = ["演员甲", "演员乙"];
+    private static readonly string[] SourceDirectorsA = ["导演甲"];
+    private static readonly string[] SourceCategoriesA = ["测试", "备份"];
+    private static readonly string[] MergedActorsA = ["演员甲", "本地演员", "演员乙"];
+    private static readonly string[] MergedDirectorsA = ["导演甲"];
+    private static readonly string[] MergedCategoriesA = ["本地类别", "测试", "备份"];
+    private static readonly string[] MergedActorsB = ["本地演员B", "演员乙"];
+    private static readonly string[] MergedCategoriesB = ["本地分类B", "备份", "1080p"];
+
     private readonly MediaTools _tools;
     public BackupVerification(MediaTools tools) => _tools = tools;
 
@@ -81,9 +92,9 @@ internal sealed class BackupVerification
                     && DateTimeOffset.TryParse(archive.Manifest.ExportedAt, out _);
                 var libA = archive.Library.Entries.FirstOrDefault(e => e.Code == "A-4K-001");
                 var libB = archive.Library.Entries.FirstOrDefault(e => e.Code == "B-1080-002");
-                bool libOk = libA != null && libA.Fingerprint == fpA && libA.Actors.SequenceEqual(new[] { "演员甲", "演员乙" })
-                    && libA.Directors.SequenceEqual(new[] { "导演甲" })
-                    && libA.Categories.SequenceEqual(new[] { "测试", "备份" })
+                bool libOk = libA != null && libA.Fingerprint == fpA && libA.Actors.SequenceEqual(SourceActorsA)
+                    && libA.Directors.SequenceEqual(SourceDirectorsA)
+                    && libA.Categories.SequenceEqual(SourceCategoriesA)
                     && libA.Width == 3840 && libA.Height == 2160
                     && libB != null && libB.Fingerprint == fpB && libB.Width == 1920 && libB.FileSize == 24000
                     && archive.Library.People.Count == 4 && archive.Library.Categories.Count == 3;
@@ -113,9 +124,9 @@ internal sealed class BackupVerification
             string Signature(LibraryEntry e) =>
                 string.Join("|",
                     e.Code, e.Title, e.DurationSeconds.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-                    e.Width.ToString(), e.Height.ToString(), e.Fps.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-                    e.VideoCodec, e.VideoProfile, e.PixelFormat, e.AudioCodec, e.AudioSampleRate.ToString(), e.AudioChannels.ToString(),
-                    e.BitRate.ToString(), e.FileSize.ToString(), e.Container, e.FilePath, e.Fingerprint,
+                    e.Width.ToString(CultureInfo.InvariantCulture), e.Height.ToString(CultureInfo.InvariantCulture), e.Fps.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                    e.VideoCodec, e.VideoProfile, e.PixelFormat, e.AudioCodec, e.AudioSampleRate.ToString(CultureInfo.InvariantCulture), e.AudioChannels.ToString(CultureInfo.InvariantCulture),
+                    e.BitRate.ToString(CultureInfo.InvariantCulture), e.FileSize.ToString(CultureInfo.InvariantCulture), e.Container, e.FilePath, e.Fingerprint,
                     string.Join(",", e.Actors), string.Join(",", e.Directors), string.Join(",", e.Categories),
                     e.CreatedAt, e.UpdatedAt);
             bool sameEntries = srcEntries.Count == dstEntries.Count && srcEntries.Count == 2
@@ -175,12 +186,12 @@ internal sealed class BackupVerification
             var mergedB = mergeStore.GetById(localBIngest.EntryId)!;
             bool mergeOk = sumMerge.Created == 0 && sumMerge.Merged == 2 && mergeStore.CountEntries() == 3
                 && mergedA.Title == "本地标题 A" && mergedA.Code == "A-4K-001"
-                && mergedA.Actors.SequenceEqual(new[] { "演员甲", "本地演员", "演员乙" })
-                && mergedA.Directors.SequenceEqual(new[] { "导演甲" })
-                && mergedA.Categories.SequenceEqual(new[] { "本地类别", "测试", "备份" })
+                && mergedA.Actors.SequenceEqual(MergedActorsA)
+                && mergedA.Directors.SequenceEqual(MergedDirectorsA)
+                && mergedA.Categories.SequenceEqual(MergedCategoriesA)
                 && mergedB.Code == "B-1080-002" && mergedB.Title == "备份条目 B"
-                && mergedB.Actors.SequenceEqual(new[] { "本地演员B", "演员乙" })
-                && mergedB.Categories.SequenceEqual(new[] { "本地分类B", "备份", "1080p" })
+                && mergedB.Actors.SequenceEqual(MergedActorsB)
+                && mergedB.Categories.SequenceEqual(MergedCategoriesB)
                 && mergeStore.GetById(keepIngest.EntryId)!.Title == "保留条目"
                 && mergeStore.Search(new EntryQuery { Keyword = "本地演员" }).TotalCount == 2
                 && mergeStore.Search(new EntryQuery { Category = "本地类别" }).TotalCount == 1

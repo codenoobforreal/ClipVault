@@ -134,11 +134,11 @@ public sealed class EditPlan
         string ffprobePath,
         string outputPath,
         IProgress<EditProgress>? progress = null,
-        CancellationToken ct = default,
-        IMediaProcess? process = null)
+        IMediaProcess? process = null,
+        CancellationToken ct = default)
     {
         EnsureExportable();
-        return await EditService.ExportSegmentsAsync(ffmpegPath, ffprobePath, Snapshot(), outputPath, progress, ct, process)
+        return await EditService.ExportSegmentsAsync(ffmpegPath, ffprobePath, Snapshot(), outputPath, progress, process, ct)
             .ConfigureAwait(false);
     }
 }

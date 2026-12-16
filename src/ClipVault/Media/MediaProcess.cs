@@ -86,7 +86,7 @@ public sealed class SystemMediaProcess : IMediaProcess
             throw new InvalidOperationException($"无法启动 {tool} 进程：{ex.Message}", ex);
         }
 
-        var stderrTask = proc.StandardError.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
         using var reg = ct.Register(() =>
         {
             try
@@ -109,7 +109,7 @@ public sealed class SystemMediaProcess : IMediaProcess
                 double lastReported = -1;
                 var buffer = new StringBuilder();
                 string? line;
-                while ((line = await proc.StandardOutput.ReadLineAsync().ConfigureAwait(false)) != null)
+                while ((line = await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)) != null)
                 {
                     buffer.AppendLine(line);
                     if (TryParseOutTimeUs(line, out var us) && us >= 0)
@@ -142,7 +142,7 @@ public sealed class SystemMediaProcess : IMediaProcess
             }
             else
             {
-                stdout = await proc.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
+                stdout = await proc.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
             }
 
             await proc.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);

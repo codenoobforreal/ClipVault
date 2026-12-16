@@ -268,7 +268,7 @@ public sealed class LibraryWorkspace
         }
     }
 
-    private async Task<RelocationResult> RunRelocationAsync(IReadOnlyList<string>? dirs, IReadOnlyCollection<long>? only, string label)
+    private async Task<RelocationResult> RunRelocationAsync(string[]? dirs, IReadOnlyCollection<long>? only, string label)
     {
         if (_store == null) return new RelocationResult();
         var store = _store;
@@ -312,7 +312,7 @@ public sealed class LibraryWorkspace
         if (hit != null)
             _vm.DetailMessage = $"已重定位：{hit.OldPath} → {hit.NewPath}";
         else if (only != null)
-            _vm.DetailMessage = "未找到匹配的内容指纹：" + (dirs?.FirstOrDefault() ?? "历史媒体目录");
+            _vm.DetailMessage = "未找到匹配的内容指纹：" + (dirs is { Length: > 0 } ? dirs[0] : "历史媒体目录");
         else
             _vm.DetailMessage = "";
         return result;

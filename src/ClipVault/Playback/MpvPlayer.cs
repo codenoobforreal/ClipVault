@@ -369,26 +369,26 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
                 break;
 
             case "hwdec-current":
-            {
-                var s = ReadStringProp(prop);
-                if (s != HwdecCurrent)
                 {
-                    HwdecCurrent = s;
-                    HwdecChanged?.Invoke(s);
+                    var s = ReadStringProp(prop);
+                    if (s != HwdecCurrent)
+                    {
+                        HwdecCurrent = s;
+                        HwdecChanged?.Invoke(s);
+                    }
+                    break;
                 }
-                break;
-            }
 
             case "video-codec":
-            {
-                var s = ReadStringProp(prop);
-                if (s != VideoCodec)
                 {
-                    VideoCodec = s;
-                    VideoCodecChanged?.Invoke(s);
+                    var s = ReadStringProp(prop);
+                    if (s != VideoCodec)
+                    {
+                        VideoCodec = s;
+                        VideoCodecChanged?.Invoke(s);
+                    }
+                    break;
                 }
-                break;
-            }
 
             case "dwidth":
                 if (prop.Format == MpvNative.MPV_FORMAT_INT64 && prop.Data != IntPtr.Zero)

@@ -64,14 +64,14 @@ public sealed class ClipTechInfo
 public static class ClipProbe
 {
     public static async Task<ClipTechInfo> ProbeAsync(
-        string ffprobePath, string file, CancellationToken ct = default, IMediaProcess? process = null)
+        string ffprobePath, string file, IMediaProcess? process = null, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(ffprobePath) || !File.Exists(ffprobePath))
             throw new InvalidOperationException("未找到 ffprobe.exe");
         if (!File.Exists(file))
             throw new FileNotFoundException("视频文件不存在", file);
 
-        var snapshot = await FfprobeProbe.ProbeAsync(ffprobePath, file, ct, process).ConfigureAwait(false);
+        var snapshot = await FfprobeProbe.ProbeAsync(ffprobePath, file, process, ct).ConfigureAwait(false);
         return ToClipTechInfo(file, snapshot);
     }
 

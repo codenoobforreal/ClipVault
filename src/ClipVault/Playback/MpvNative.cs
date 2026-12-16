@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace ClipVault.Playback;
 
 /// <summary>libmpv 最小 P/Invoke 封装（client.h，API 2.x）。</summary>
-internal static class MpvNative
+internal static partial class MpvNative
 {
     private const string Lib = "libmpv-2.dll";
     private static bool _resolverSet;
@@ -106,14 +106,14 @@ internal static class MpvNative
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern void mpv_terminate_destroy(IntPtr ctx);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    public static extern int mpv_set_option_string(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
+    [LibraryImport(Lib, EntryPoint = "mpv_set_option_string", StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int mpv_set_option_string(IntPtr ctx, string name, string data);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    public static extern int mpv_set_property_string(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
+    [LibraryImport(Lib, EntryPoint = "mpv_set_property_string", StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int mpv_set_property_string(IntPtr ctx, string name, string data);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mpv_get_property", ExactSpelling = true)]
-    public static extern int mpv_get_property_stringptr(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, ref IntPtr data);
+    [LibraryImport(Lib, EntryPoint = "mpv_get_property", StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int mpv_get_property_stringptr(IntPtr ctx, string name, int format, ref IntPtr data);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern void mpv_free(IntPtr data);
@@ -121,11 +121,11 @@ internal static class MpvNative
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern int mpv_command_async(IntPtr ctx, ulong replyUserData, IntPtr args);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    public static extern int mpv_observe_property(IntPtr ctx, ulong replyUserData, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format);
+    [LibraryImport(Lib, EntryPoint = "mpv_observe_property", StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int mpv_observe_property(IntPtr ctx, ulong replyUserData, string name, int format);
 
-    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    public static extern int mpv_request_log_messages(IntPtr ctx, [MarshalAs(UnmanagedType.LPUTF8Str)] string minLevel);
+    [LibraryImport(Lib, EntryPoint = "mpv_request_log_messages", StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int mpv_request_log_messages(IntPtr ctx, string minLevel);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern IntPtr mpv_wait_event(IntPtr ctx, double timeout);

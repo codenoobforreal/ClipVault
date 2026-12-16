@@ -174,7 +174,7 @@ public sealed class LibraryIntake
             return new IngestFileOutcome { Path = filePath, Error = "未找到 ffprobe.exe，无法重新探测" };
         try
         {
-            var info = await MediaProbe.ProbeAsync(_ffprobePath, filePath, ct, _process).ConfigureAwait(false);
+            var info = await MediaProbe.ProbeAsync(_ffprobePath, filePath, _process, ct).ConfigureAwait(false);
             string fp = await Task.Run(() => Fingerprint.ComputeQuick(filePath), ct).ConfigureAwait(false);
             await Task.Run(() => _store.UpdateTechnical(entryId, filePath, info, fp), ct).ConfigureAwait(false);
             return new IngestFileOutcome
@@ -201,7 +201,7 @@ public sealed class LibraryIntake
         }
         try
         {
-            return await MediaProbe.ProbeAsync(_ffprobePath, slot.Path, ct, _process).ConfigureAwait(false);
+            return await MediaProbe.ProbeAsync(_ffprobePath, slot.Path, _process, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

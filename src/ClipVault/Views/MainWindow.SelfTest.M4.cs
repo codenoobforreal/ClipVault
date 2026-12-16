@@ -75,9 +75,10 @@ public partial class MainWindow
             bool kfOk = kfs.Count >= 6 && kfs[0] <= 0.01 && kfs.Any(k => Math.Abs(k - 2.0) < 0.01)
                         && kfs.Any(k => Math.Abs(k - 10.0) < 0.01);
             double startVal = 0, endVal = 0;
-            TryParseSeconds(_vm.EditStartText, out startVal);
-            TryParseSeconds(_vm.EditEndText, out endVal);
-            bool defaultsOk = Math.Abs(startVal - kfs.FirstOrDefault()) < 0.002
+            bool startParsed = TryParseSeconds(_vm.EditStartText, out startVal);
+            bool endParsed = TryParseSeconds(_vm.EditEndText, out endVal);
+            bool defaultsOk = startParsed && endParsed
+                              && Math.Abs(startVal - (kfs.Count > 0 ? kfs[0] : 0)) < 0.002
                               && Math.Abs(endVal - sourceDuration) < 0.002
                               && _vm.Segments.Count == 0 && Timeline.Segments != null && Timeline.Segments!.Count == 0;
             report.AddCheck("进入剪辑台：面板/关键帧列表/默认裁剪点", panelOk && kfOk && defaultsOk,

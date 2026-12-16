@@ -22,6 +22,9 @@ public partial class MainWindow
     private Bitmap? _stripBitmap;
     private int _editGeneration;
 
+    /// <summary>剪辑导出的 MP4 保存对话框扩展名（只读复用）。</summary>
+    private static readonly string[] Mp4Patterns = ["*.mp4"];
+
     /// <summary>自测可替换剪辑导出路径选择器来源；生产为空时使用 Avalonia 原生保存文件选择器。</summary>
     private Func<Task<string?>>? EditExportPathOverride { get; set; }
 
@@ -160,7 +163,7 @@ public partial class MainWindow
         try
         {
             string stripPath = await Task.Run(
-                () => ThumbnailService.EnsureStripAsync(_tools.FfmpegPath, originalPath, fp, dur, ct), ct);
+                () => ThumbnailService.EnsureStripAsync(_tools.FfmpegPath, originalPath, fp, dur, ct: ct), ct);
             if (ct.IsCancellationRequested || !_edit.IsEditing || gen != _editGeneration) return;
             var bmp = new Bitmap(stripPath);
             if (gen != _editGeneration || !_edit.IsEditing)
@@ -264,7 +267,7 @@ public partial class MainWindow
                 DefaultExtension = "mp4",
                 FileTypeChoices = new[]
                 {
-                    new FilePickerFileType("MP4 视频") { Patterns = new[] { "*.mp4" } },
+                    new FilePickerFileType("MP4 视频") { Patterns = Mp4Patterns },
                 },
             });
             return file?.TryGetLocalPath();

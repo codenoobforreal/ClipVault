@@ -222,7 +222,7 @@ internal sealed class ProbeSnapshot
 internal static class FfprobeProbe
 {
     public static async Task<ProbeSnapshot> ProbeAsync(
-        string ffprobePath, string file, CancellationToken ct = default, IMediaProcess? process = null)
+        string ffprobePath, string file, IMediaProcess? process = null, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(ffprobePath) || !File.Exists(ffprobePath))
             throw new InvalidOperationException("未找到 ffprobe.exe");

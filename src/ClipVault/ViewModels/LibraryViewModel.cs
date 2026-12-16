@@ -363,7 +363,7 @@ public sealed class LibraryViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(iso)) return "";
         if (DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
-            return dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+            return dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture);
         return iso;
     }
 }

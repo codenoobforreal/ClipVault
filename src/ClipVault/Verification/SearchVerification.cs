@@ -14,6 +14,12 @@ namespace ClipVault.Verification;
 /// </summary>
 internal sealed class SearchVerification
 {
+    // 断言期望值与录入输入：同一份只读数组在本次 selftest 内复用（CA1861）。
+    private static readonly string[] EntryAActors = ["演员甲", "演员乙"];
+    private static readonly string[] EntryCCategories = ["自测", "720p"];
+    private static readonly string[] UpdatedActors = ["演员甲"];
+    private static readonly string[] UpdatedDirectors = ["导演甲"];
+
     private readonly MediaTools _tools;
     public SearchVerification(MediaTools tools) => _tools = tools;
 
@@ -87,8 +93,8 @@ internal sealed class SearchVerification
             File.Delete(Path.Combine(videosDir, "d.mp4"));
             store.RefreshFileStatuses();
             long totalAll = store.CountEntries();
-            bool seedOk = totalAll == 4 && entryA.Actors.SequenceEqual(new[] { "演员甲", "演员乙" })
-                && entryC.Categories.SequenceEqual(new[] { "自测", "720p" })
+            bool seedOk = totalAll == 4 && entryA.Actors.SequenceEqual(EntryAActors)
+                && entryC.Categories.SequenceEqual(EntryCCategories)
                 && store.GetById(dId)!.IsOnline == false;
             report.AddCheck("M2 搜索测试数据入库（4 条条目 + 元数据，1 条丢失）", seedOk,
                 $"条目总数={totalAll}，A={entryA.Code}({entryA.Actors.Count} 演员)，C 类别=[{string.Join(",", entryC.Categories)}]，D 文件状态={store.GetById(dId)!.StatusText}");
@@ -198,7 +204,7 @@ internal sealed class SearchVerification
                 $"第1页 {page1.Entries.Count} 条 HasMore={page1.HasMore}；第2页 {page2.Entries.Count} 条 HasMore={page2.HasMore}；总 {page1.TotalCount}（在线 {page1.OnlineCount}，丢失 {page1.MissingCount}）");
 
             // ---------- 13. 元数据更新后 FTS 同步 ----------
-            store.UpdateMetadata(cId, "C-720-003", "Zulu 720 H264", new[] { "演员甲" }, new[] { "导演甲" }, new[] { "自测", "720p" });
+            store.UpdateMetadata(cId, "C-720-003", "Zulu 720 H264", UpdatedActors, UpdatedDirectors, EntryCCategories);
             var sZulu = store.Search(new EntryQuery { Keyword = "Zulu" });
             var sCharlie = store.Search(new EntryQuery { Keyword = "Charlie" });
             bool ftsSyncOk = sZulu.TotalCount == 1 && sZulu.Entries[0].Id == cId && sCharlie.TotalCount == 0;
@@ -234,7 +240,7 @@ internal sealed class SearchVerification
             vm.SelectedAudioCodec = vm.AudioCodecOptions.First(o => o.Key == "");
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "");
             bool emptyApplied = ws.ApplyFilter();
-            bool emptyOk = emptyApplied && vm.Entries.Count == 0 && vm.HasNoSelection && vm.EmptyHintText.StartsWith("没有匹配");
+            bool emptyOk = emptyApplied && vm.Entries.Count == 0 && vm.HasNoSelection && vm.EmptyHintText.StartsWith("没有匹配", StringComparison.Ordinal);
 
             vm.FilterKeyword = "";
             vm.FilterMinDuration = "abc";
