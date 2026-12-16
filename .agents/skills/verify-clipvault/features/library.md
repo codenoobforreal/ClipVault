@@ -24,7 +24,7 @@ ClipVault keeps entries in `data/library.db` (SQLite, WAL, FTS5) under the writa
 
 Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c Debug`), one test clip exists, no other `ClipVault.exe` is running, interactive desktop available.
 
-- **Library self-test (23 checks, isolated temporary DB):**
+- **Library self-test (isolated temporary DB):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m1-library-h264 --scenario library --root .artifacts/verify-clipvault/roots/m1-verify
   ```

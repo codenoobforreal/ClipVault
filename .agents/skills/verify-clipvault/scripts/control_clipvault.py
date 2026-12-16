@@ -49,6 +49,21 @@ TEST_CLIPS = {
     "testdata/clip_4k_hevc10.mp4": {"width": 3840, "height": 2160, "codec": "hevc", "duration": 8.0},
 }
 
+# Expected check count per --scenario (measured 2026-12-16, all scenarios PASS).
+# The helper fails a run whose report count differs, so docs never have to restate
+# these numbers — a truncated or silently-extended scenario cannot pass unnoticed.
+EXPECTED_CHECKS = {
+    "default": 20,
+    "proxy-failure": 6,
+    "library": 23,
+    "m2": 22,
+    "m3": 11,
+    "m4": 18,
+    "m5": 11,
+    "media": 15,
+    "eof": 6,
+}
+
 if os.name != "nt":
     print("FAIL: control-clipvault only supports Windows (ClipVault M0 is a Windows desktop app)", file=sys.stderr)
     raise SystemExit(2)
@@ -730,6 +745,13 @@ def cmd_selftest(args: argparse.Namespace) -> int:
             (outdir / "parse-error.txt").write_text(str(exc), encoding="utf-8")
     else:
         print("FAIL: selftest did not write a report (see stdout.txt / stderr.txt)")
+
+    expected = EXPECTED_CHECKS.get(args.scenario)
+    if report.is_file() and expected is not None and len(checks) != expected:
+        print(f"selftest: FAIL expected {expected} checks for scenario '{args.scenario}', report has {len(checks)}; "
+              f"update EXPECTED_CHECKS in control_clipvault.py if the scenario legitimately changed")
+        print(f"selftest: FAIL evidence={rel(outdir)}/")
+        return 1
 
     for c in checks:
         print(f"  [{'PASS' if c.get('Passed') else 'FAIL'}] {c.get('Name')} | {c.get('Detail')}")

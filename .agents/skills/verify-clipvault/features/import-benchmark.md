@@ -22,7 +22,7 @@ M5 covers the Windows-only remainder of the milestone: the green packaged direct
 
 Preconditions: build target or packaged `dist/ClipVault`, test clips exist, no other `ClipVault.exe` running, interactive desktop.
 
-- **M5 benchmark self-test (11 checks, dev):**
+- **M5 benchmark self-test (dev):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m5-benchmark-dev --scenario m5 --root .artifacts/verify-clipvault/roots/m5-verify
   ```

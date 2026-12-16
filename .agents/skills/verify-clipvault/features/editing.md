@@ -28,7 +28,7 @@ The edit desk reuses the embedded libmpv player and proxy quality selector. Ente
 
 Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.exe` running (the test launches and kills its own mpv), interactive desktop.
 
-- **M4 self-test (18 checks, isolated temp DB/dirs/fixtures):**
+- **M4 self-test (isolated temp DB/dirs/fixtures):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m4-edit-desk --scenario m4 --root .artifacts/verify-clipvault/roots/m4-verify
   ```

@@ -21,7 +21,7 @@ ClipVault exports the media library as a single `.mblib` zip containing `manifes
 
 Preconditions: build target, test clip exists, no other `ClipVault.exe` running, interactive desktop.
 
-- **M3 self-test (11 checks, isolated temporary DBs/dirs):**
+- **M3 self-test (isolated temporary DBs/dirs):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m3-backup-restore --scenario m3 --root .artifacts/verify-clipvault/roots/m3-verify
   ```

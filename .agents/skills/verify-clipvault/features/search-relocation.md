@@ -22,7 +22,7 @@ The media library combines full-text keyword search with structured filters (cod
 
 Preconditions: build target, test clip exists, no other `ClipVault.exe` running, interactive desktop.
 
-- **M2 self-test (22 checks, isolated temporary DB and dirs):**
+- **M2 self-test (isolated temporary DB and dirs):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m2-search-reloc --scenario m2 --root .artifacts/verify-clipvault/roots/m2-verify
   ```

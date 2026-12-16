@@ -24,7 +24,7 @@ This is an internal module checked through the app's selftest entry; users see i
 
 Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c Debug`), test clips exist, no other `ClipVault.exe` running, interactive desktop, FFmpeg/FFprobe resolvable for the three real-adapter checks.
 
-- **Dev media selftest (15 checks):**
+- **Dev media selftest:**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name media-process-dev --root .artifacts/verify-clipvault/roots/media-dev --scenario media
   ```

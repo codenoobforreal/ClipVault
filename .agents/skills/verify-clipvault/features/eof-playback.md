@@ -19,7 +19,7 @@ ClipVault's embedded libmpv uses `keep-open=yes` and `keep-open-pause=yes`, so p
 
 Preconditions: build target, test clip exists, no other `ClipVault.exe` running, interactive desktop.
 
-- **EOF self-test (6 checks, isolated root):**
+- **EOF self-test (isolated root):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name eof-selftest-dev --scenario eof --root .artifacts/verify-clipvault/roots/eof-verify
   ```
