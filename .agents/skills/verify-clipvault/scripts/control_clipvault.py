@@ -87,7 +87,7 @@ class Target:
     def __init__(self, name: str, root_override: str | None = None):
         self.name = name
         if name == "dev":
-            self.exe = REPO / "src" / "ClipVault" / "bin" / "Debug" / "net10.0" / "ClipVault.exe"
+            self.exe = REPO / "src" / "ClipVault" / "bin" / "Debug" / "net11.0" / "ClipVault.exe"
         elif name == "dist":
             self.exe = REPO / "dist" / "ClipVault" / "ClipVault.exe"
         else:

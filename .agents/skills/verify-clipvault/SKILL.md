@@ -1,6 +1,6 @@
 ---
 name: verify-clipvault
-description: Drive and prove ClipVault, a Windows desktop GUI app (Avalonia 11 + libmpv + FFmpeg CLI) that opens videos, plays 4K originals in-app with hardware decoding, seeks by clicking or dragging a timeline, handles playback shortcuts, and generates 1080p, 720p, or 480p proxies on demand with failure fallback. Use when asked to verify playback, controls, timeline seek, proxy or quality switching, or the green packaged build. Launch the real app, run the built-in --selftest entry, capture window evidence, and inspect reports.
+description: Drive and prove ClipVault, a Windows desktop GUI app (Avalonia 12 + libmpv + FFmpeg CLI) that opens videos, plays 4K originals in-app with hardware decoding, seeks by clicking or dragging a timeline, handles playback shortcuts, and generates 1080p, 720p, or 480p proxies on demand with failure fallback. Use when asked to verify playback, controls, timeline seek, proxy or quality switching, or the green packaged build. Launch the real app, run the built-in --selftest entry, capture window evidence, and inspect reports.
 ---
 
 # Verify ClipVault (M0)
@@ -22,7 +22,7 @@ Run everything from the repository root.
   ```
   dotnet build src/ClipVault/ClipVault.csproj -c Debug
   ```
-  Exe: `src/ClipVault/bin/Debug/net10.0/ClipVault.exe`. Bundle root resolves upward to the repo root because `runtime/libmpv/` lives there; by default its writable root is also the repo root (`data/`, `proxies/`, `config.json`).
+  Exe: `src/ClipVault/bin/Debug/net11.0/ClipVault.exe`. Bundle root resolves upward to the repo root because `runtime/libmpv/` lives there; by default its writable root is also the repo root (`data/`, `proxies/`, `config.json`).
 - **Packaged target** (`--target dist`): `dist/ClipVault/ClipVault.exe` (self-contained green directory). Bundle root is `dist/ClipVault/`; tools come from `dist/ClipVault/runtime/`. Rebuild with `bash scripts/pack.sh` or the helper's `pack` command.
 - **Isolated writable root** (`--root <dir>` on doctor/selftest/capture/launch): the helper sets `CLIPVAULT_ROOT=<dir>` for the app and uses that dir for `config.json`, `data/clipvault.log`, and `proxies/`. Tools still resolve from the target's bundle root (`AppPaths.BundleRoot`). Use `--root .artifacts/verify-clipvault/roots/<label>` for fresh-profile runs, parallel-safe data, and proof that launch works from an empty data dir. Without `--root`, dev and dist share nothing with each other but concurrent runs of the same target would collide, so the helper still refuses to double-drive.
 - **Ready means usable:**
