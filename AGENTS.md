@@ -38,7 +38,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 | 阶段 | 谁 | 机制 |
 |---|---|---|
 | 分支、提交、本地门禁 | agent | hook + `gate --fast`，全程离线可用 |
-| 推分支、开 PR、等检查、修红 | agent | PR 上跑 `gate --ci`；开 PR 后立刻启用 auto-merge（`gh pr merge --auto --squash`）；同一 PR 连续 3 次修不好就停手写报告 |
+| 推分支、开 PR、等检查、修红 | agent | PR 上跑 `gate --ci`；开 PR 后立刻启用 auto-merge（见下条命令）；同一 PR 连续 3 次修不好就停手写报告 |
 | 审 diff、批准、合并 | **人类** | `main` 保护：Require PR + 1 approval + required check `gate` + 线性历史 + 禁 force/删除；`dismiss stale approvals` 开启 |
 | 拉回 main、打 tag、触发构建 | agent | tag 由 App 经 API 创建（deploy key 建 tag 会把触发者记成仓库所有者，撞上 prevent_self_review）；`build` 自动跑 |
 | 批准发布 | **人类** | `environment: release` 的 required reviewers，未批准就停在等待 |
@@ -52,6 +52,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - 单仓 deploy key 仍保留，但只当「只读/应急」用：它无权改 `.github/workflows/`，正常写入走 App。
 - 改 `.github/workflows/` 只能走 API：deploy key 没有 workflow 权限，HTTPS git 不可用时也没法 `git push`，流程是「建分支 ref → PUT contents → 开 PR」。不要为了改 workflow 去放宽凭据。
 - tag 一律由 App 经 API 创建：`gh api -X POST repos/<owner>/<repo>/git/refs -f ref=refs/tags/vX.Y.Z -f sha=<commit>`，用 `scripts/gh-app-token.cs -- --with-gh` 代执行。这样触发者是 bot，人类才能在 `prevent_self_review=true` 下批准发布。
+- 开 PR 后立刻启用 auto-merge，人类只需点一次 Approve：`gh pr merge <n> --auto --squash` 实测会静默不生效（退出码 0、无输出、`auto_merge` 仍为 `null`），改用 GraphQL：`gh api graphql -f query='mutation($id:ID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:SQUASH}){pullRequest{number autoMergeRequest{enabledAt}}}}' -f id=<PR node_id>`。启用后用 `gh api repos/<owner>/<repo>/pulls/<n> --jq .auto_merge` 核对，`method` 为 `SQUASH` 才算成功。
 - Release 的 `publish` 不 checkout 仓库，`gh release create` 必须带 `-R <owner>/<repo>`，否则报 `fatal: not a git repository`。附件名固定为 `ClipVault-v<tag>-win-x64.zip`。
 - 断网或 GitHub 不可用：hook 与 gate 全离线，`gate --full` 是唯一权威；PR 排队等网络恢复即可。
 - 启用 hook（每台机器一次）：`git config core.hooksPath .githooks`；漏了规则 16 直接报错，不会静默。
