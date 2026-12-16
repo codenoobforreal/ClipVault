@@ -19,7 +19,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Driving conventions
 
 - Start every recipe from the baseline state above unless its preconditions say otherwise.
-- Use the helper for all scripted behavior. `selftest` drives the app's built-in `--selftest` entry (default 20 checks, `--scenario proxy-failure` 6 checks, `--proxy-height` 480, 720, or 1080 for the tier run). `capture` opens the GUI with an optional startup video and captures the whole window with `PrintWindow`. Neither moves the cursor, steals focus, or sends OS-level synthetic keyboard or mouse input.
+- Use the helper for all scripted behavior. `selftest` drives the app's built-in `--selftest` entry (`--proxy-height` 480, 720, or 1080 selects the tier run; scenario check counts are in `../SKILL.md`). `capture` opens the GUI with an optional startup video and captures the whole window with `PrintWindow`. Neither moves the cursor, steals focus, or sends OS-level synthetic keyboard or mouse input.
 - Type every command literally, with the exact clip paths, names, and flags shown in the recipe.
 - A `selftest` proof requires exit code 0 **and** `report.json` with `Passed: true`. The helper prints each check as `[PASS]`/`[FAIL]` and forces a non-zero exit if either is missing.
 - For GUI proofs, use `capture ... --out <png>` (one-shot) or `launch` + `screenshot --out <png>` + `stop`. Name the PNG after the feature and state being proven.

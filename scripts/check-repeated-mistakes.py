@@ -25,6 +25,8 @@ Checks (each error names the fix to use):
      that exists in the directory — no missing DLL, no stray DLL from another library
      series. A partially replaced directory (e.g. 6.x DLLs next to an 8.x exe) breaks the
      dev build and pack.sh while git stays green, because these binaries are not tracked.
+  9. No #pragma warning disable in src/: TreatWarningsAsErrors is on in ClipVault.csproj,
+     so a suppressed warning is a missed migration. Migrate the obsolete API instead.
 
 Usage:
   python scripts/check-repeated-mistakes.py                 # working tree
@@ -78,6 +80,9 @@ CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 FFMPEG_RUNTIME_DIR = "runtime/ffmpeg"
 FFMPEG_RUNTIME_EXES = ("ffmpeg.exe", "ffprobe.exe")
 FFMPEG_DLL_RE = re.compile(r"^(avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)-\d+\.dll$")
+
+# rule 9: TreatWarningsAsErrors is the policy — a suppressed warning is a missed migration
+PRAGMA_RE = re.compile(r"#pragma\s+warning\s+(?:disable|restore)\b")
 
 
 def code_only(line: str) -> str:
@@ -342,6 +347,23 @@ def check_ffmpeg_runtime() -> list[str]:
     return errors
 
 
+def check_warning_pragmas(ref: str | None) -> list[str]:
+    """Rule 9: no #pragma warning disable/restore in src/ — TreatWarningsAsErrors is the
+    migration policy, so a suppressed warning means an obsolete API was hidden, not fixed."""
+    errors: list[str] = []
+    for rel, text in sources(ref):
+        for lineno, line in enumerate(text.splitlines(), 1):
+            m = PRAGMA_RE.search(line)
+            if m:
+                errors.append(
+                    f"{rel}:{lineno}: '{m.group(0)}' suppresses a warning; "
+                    f"TreatWarningsAsErrors is on in {CSPROJ} — migrate the obsolete API instead "
+                    f"(e.g. e.Data->e.DataTransfer, Watermark->PlaceholderText), "
+                    f"never #pragma warning disable"
+                )
+    return errors
+
+
 def check(ref: str | None) -> list[str]:
     errors: list[str] = []
     owner_seen = False
@@ -382,6 +404,7 @@ def check(ref: str | None) -> list[str]:
     errors.extend(check_commits())
     errors.extend(check_colors(ref))
     errors.extend(check_app_resources(ref))
+    errors.extend(check_warning_pragmas(ref))
     if ref is None:
         errors.extend(check_ffmpeg_runtime())
     return errors
@@ -400,7 +423,7 @@ def main() -> int:
         if len(errors) > 60:
             print(f"  ... and {len(errors) - 60} more")
         return 1
-    print(f"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, and ffmpeg-runtime rules intact")
+    print(f"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, and ffmpeg-runtime rules intact")
     return 0
 
 
