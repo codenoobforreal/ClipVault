@@ -51,7 +51,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 4. `dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 5. `dotnet run scripts/pack-zip.cs` → `dist/ClipVault-vX.Y.Z.zip`（用户视角发布包；版本取当前 HEAD 上的 tag，HEAD 无 tag 会报错，只留最新一个）。
 6. 备份推送：`git push origin main` 与 `git push origin vX.Y.Z`。
-7. 清理冗余：删除 `dist/` 下旧版本产物与 `.artifacts/` 临时文件（zip 只保留最新的一个）。
+7. 清理冗余：`dist/` 下 zip 只保留最新一个；`.artifacts/verify-clipvault/` 只删体积实验副本（`size-experiments/`、`size-baseline/`、`portable-copy-m5/`、`size-final-copy/`、`size-final-ff71-copy/` 等），保留场景取证目录与截图/日志（小文件，bug 复盘与里程碑追溯用）。实验副本可达数 GB 且结论已固化在报告，不要一刀切删整个 `.artifacts/`。
 
 ## Agent skills
 
