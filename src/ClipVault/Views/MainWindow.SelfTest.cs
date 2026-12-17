@@ -105,7 +105,7 @@ public partial class MainWindow
             if (!loaded) throw new InvalidOperationException("原片加载超时");
 
             await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 3000);
-            await Task.Delay(700);
+            await WaitUntilAsync(() => !player.IsPaused && player.Position > 0.05, 3000, 25);
 
             // ---------- 2. 播放推进 ----------
             double p1 = player.Position;
@@ -383,7 +383,7 @@ public partial class MainWindow
                 double posBack = player.Position;
                 bool pausedBack = player.IsPaused;
                 double r1 = player.Position;
-                await Task.Delay(800);
+                bool backAdvancing = await WaitUntilAsync(() => player.Position > r1 + 0.2, 3000, 25);
                 double r2 = player.Position;
                 await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 1500);
                 string hwBack = player.HwdecCurrent;
@@ -394,7 +394,7 @@ public partial class MainWindow
                 report.Metrics["back_render_size"] = $"{player.VideoWidth}x{player.VideoHeight}";
                 bool backPosOk = Math.Abs(posBack - beforeBack) <= 1.2;
                 report.AddCheck("播放中切回原片：保持位置与播放状态",
-                    !wasPaused && !pausedBack && backPosOk && r2 > r1 + 0.2,
+                    !wasPaused && !pausedBack && backPosOk && backAdvancing,
                     $"切换前 {beforeBack:0.000}s（播放中）→ 切换后 {posBack:0.000}s（pause={pausedBack}），随后推进 {r1:0.00}s → {r2:0.00}s");
                 bool hwBackOk = hwBack.Length > 0 && hwBack != "no" && !hwBack.StartsWith("sw", StringComparison.OrdinalIgnoreCase);
                 report.AddCheck("切回原片后恢复硬解", hwBackOk,

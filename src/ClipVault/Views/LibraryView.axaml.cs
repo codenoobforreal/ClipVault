@@ -37,6 +37,10 @@ public partial class LibraryView : UserControl
 
     private async void OnIngestClick(object? sender, RoutedEventArgs e) => await Workspace.PickAndIngestAsync();
 
+    private async void OnNewEntryClick(object? sender, RoutedEventArgs e) => await Workspace.CreateManualEntryAsync();
+
+    private async void OnLinkFileClick(object? sender, RoutedEventArgs e) => await Workspace.LinkSelectedFileAsync();
+
     private void OnRefreshClick(object? sender, RoutedEventArgs e)
     {
         if (Workspace.Store == null) return;
@@ -68,6 +72,11 @@ public partial class LibraryView : UserControl
     {
         var entry = Workspace.ViewModel.SelectedEntry;
         if (entry == null) return;
+        if (!entry.HasOriginalFile)
+        {
+            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
+            return;
+        }
         if (!File.Exists(entry.FilePath))
         {
             Workspace.SetDetailMessage("原片处于丢失状态，无法在应用内播放：" + entry.FilePath);
@@ -80,6 +89,11 @@ public partial class LibraryView : UserControl
     {
         var entry = Workspace.ViewModel.SelectedEntry;
         if (entry == null) return;
+        if (!entry.HasOriginalFile)
+        {
+            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
+            return;
+        }
         if (!File.Exists(entry.FilePath))
         {
             Workspace.SetDetailMessage("原片处于丢失状态，无法进入剪辑台：" + entry.FilePath);
@@ -92,10 +106,23 @@ public partial class LibraryView : UserControl
     {
         var entry = Workspace.ViewModel.SelectedEntry;
         if (entry == null) return;
+        if (!entry.HasOriginalFile)
+        {
+            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
+            return;
+        }
         SystemOpenRequested?.Invoke(entry);
     }
 
-    private async void OnReprobeClick(object? sender, RoutedEventArgs e) => await Workspace.ReprobeSelectedAsync();
+    private async void OnReprobeClick(object? sender, RoutedEventArgs e)
+    {
+        if (Workspace.ViewModel.SelectedEntry is { HasOriginalFile: false })
+        {
+            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
+            return;
+        }
+        await Workspace.ReprobeSelectedAsync();
+    }
 
     private async void OnDeleteClick(object? sender, RoutedEventArgs e) => await Workspace.RequestDeleteSelectedAsync();
 
@@ -123,6 +150,27 @@ public partial class LibraryView : UserControl
                 },
             });
             return files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).ToList();
+        }
+
+        public async Task<ManualEntryInput?> CreateManualEntryAsync()
+        {
+            var owner = TopLevel.GetTopLevel(_view) as Window;
+            if (owner == null) return null;
+            var dialog = new ManualEntryDialog();
+            return await dialog.ShowDialog<ManualEntryInput?>(owner);
+        }
+
+        public async Task<string?> PickLinkFileAsync()
+        {
+            var top = TopLevel.GetTopLevel(_view);
+            if (top?.StorageProvider == null) return null;
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "选择要关联到本地条目的视频文件",
+                AllowMultiple = false,
+                FileTypeFilter = new[] { new FilePickerFileType("视频文件") { Patterns = VideoPatterns } },
+            });
+            return files.Count > 0 ? files[0].TryGetLocalPath() : null;
         }
 
         public async Task<string?> PickBackupExportPathAsync()

@@ -58,7 +58,7 @@ public partial class MainWindow
             {
                 sourceDuration = _source.Duration;
                 await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 4000);
-                await Task.Delay(500);
+                await WaitUntilAsync(() => !player.IsPaused && player.Position > 0.05, 3000, 25);
             }
             report.Metrics["source_source.Duration_s"] = Math.Round(_source.Duration, 3);
             report.AddCheck("原片加载", loaded,
@@ -385,7 +385,7 @@ public partial class MainWindow
                 10000, 20);
             _edit.CancelExport();
             var cancelRes = await exportTask;
-            await Task.Delay(150);
+            await WaitUntilAsync(() => !File.Exists(cancelOut) && !Directory.EnumerateFiles(outDir, "canceled_merge*").Any(), 1500, 20);
             bool noOut = !File.Exists(cancelOut);
             bool noPart = !Directory.EnumerateFiles(outDir, "canceled_merge*").Any();
             bool cancelOk = phaseSeen && cancelRes == null && _vm.ExportStatusText == "已取消导出"

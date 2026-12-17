@@ -15,6 +15,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - 单元测试（含无窗口流程）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`。覆盖纯逻辑单测，并直接驱动 `Verification/` 模块跑 M1–M3、媒体进程与批量压测的无窗口流程；缺测试素材或 ffmpeg 时流程用例跳过。
 - 界面测试（Headless）：`dotnet test tests/ClipVault.HeadlessTests/ClipVault.HeadlessTests.csproj -c Debug`。在内存中加载真实 XAML，覆盖编译绑定、播控派生状态、快捷键与文本输入，不需要窗口/libmpv/GPU。端到端窗口壳行为仍由 `--selftest*` 覆盖。
 - 生成测试片：`dotnet run scripts/make-testdata.cs`（产物视频不入库）。
+- 工作树创建与资产链接：`dotnet run scripts/worktree-add.cs -- <分支名>`（创建 `../clipvault-dev/<分支名>` 并自动把主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64`、`testdata/*.mp4` 链接进新工作树）；已有工作树补链：`dotnet run scripts/link-assets.cs`（默认取 `git worktree list` 第一项为主工作树）。
 - 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证的命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（`.githooks/pre-commit` 自动跑；改动前也可手动跑）。
 - 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
@@ -28,7 +29,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 | 阶段 | 做法 |
 |---|---|
-| 开发 | `git worktree add ../clipvault-dev/<分支名> -b <分支名>` 开工作树，主工作树保持在 `main`、始终干净 |
+| 开发 | `dotnet run scripts/worktree-add.cs -- <分支名>` 开工作树到 `../clipvault-dev/<分支名>` 并自动链接主工作树的 runtime 与 testdata 资产；主工作树保持在 `main`、始终干净 |
 | 提交 | hook 自动拦：`.githooks/pre-commit` 跑防复发规则，`.githooks/commit-msg` 校验中文主题；新机器先 `git config core.hooksPath .githooks`（漏配由规则 16 报错，错误信息给出命令） |
 | 合并前 | 在主工作树跑 `dotnet run scripts/gate.cs -- --fast`；合并进 `main` 前或打包前升级跑 `-- --full`，绿了才合 |
 | 合并 | 本地直接合并进 `main`（无 PR、无审批、无远端 required check） |

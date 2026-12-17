@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using ClipVault.Library;
 using ClipVault.Views;
 
 namespace ClipVault.HeadlessTests;
@@ -60,6 +61,37 @@ public sealed class LibraryViewHeadlessTests
             vm.HasMore = true;
             Dispatcher.UIThread.RunJobs();
             Assert.True(loadMore.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void PendingEntryShowsLinkButtonInsteadOfPlaybackButtons()
+    {
+        var view = new LibraryView();
+        var window = new Window { Content = view };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var vm = view.Workspace.ViewModel;
+            vm.LoadEntries(
+                [new LibraryEntry { Id = 7, Title = "未知视频001", FileStatus = LibraryStore.StatusPending }],
+                7);
+            Dispatcher.UIThread.RunJobs();
+
+            var link = view.FindControl<Button>("LinkFileButton");
+            var play = view.FindControl<Button>("PlayInAppButton");
+            var newEntry = view.FindControl<Button>("NewEntryButton");
+            Assert.NotNull(link);
+            Assert.NotNull(play);
+            Assert.NotNull(newEntry);
+            Assert.True(link!.IsVisible);
+            Assert.False(play!.IsVisible);
+            Assert.True(newEntry!.IsVisible);
         }
         finally
         {

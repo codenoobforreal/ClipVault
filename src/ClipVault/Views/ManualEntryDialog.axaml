@@ -1,0 +1,47 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ClipVault.Views.ManualEntryDialog"
+        Title="新建条目"
+        Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource Bg.Base}"
+        FontFamily="Microsoft YaHei UI, Segoe UI">
+
+  <Border Padding="22,18" Background="{StaticResource Bg.Panel}">
+    <StackPanel Spacing="12">
+      <TextBlock Text="不依赖原片建立条目" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Text.Primary}" />
+      <TextBlock Text="标题可留空：留空时写入「未知视频001」形式的占位标题，编号全库唯一且删除后不回收。"
+                 Foreground="{StaticResource Text.Muted}" TextWrapping="Wrap" />
+
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+        <StackPanel Grid.Column="0">
+          <TextBlock Classes="fieldLabel" Text="编号" />
+          <TextBox x:Name="CodeBox" Classes="field" PlaceholderText="业务标识，可留空" />
+        </StackPanel>
+        <StackPanel Grid.Column="1">
+          <TextBlock Classes="fieldLabel" Text="标题（可留空）" />
+          <TextBox x:Name="TitleBox" Classes="field" PlaceholderText="不知道标题就留空" />
+        </StackPanel>
+      </Grid>
+
+      <TextBlock Classes="fieldLabel" Text="演员（逗号、顿号或分号分隔）" />
+      <TextBox x:Name="ActorsBox" Classes="field" PlaceholderText="演员" />
+
+      <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+        <StackPanel Grid.Column="0">
+          <TextBlock Classes="fieldLabel" Text="导演" />
+          <TextBox x:Name="DirectorsBox" Classes="field" PlaceholderText="导演" />
+        </StackPanel>
+        <StackPanel Grid.Column="1">
+          <TextBlock Classes="fieldLabel" Text="类别" />
+          <TextBox x:Name="CategoriesBox" Classes="field" PlaceholderText="类别" />
+        </StackPanel>
+      </Grid>
+
+      <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" Margin="0,10,0,0">
+        <Button x:Name="CreateButton" Content="创建条目" Classes="accent" Padding="16,7" IsDefault="True" Click="OnCreateClick" />
+        <Button x:Name="CancelButton" Content="取消" Padding="14,7" IsCancel="True" Click="OnCancelClick" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

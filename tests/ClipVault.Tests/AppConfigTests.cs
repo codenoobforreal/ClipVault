@@ -43,30 +43,15 @@ public sealed class AppConfigTests
     }
 
     [TestMethod]
-    public void LoadOrCreateFallsBackOnCorruptJson()
+    [DataRow("{ this is not json")]
+    [DataRow("  \r\n\t ")]
+    public void LoadOrCreateFallsBackOnCorruptOrWhitespaceFile(string content)
     {
         string dir = NewTempDir();
         string path = Path.Combine(dir, "config.json");
         try
         {
-            File.WriteAllText(path, "{ this is not json");
-            var config = AppConfig.LoadOrCreate(path);
-            Assert.AreEqual("source", config.DefaultQuality);
-        }
-        finally
-        {
-            DeleteQuietly(dir);
-        }
-    }
-
-    [TestMethod]
-    public void LoadOrCreateFallsBackOnEmptyOrWhitespaceFile()
-    {
-        string dir = NewTempDir();
-        string path = Path.Combine(dir, "config.json");
-        try
-        {
-            File.WriteAllText(path, "  \r\n\t ");
+            File.WriteAllText(path, content);
             var config = AppConfig.LoadOrCreate(path);
             Assert.AreEqual("source", config.DefaultQuality);
             Assert.IsNull(config.FfmpegPath);

@@ -27,6 +27,11 @@ public sealed class LibraryEntry
     public string Fingerprint { get; set; } = "";
     public string FileStatus { get; set; } = "online";
     public string FileModifiedUtc { get; set; } = "";
+    /// <summary>入库时记下的文件名；标题乱码或缺失时可据此分辨原片。</summary>
+    public string OriginalFileName { get; set; } = "";
+    /// <summary>非零表示标题由占位编号生成；用户改成自有标题后标记清零。</summary>
+    public long PlaceholderNo { get; set; }
+    public bool TitleIsPlaceholder { get; set; }
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
 
@@ -35,11 +40,14 @@ public sealed class LibraryEntry
     public List<string> Categories { get; set; } = new();
 
     public bool IsOnline => string.Equals(FileStatus, "online", StringComparison.OrdinalIgnoreCase);
-    public string StatusText => IsOnline ? "在线" : "丢失";
+    public bool IsPending => string.Equals(FileStatus, "pending", StringComparison.OrdinalIgnoreCase);
+    public bool HasOriginalFile => FilePath.Length > 0;
+    public string StatusText => IsPending ? "待关联" : IsOnline ? "在线" : "丢失";
 
     public string TitleDisplay =>
         !string.IsNullOrWhiteSpace(Title) ? Title
         : !string.IsNullOrWhiteSpace(Code) ? Code
+        : OriginalFileName.Length > 0 ? OriginalFileName
         : Path.GetFileName(FilePath);
 
     public string CodeDisplay => string.IsNullOrWhiteSpace(Code) ? "（无编号）" : Code;

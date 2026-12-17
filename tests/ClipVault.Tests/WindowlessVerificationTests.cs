@@ -66,6 +66,11 @@ public sealed class WindowlessVerificationTests
     [TestMethod]
     public async Task BulkImportAndBackupPasses()
     {
+        if (Environment.GetEnvironmentVariable("CLIPVAULT_RUN_BENCHMARK") != "1")
+        {
+            Assert.Inconclusive("M5 批量压测默认不随 dotnet test 运行；设置 CLIPVAULT_RUN_BENCHMARK=1 或运行 --selftest-m5");
+            return;
+        }
         var tools = TestEnvironment.TryTools(out var reason);
         if (tools == null) { Assert.Inconclusive(reason); return; }
         // 与 --selftest-m5 默认一致（验证内部分页/偏移断言按 1000 条设计）。

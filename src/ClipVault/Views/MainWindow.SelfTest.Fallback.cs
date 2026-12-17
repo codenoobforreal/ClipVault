@@ -72,12 +72,10 @@ public partial class MainWindow
             if (!loaded) throw new InvalidOperationException("原片加载超时");
 
             await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 3000);
-            await Task.Delay(600);
 
             double p1 = player.Position;
-            await Task.Delay(600);
+            bool playingBefore = await WaitUntilAsync(() => !player.IsPaused && player.Position > p1 + 0.2, 3000, 25);
             double p2 = player.Position;
-            bool playingBefore = !player.IsPaused && p2 > p1 + 0.2;
             report.AddCheck("切换前原片正常播放", playingBefore,
                 $"{p1:0.00}s → {p2:0.00}s，pause={player.IsPaused}，label={_vm.PlayPauseLabel}");
 
@@ -111,9 +109,8 @@ public partial class MainWindow
                 $"选择 {proxyHeight}p（经 ComboBox，ffmpeg 指向不存在的路径）→ {fallbackMs} ms 后回退；档位={_vm.SelectedQuality?.Label}，下拉选中={(QualityBox.SelectedItem as QualityOption)?.Key}，代理状态=\"{_vm.ProxyStatusText}\"，状态栏=\"{_vm.StatusText}\"，播放源={_source.CurrentSourceLabel}，播放源文件未变={_source.FileLoadedSeq == seqBeforeSelect}，代理文件={(File.Exists(expectedProxy) ? "存在" : "未生成")}");
 
             double r1 = player.Position;
-            await Task.Delay(800);
+            bool stillPlaying = await WaitUntilAsync(() => !player.IsPaused && player.Position > r1 + 0.2, 3000, 25);
             double r2 = player.Position;
-            bool stillPlaying = !player.IsPaused && r2 > r1 + 0.2;
             string hw = player.HwdecCurrent;
             bool hwOk = hw.Length > 0 && hw != "no" && !hw.StartsWith("sw", StringComparison.OrdinalIgnoreCase);
             report.Metrics["fallback_pos_before_s"] = Math.Round(posBeforeSelect, 3);

@@ -1,0 +1,128 @@
+using ClipVault.Editing;
+
+namespace ClipVault.Tests;
+
+/// <summary>剪辑规划 module：片段增删重排、裁剪点校验、片尾规范化、导出前置校验与快照独立性。</summary>
+[TestClass]
+public sealed class EditPlanTests
+{
+    private static readonly double[] Keyframes = [0.0, 2.0, 4.0, 10.0];
+    private static readonly int[] ExpectedIndices = [1, 2];
+    private const double Duration = 12.0;
+
+    [TestMethod]
+    public void BeginResetsContextSegmentsAndKeyframes()
+    {
+        var plan = Planned();
+        plan.Begin(@"C:\videos\next.mp4", 30);
+        Assert.AreEqual(@"C:\videos\next.mp4", plan.OriginalPath);
+        Assert.AreEqual(30, plan.Duration);
+        Assert.AreEqual(0, plan.Keyframes.Count);
+        Assert.AreEqual(0, plan.SegmentCount);
+        Assert.IsFalse(plan.HasSegments);
+    }
+
+    [TestMethod]
+    public void TryAddSegmentValidatesSnapsEndToDurationAndNumbersSequentially()
+    {
+        var plan = Planned();
+        Assert.IsTrue(plan.TryAddSegment(2.0, 11.995, out var first, out var error), error);
+        Assert.IsNotNull(first);
+        Assert.AreEqual(Duration, first!.EndSeconds, 1e-9);
+        Assert.AreEqual(1, first.Index);
+
+        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out var second, out error), error);
+        Assert.AreEqual(2, second!.Index);
+        Assert.AreEqual(2, plan.SegmentCount);
+        Assert.AreEqual(16.0, plan.TotalDurationSeconds, 1e-9);
+
+        Assert.IsFalse(plan.TryAddSegment(2.5, 10.0, out var rejected, out error));
+        Assert.IsNull(rejected);
+        StringAssert.Contains(error, "不在关键帧");
+        Assert.AreEqual(2, plan.SegmentCount);
+    }
+
+    [TestMethod]
+    public void RemoveAtRenumbersAndIgnoresOutOfRange()
+    {
+        var plan = Planned();
+        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out _, out _));
+        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out _, out _));
+        Assert.IsTrue(plan.TryAddSegment(10.0, 12.0, out _, out _));
+
+        Assert.IsTrue(plan.RemoveAt(1));
+        Assert.AreEqual(2, plan.SegmentCount);
+        CollectionAssert.AreEqual(ExpectedIndices, plan.Segments.Select(s => s.Index).ToArray());
+        Assert.AreEqual(2.0, plan.Segments[0].StartSeconds);
+        Assert.AreEqual(10.0, plan.Segments[1].StartSeconds);
+        Assert.IsFalse(plan.RemoveAt(-1));
+        Assert.IsFalse(plan.RemoveAt(5));
+    }
+
+    [TestMethod]
+    public void AddPlannedSegmentsRenumbersAndSnapshotIsIndependent()
+    {
+        var plan = Planned();
+        plan.AddPlannedSegment(new ClipSegment { SourcePath = "a.mp4", StartSeconds = 2, EndSeconds = 4, Index = 99 });
+        plan.AddPlannedSegment(new ClipSegment { SourcePath = "b.mp4", StartSeconds = 4, EndSeconds = 10, Index = 99 });
+
+        var snapshot = plan.Snapshot();
+        CollectionAssert.AreEqual(ExpectedIndices, snapshot.Select(s => s.Index).ToArray());
+        snapshot[0].EndSeconds = 99;
+        plan.Clear();
+        Assert.AreEqual(0, plan.SegmentCount);
+        Assert.AreEqual(99, snapshot[0].EndSeconds);
+    }
+
+    [TestMethod]
+    public void EnsureExportableRejectsMissingContextSegmentsAndInvalidCuts()
+    {
+        var fresh = new EditPlan();
+        StringAssert.Contains(ThrowsEnsureExportable(fresh), "请先进入剪辑台");
+
+        var empty = Planned();
+        StringAssert.Contains(ThrowsEnsureExportable(empty), "没有可导出的片段");
+
+        var invalid = Planned();
+        invalid.AddPlannedSegment(new ClipSegment { SourcePath = "a.mp4", StartSeconds = 2.5, EndSeconds = 4, Index = 1 });
+        StringAssert.Contains(ThrowsEnsureExportable(invalid), "片段 1 裁剪点非法");
+
+        var valid = Planned();
+        Assert.IsTrue(valid.TryAddSegment(2.0, 12.0, out _, out _));
+        valid.EnsureExportable();
+    }
+
+    [TestMethod]
+    public void SnapStartAndEndHandleNegativeNanAndMissingKeyframes()
+    {
+        var plan = Planned();
+        Assert.AreEqual(0.0, plan.SnapStart(-5)!.Value.Time, 1e-9);
+        Assert.AreEqual(0.0, plan.SnapStart(double.NaN)!.Value.Time, 1e-9);
+        Assert.AreEqual(0.0, plan.SnapEnd(double.NaN)!.Value.Time, 1e-9);
+
+        plan.SetKeyframes(Array.Empty<double>());
+        Assert.IsNull(plan.SnapStart(1));
+        Assert.IsNull(plan.SnapEnd(1));
+    }
+
+    private static EditPlan Planned()
+    {
+        var plan = new EditPlan();
+        plan.Begin(@"C:\videos\source.mp4", Duration);
+        plan.SetKeyframes(Keyframes);
+        return plan;
+    }
+
+    private static string ThrowsEnsureExportable(EditPlan plan)
+    {
+        try
+        {
+            plan.EnsureExportable();
+            return "";
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+    }
+}

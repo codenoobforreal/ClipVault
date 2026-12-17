@@ -8,6 +8,8 @@ namespace ClipVault.ViewModels;
 public interface ILibraryWorkspaceUi
 {
     Task<IReadOnlyList<string>> PickIngestFilesAsync();
+    Task<ManualEntryInput?> CreateManualEntryAsync();
+    Task<string?> PickLinkFileAsync();
     Task<string?> PickBackupExportPathAsync();
     Task<string?> PickBackupImportPathAsync();
     Task<string?> PickFolderAsync(string title);
@@ -23,15 +25,23 @@ public sealed class LibraryWorkspace
 {
     private readonly ILibraryWorkspaceUi _ui;
     private readonly string _ffprobePath;
+    private readonly Func<LibraryStore, LibraryIntake>? _intakeFactory;
     private readonly LibraryViewModel _vm = new();
     private LibraryStore? _store;
     private LibraryIntake? _intake;
     private EntryQuery _query = new();
 
     public LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath)
+        : this(ui, ffprobePath, null)
+    {
+    }
+
+    /// <summary>自测/单测可注入假媒体进程的入库 module，避免工作台流程依赖真实 ffprobe。</summary>
+    internal LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath, Func<LibraryStore, LibraryIntake>? intakeFactory)
     {
         _ui = ui;
         _ffprobePath = ffprobePath ?? "";
+        _intakeFactory = intakeFactory;
     }
 
     /// <summary>每页条数（默认 200；自测可调小以验证分页）。</summary>
@@ -39,7 +49,9 @@ public sealed class LibraryWorkspace
 
     public LibraryViewModel ViewModel => _vm;
     public LibraryStore? Store => _store;
-    private LibraryIntake? Intake => _store == null ? null : (_intake ??= new LibraryIntake(_store, _ffprobePath));
+    private LibraryIntake? Intake => _store == null
+        ? null
+        : (_intake ??= _intakeFactory != null ? _intakeFactory(_store) : new LibraryIntake(_store, _ffprobePath));
 
     /// <summary>切换媒体库存储并重新加载列表（自测也用它注入临时库）。</summary>
     public void UseStore(LibraryStore store)
@@ -60,7 +72,7 @@ public sealed class LibraryWorkspace
             _vm.LoadEntries(result.Entries, selectId, result.HasMore);
             _vm.CountText = FormatCount(result);
             _vm.EmptyHintText = _query.IsEmpty
-                ? "媒体库为空。点击「入库视频…」选择本地视频，或把视频拖入播放器窗口，即可自动入库并回填技术参数。"
+                ? "媒体库为空。点击「入库视频…」选择本地视频，或点击「新建条目」只录入元数据；把视频拖入播放器窗口也可自动入库。"
                 : "没有匹配的条目。调整筛选条件或点击「重置」。";
         }
         catch (Exception ex)
@@ -71,7 +83,7 @@ public sealed class LibraryWorkspace
     }
 
     private static string FormatCount(SearchResult r)
-        => $"匹配 {r.TotalCount} 条 · 在线 {r.OnlineCount} · 丢失 {r.MissingCount}";
+        => $"匹配 {r.TotalCount} 条 · 在线 {r.OnlineCount} · 丢失 {r.MissingCount} · 待关联 {r.PendingCount}";
 
     /// <summary>应用筛选栏当前条件并回到第一页。</summary>
     public bool ApplyFilter()
@@ -377,6 +389,65 @@ public sealed class LibraryWorkspace
         {
             _vm.StatusText = "入库失败：" + ex.Message;
             return new List<IngestResult>();
+        }
+    }
+
+    /// <summary>「新建条目」按钮路径：无原片也能建条目，标题留空时由存储层分配占位标题。</summary>
+    public async Task CreateManualEntryAsync()
+    {
+        if (_store == null) return;
+        try
+        {
+            var input = await _ui.CreateManualEntryAsync();
+            if (input == null) return;
+            var entry = _store.CreateManual(
+                input.Code,
+                input.Title,
+                LibraryStore.ParseNameList(input.Actors),
+                LibraryStore.ParseNameList(input.Directors),
+                LibraryStore.ParseNameList(input.Categories));
+            Reload(entry.Id);
+            _vm.StatusText = $"已新建条目：{entry.TitleDisplay}（待关联原片）";
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            _vm.StatusText = "新建条目失败：" + ex.Message;
+        }
+    }
+
+    /// <summary>把本地文件关联到选中条目（占位条目拿到原片后回填技术参数）。</summary>
+    public async Task<bool> LinkSelectedFileAsync()
+    {
+        if (_store == null || _vm.SelectedEntry == null) return false;
+        var entry = _vm.SelectedEntry;
+        try
+        {
+            string? path = await _ui.PickLinkFileAsync();
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            var intake = Intake;
+            if (intake == null) return false;
+            _vm.IsBusy = true;
+            _vm.StatusText = "正在关联原片并回填技术参数…";
+            var result = await intake.AttachAsync(entry.Id, path!);
+            _vm.IsBusy = false;
+            if (result.Error.Length > 0)
+            {
+                _vm.DetailMessage = result.Error;
+                _vm.StatusText = result.Error;
+                return false;
+            }
+            _vm.DetailMessage = "";
+            Reload(entry.Id);
+            _vm.StatusText = $"已关联原片：{Path.GetFileName(result.Path)}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.IsBusy = false;
+            _vm.DetailMessage = "关联原片失败：" + ex.Message;
+            _vm.StatusText = "关联原片失败：" + ex.Message;
+            return false;
         }
     }
 

@@ -17,7 +17,7 @@ public sealed class LibraryViewModel : ObservableObject
     private string _statusText = "";
     private string _detailMessage = "";
     private string _countText = "";
-    private string _emptyHintText = "媒体库为空。点击「入库视频…」选择本地视频，或把视频拖入播放器窗口，即可自动入库并回填技术参数。";
+    private string _emptyHintText = "媒体库为空。点击「入库视频…」选择本地视频，或点击「新建条目」只录入元数据；把视频拖入播放器窗口也可自动入库。";
     private bool _isBusy;
     private bool _hasChanges;
     private bool _hasMore;
@@ -34,11 +34,13 @@ public sealed class LibraryViewModel : ObservableObject
     private FilterOption? _selectedVideoCodec;
     private FilterOption? _selectedAudioCodec;
     private FilterOption? _selectedFileStatus;
+    private FilterOption? _selectedEntryFlag;
 
     public IReadOnlyList<FilterOption> ResolutionOptions { get; }
     public IReadOnlyList<FilterOption> VideoCodecOptions { get; }
     public IReadOnlyList<FilterOption> AudioCodecOptions { get; }
     public IReadOnlyList<FilterOption> FileStatusOptions { get; }
+    public IReadOnlyList<FilterOption> EntryFlagOptions { get; }
 
     public LibraryViewModel()
     {
@@ -75,11 +77,19 @@ public sealed class LibraryViewModel : ObservableObject
             new("", "全部"),
             new("online", "在线"),
             new("missing", "丢失"),
+            new("pending", "待关联"),
+        };
+        EntryFlagOptions = new List<FilterOption>
+        {
+            new("", "全部"),
+            new("pending", "仅看无原片"),
+            new("placeholder", "仅看标题待补全"),
         };
         _selectedResolution = ResolutionOptions[0];
         _selectedVideoCodec = VideoCodecOptions[0];
         _selectedAudioCodec = AudioCodecOptions[0];
         _selectedFileStatus = FileStatusOptions[0];
+        _selectedEntryFlag = EntryFlagOptions[0];
     }
 
     public ObservableCollection<LibraryEntry> Entries { get; } = new();
@@ -127,6 +137,7 @@ public sealed class LibraryViewModel : ObservableObject
     public FilterOption? SelectedVideoCodec { get => _selectedVideoCodec; set => Set(ref _selectedVideoCodec, value); }
     public FilterOption? SelectedAudioCodec { get => _selectedAudioCodec; set => Set(ref _selectedAudioCodec, value); }
     public FilterOption? SelectedFileStatus { get => _selectedFileStatus; set => Set(ref _selectedFileStatus, value); }
+    public FilterOption? SelectedEntryFlag { get => _selectedEntryFlag; set => Set(ref _selectedEntryFlag, value); }
 
     /// <summary>把界面筛选字段转换成查询；时长输入非法时返回 false 并给出错误。</summary>
     public bool TryBuildQuery(out EntryQuery query, out string? error)
@@ -142,6 +153,7 @@ public sealed class LibraryViewModel : ObservableObject
             VideoCodec = SelectedVideoCodec?.Key ?? "",
             AudioCodec = SelectedAudioCodec?.Key ?? "",
             FileStatus = SelectedFileStatus?.Key ?? "",
+            EntryFlag = SelectedEntryFlag?.Key ?? "",
         };
         error = null;
 
@@ -187,6 +199,7 @@ public sealed class LibraryViewModel : ObservableObject
         SelectedVideoCodec = VideoCodecOptions[0];
         SelectedAudioCodec = AudioCodecOptions[0];
         SelectedFileStatus = FileStatusOptions[0];
+        SelectedEntryFlag = EntryFlagOptions[0];
     }
 
     public bool HasChanges
@@ -322,6 +335,9 @@ public sealed class LibraryViewModel : ObservableObject
     private void RaiseDetailReadProps()
     {
         OnPropertyChanged(nameof(FilePath));
+        OnPropertyChanged(nameof(OriginalFileName));
+        OnPropertyChanged(nameof(HasOriginalFile));
+        OnPropertyChanged(nameof(IsPlaceholderTitle));
         OnPropertyChanged(nameof(StatusTextDetail));
         OnPropertyChanged(nameof(TechnicalSummary));
         OnPropertyChanged(nameof(Fingerprint));
@@ -350,6 +366,9 @@ public sealed class LibraryViewModel : ObservableObject
 
     // 只读详情（直接读当前选中条目）
     public string FilePath => _selectedEntry?.FilePath ?? "";
+    public string OriginalFileName => _selectedEntry?.OriginalFileName ?? "";
+    public bool HasOriginalFile => _selectedEntry?.HasOriginalFile ?? false;
+    public bool IsPlaceholderTitle => _selectedEntry?.TitleIsPlaceholder ?? false;
     public string StatusTextDetail => _selectedEntry == null ? "" : $"文件状态：{_selectedEntry.StatusText}";
     public string TechnicalSummary => _selectedEntry?.TechnicalSummary ?? "";
     public string Fingerprint => _selectedEntry?.Fingerprint ?? "";

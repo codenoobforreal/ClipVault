@@ -11,18 +11,20 @@
 
     <!-- 工具栏 -->
     <Border Grid.Row="0" Background="{StaticResource Bg.Toolbar}" BorderBrush="{StaticResource Border.Default}" BorderThickness="0,0,0,1" Padding="14,10">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
         <Button Grid.Column="0" Classes="accent" Content="入库视频…" Padding="18,7"
                 Click="OnIngestClick" />
-        <Button Grid.Column="1" Content="刷新" Padding="14,7" Margin="10,0,0,0"
+        <Button Grid.Column="1" x:Name="NewEntryButton" Content="新建条目" Padding="14,7"
+                Margin="10,0,0,0" Click="OnNewEntryClick" />
+        <Button Grid.Column="2" Content="刷新" Padding="14,7" Margin="10,0,0,0"
                 Click="OnRefreshClick" />
-        <Button Grid.Column="2" x:Name="RelocateHistoryButton" Content="重定位历史目录" Padding="14,7"
+        <Button Grid.Column="3" x:Name="RelocateHistoryButton" Content="重定位历史目录" Padding="14,7"
                 Margin="10,0,0,0" Click="OnRelocateHistoryClick" />
-        <Button Grid.Column="3" x:Name="RelocateDirectoryButton" Content="重定位目录…" Padding="14,7"
+        <Button Grid.Column="4" x:Name="RelocateDirectoryButton" Content="重定位目录…" Padding="14,7"
                 Margin="10,0,0,0" Click="OnRelocateDirectoryClick" />
-        <Button Grid.Column="4" x:Name="ExportBackupButton" Content="导出备份…" Padding="14,7"
+        <Button Grid.Column="5" x:Name="ExportBackupButton" Content="导出备份…" Padding="14,7"
                 Margin="10,0,0,0" Click="OnExportBackupClick" />
-        <Button Grid.Column="5" x:Name="ImportBackupButton" Content="导入备份 ▾" Padding="14,7"
+        <Button Grid.Column="6" x:Name="ImportBackupButton" Content="导入备份 ▾" Padding="14,7"
                 Margin="10,0,0,0">
           <Button.Flyout>
             <MenuFlyout>
@@ -31,9 +33,9 @@
             </MenuFlyout>
           </Button.Flyout>
         </Button>
-        <Button Grid.Column="6" Content="播放器" Padding="14,7" Margin="10,0,0,0"
+        <Button Grid.Column="7" Content="播放器" Padding="14,7" Margin="10,0,0,0"
                 Click="OnBackToPlayerClick" />
-        <TextBlock Grid.Column="8" x:Name="CountTextBlock" Text="{Binding CountText}" Foreground="{StaticResource Text.Tertiary}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="9" x:Name="CountTextBlock" Text="{Binding CountText}" Foreground="{StaticResource Text.Tertiary}" VerticalAlignment="Center" />
       </Grid>
     </Border>
 
@@ -131,6 +133,18 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
             </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
+              <TextBlock Text="条目标记" Foreground="{StaticResource Text.Tertiary}" FontSize="12" VerticalAlignment="Center" />
+              <ComboBox x:Name="FilterEntryFlagBox" Width="130" Height="30"
+                        ItemsSource="{Binding EntryFlagOptions}"
+                        SelectedItem="{Binding SelectedEntryFlag, Mode=TwoWay}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:FilterOption">
+                    <TextBlock Text="{Binding Label}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </StackPanel>
           </WrapPanel>
         </Expander>
       </StackPanel>
@@ -156,6 +170,8 @@
                                  Classes.missing="{Binding !IsOnline}" Foreground="{StaticResource Status.Success}" />
                     </Grid>
                     <TextBlock Text="{Binding TitleDisplay}" Foreground="{StaticResource Text.Secondary}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="标题待补全" FontSize="11" Foreground="{StaticResource Status.Warning}"
+                               IsVisible="{Binding TitleIsPlaceholder}" />
                     <TextBlock Text="{Binding ListSummary}" FontSize="11" Foreground="{StaticResource Text.Muted}"
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding PeopleSummary}" FontSize="11" Foreground="{StaticResource Text.Dim}"
@@ -219,14 +235,16 @@
               <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
                 <Button x:Name="SaveButton" ToolTip.Tip="Ctrl+S 保存" Classes="accent" Content="保存元数据" Padding="16,7"
                         Click="OnSaveClick" />
+                <Button x:Name="LinkFileButton" Content="关联本地文件…" Padding="14,7"
+                        IsVisible="{Binding !HasOriginalFile}" Click="OnLinkFileClick" />
                 <Button x:Name="PlayInAppButton" Content="在应用内播放" Padding="14,7"
-                        Click="OnPlayInAppClick" />
+                        IsVisible="{Binding HasOriginalFile}" Click="OnPlayInAppClick" />
                 <Button x:Name="EditButton" Content="剪辑" Padding="14,7"
-                        Click="OnEditClick" />
+                        IsVisible="{Binding HasOriginalFile}" Click="OnEditClick" />
                 <Button x:Name="OpenSystemButton" Content="系统播放器打开" Padding="14,7"
-                        Click="OnOpenSystemClick" />
+                        IsVisible="{Binding HasOriginalFile}" Click="OnOpenSystemClick" />
                 <Button x:Name="ReprobeButton" Content="重新探测" Padding="14,7"
-                        Click="OnReprobeClick" />
+                        IsVisible="{Binding HasOriginalFile}" Click="OnReprobeClick" />
                 <Button x:Name="DeleteButton" Content="删除条目" Padding="14,7"
                         Foreground="{StaticResource Status.Danger}" Click="OnDeleteClick" />
               </StackPanel>
@@ -241,6 +259,9 @@
 
               <TextBlock Classes="fieldLabel" Text="原片路径" />
               <SelectableTextBlock Text="{Binding FilePath}" Foreground="{StaticResource Text.Secondary}" TextWrapping="Wrap" />
+
+              <TextBlock Classes="fieldLabel" Text="原始文件名" />
+              <SelectableTextBlock Text="{Binding OriginalFileName}" Foreground="{StaticResource Text.Secondary}" TextWrapping="Wrap" />
 
               <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                 <StackPanel Grid.Column="0">

@@ -192,6 +192,32 @@ public sealed class LibraryIntake
         }
     }
 
+    /// <summary>把本地文件关联到已有条目（含无原片的占位条目）：探测 + 指纹 + 回填一次完成。</summary>
+    public async Task<IngestFileOutcome> AttachAsync(long entryId, string path, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return new IngestFileOutcome { Path = path ?? "", EntryId = entryId, Error = "原片不存在，无法关联：" + path };
+        try
+        {
+            var info = await MediaProbe.ProbeAsync(_ffprobePath, path, _process, ct).ConfigureAwait(false);
+            string fp = await Task.Run(() => Fingerprint.ComputeQuick(path), ct).ConfigureAwait(false);
+            await Task.Run(() => _store.LinkFile(entryId, path, info, fp), ct).ConfigureAwait(false);
+            return new IngestFileOutcome
+            {
+                Path = path,
+                Ingested = true,
+                EntryId = entryId,
+                MediaInfo = info,
+                Fingerprint = fp,
+            };
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write($"library attach failed: id={entryId} path={path}: {ex}");
+            return new IngestFileOutcome { Path = path, EntryId = entryId, Error = "关联原片失败：" + ex.Message };
+        }
+    }
+
     private async Task<MediaInfo?> ProbeAsync(Slot slot, CancellationToken ct)
     {
         if (_ffprobePath.Length == 0)

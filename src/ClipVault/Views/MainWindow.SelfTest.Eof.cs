@@ -78,9 +78,8 @@ public partial class MainWindow
                       && player.Position > 0.02 && player.Position < Math.Max(1.5, dur * 0.35),
                 5000, 25);
             double p1 = player.Position;
-            await Task.Delay(450);
+            bool advancing = await WaitUntilAsync(() => player.Position > p1 + 0.12, 3000, 25);
             double p2 = player.Position;
-            bool advancing = p2 > p1 + 0.12;
             report.Metrics["eof_replay_space_position_s"] = Math.Round(p2, 3);
             report.AddCheck("片尾按空格重播：回到开头并恢复播放", replaySpaceOk && advancing,
                 $"按空格后 pause={player.IsPaused}，eof={player.EofReached}，IsEnded={_vm.IsEnded}，按钮={_vm.PlayPauseLabel}，位置 {p1:0.000}s → {p2:0.000}s（推进={advancing}）");
@@ -100,10 +99,10 @@ public partial class MainWindow
                       && player.Position >= 0 && player.Position < Math.Max(1.5, dur * 0.35),
                 5000, 25);
             double c1 = player.Position;
-            await Task.Delay(350);
+            bool clickAdvancing = await WaitUntilAsync(() => player.Position > c1 + 0.08, 3000, 25);
             double c2 = player.Position;
             report.Metrics["eof_replay_click_position_s"] = Math.Round(c2, 3);
-            report.AddCheck("片尾点击播放按钮重播：回到开头并恢复播放", endedAgain && replayClickOk && c2 > c1 + 0.08,
+            report.AddCheck("片尾点击播放按钮重播：回到开头并恢复播放", endedAgain && replayClickOk && clickAdvancing && c2 > c1 + 0.08,
                 $"二次到片尾={endedAgain}（按钮={labelAgain}），点击后 pause={player.IsPaused}，eof={player.EofReached}，IsEnded={_vm.IsEnded}，按钮={_vm.PlayPauseLabel}，位置 {c1:0.000}s → {c2:0.000}s，耗时 {swEof.ElapsedMilliseconds} ms");
         }
         catch (Exception ex)

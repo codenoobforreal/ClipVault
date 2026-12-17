@@ -49,6 +49,10 @@ public sealed class BackupEntry
     public string Fingerprint { get; set; } = "";
     public string FileStatus { get; set; } = "";
     public string FileModifiedUtc { get; set; } = "";
+    /// <summary>无原片条目也能备份还原：原文件名、占位编号与标题占位标记。</summary>
+    public string OriginalFileName { get; set; } = "";
+    public long PlaceholderNo { get; set; }
+    public bool TitleIsPlaceholder { get; set; }
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
 

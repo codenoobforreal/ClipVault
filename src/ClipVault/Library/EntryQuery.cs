@@ -16,15 +16,18 @@ public sealed class EntryQuery
     public string VideoCodec { get; set; } = "";
     /// <summary>音频编码；none 表示无音轨。</summary>
     public string AudioCodec { get; set; } = "";
-    /// <summary>online / missing。</summary>
+    /// <summary>online / missing / pending。</summary>
     public string FileStatus { get; set; } = "";
+    /// <summary>条目标记：空 / pending（无原片）/ placeholder（标题待补全）。</summary>
+    public string EntryFlag { get; set; } = "";
 
     public bool IsEmpty =>
         string.IsNullOrWhiteSpace(Keyword) && string.IsNullOrWhiteSpace(Code) &&
         string.IsNullOrWhiteSpace(Actor) && string.IsNullOrWhiteSpace(Director) &&
         string.IsNullOrWhiteSpace(Category) && MinDuration == null && MaxDuration == null &&
         string.IsNullOrWhiteSpace(Resolution) && string.IsNullOrWhiteSpace(VideoCodec) &&
-        string.IsNullOrWhiteSpace(AudioCodec) && string.IsNullOrWhiteSpace(FileStatus);
+        string.IsNullOrWhiteSpace(AudioCodec) && string.IsNullOrWhiteSpace(FileStatus) &&
+        string.IsNullOrWhiteSpace(EntryFlag);
 }
 
 public sealed class SearchResult
@@ -33,6 +36,7 @@ public sealed class SearchResult
     public int TotalCount { get; init; }
     public int OnlineCount { get; init; }
     public int MissingCount { get; init; }
+    public int PendingCount { get; init; }
     public int Offset { get; init; }
     public bool HasMore => Offset + Entries.Count < TotalCount;
 }

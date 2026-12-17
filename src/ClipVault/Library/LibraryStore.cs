@@ -10,9 +10,11 @@ namespace ClipVault.Library;
 /// </summary>
 public sealed partial class LibraryStore
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
     public const string StatusOnline = "online";
     public const string StatusMissing = "missing";
+    /// <summary>尚无原片的占位条目；不会被文件状态刷新误标为丢失。</summary>
+    public const string StatusPending = "pending";
     public const string RoleActor = "actor";
     public const string RoleDirector = "director";
 
@@ -65,6 +67,9 @@ public sealed partial class LibraryStore
                 fingerprint TEXT NOT NULL DEFAULT '',
                 file_status TEXT NOT NULL DEFAULT 'online',
                 file_mtime_utc TEXT NOT NULL DEFAULT '',
+                original_file_name TEXT NOT NULL DEFAULT '',
+                placeholder_no INTEGER NOT NULL DEFAULT 0,
+                title_is_placeholder INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -74,6 +79,11 @@ public sealed partial class LibraryStore
             CREATE INDEX IF NOT EXISTS idx_entries_duration ON entries(duration);
             CREATE INDEX IF NOT EXISTS idx_entries_size ON entries(width, height);
             CREATE INDEX IF NOT EXISTS idx_entries_file_status ON entries(file_status);
+
+            CREATE TABLE IF NOT EXISTS entry_numbering (
+                name TEXT PRIMARY KEY,
+                next_value INTEGER NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS people (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,8 +119,118 @@ public sealed partial class LibraryStore
                 code, title, people, categories, tokenize='unicode61'
             );
             """);
+        // 旧库升级：只补列与编号表，不改动已有条目的元数据/指纹。
+        EnsureColumn(conn, "entries", "original_file_name", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumn(conn, "entries", "placeholder_no", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn(conn, "entries", "title_is_placeholder", "INTEGER NOT NULL DEFAULT 0");
+        Exec(conn, "INSERT OR IGNORE INTO entry_numbering(name, next_value) VALUES('placeholder', 1);");
+        Exec(conn, $"UPDATE entries SET file_status='{StatusPending}' WHERE file_path='' AND file_status<>'{StatusPending}';");
         Exec(conn, $"PRAGMA user_version={SchemaVersion};");
         tx.Commit();
+    }
+
+    private static void EnsureColumn(SqliteConnection conn, string table, string column, string definition)
+    {
+        using var check = conn.CreateCommand();
+        check.CommandText = $"PRAGMA table_info({table})";
+        using var reader = check.ExecuteReader();
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase)) return;
+        }
+        Exec(conn, $"ALTER TABLE {table} ADD COLUMN {column} {definition}");
+    }
+
+    /// <summary>占位编号只在事务内递增，删除条目或清空重建都不回收。</summary>
+    private static long NextPlaceholderNo(SqliteConnection conn, SqliteTransaction tx)
+    {
+        using var read = conn.CreateCommand();
+        read.Transaction = tx;
+        read.CommandText = "SELECT next_value FROM entry_numbering WHERE name='placeholder'";
+        long next = Convert.ToInt64(read.ExecuteScalar(), CultureInfo.InvariantCulture);
+        using var bump = conn.CreateCommand();
+        bump.Transaction = tx;
+        bump.CommandText = "UPDATE entry_numbering SET next_value=next_value+1 WHERE name='placeholder'";
+        bump.ExecuteNonQuery();
+        return next;
+    }
+
+    private static void ReservePlaceholderNo(SqliteConnection conn, SqliteTransaction tx, long used)
+    {
+        if (used <= 0) return;
+        using var read = conn.CreateCommand();
+        read.Transaction = tx;
+        read.CommandText = "SELECT next_value FROM entry_numbering WHERE name='placeholder'";
+        long next = Convert.ToInt64(read.ExecuteScalar(), CultureInfo.InvariantCulture);
+        if (next > used) return;
+        using var bump = conn.CreateCommand();
+        bump.Transaction = tx;
+        bump.CommandText = "UPDATE entry_numbering SET next_value=$value WHERE name='placeholder'";
+        bump.Parameters.AddWithValue("$value", used + 1);
+        bump.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// 手工建条目：无原片也能入库元数据；标题留空时写入全库唯一占位标题，状态为待关联。
+    /// </summary>
+    internal LibraryEntry CreateManual(string? code, string? title,
+        IEnumerable<string>? actors, IEnumerable<string>? directors, IEnumerable<string>? categories)
+    {
+        code = (code ?? "").Trim();
+        title = (title ?? "").Trim();
+        var actorList = NormalizeNames(actors);
+        var directorList = NormalizeNames(directors);
+        var categoryList = NormalizeNames(categories);
+        var now = NowIso();
+
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        if (code.Length > 0)
+        {
+            using var dup = conn.CreateCommand();
+            dup.Transaction = tx;
+            dup.CommandText = "SELECT id FROM entries WHERE code=$code LIMIT 1";
+            dup.Parameters.AddWithValue("$code", code);
+            if (dup.ExecuteScalar() != null)
+                throw new InvalidOperationException($"编号已存在：{code}");
+        }
+
+        long placeholderNo = 0;
+        if (title.Length == 0)
+        {
+            placeholderNo = NextPlaceholderNo(conn, tx);
+            title = PlaceholderTitle.Format(placeholderNo);
+        }
+
+        long id;
+        using (var ins = conn.CreateCommand())
+        {
+            ins.Transaction = tx;
+            ins.CommandText = """
+                INSERT INTO entries (
+                    code, title, file_path, file_status, placeholder_no, title_is_placeholder,
+                    created_at, updated_at
+                ) VALUES (
+                    $code, $title, '', $status, $placeholderNo, $isPlaceholder, $now, $now
+                );
+                SELECT last_insert_rowid();
+                """;
+            ins.Parameters.AddWithValue("$code", code);
+            ins.Parameters.AddWithValue("$title", title);
+            ins.Parameters.AddWithValue("$status", StatusPending);
+            ins.Parameters.AddWithValue("$placeholderNo", placeholderNo);
+            ins.Parameters.AddWithValue("$isPlaceholder", placeholderNo > 0 ? 1 : 0);
+            ins.Parameters.AddWithValue("$now", now);
+            id = (long)ins.ExecuteScalar()!;
+        }
+
+        ReplaceLinks(conn, tx, id, RoleActor, actorList);
+        ReplaceLinks(conn, tx, id, RoleDirector, directorList);
+        ReplaceCategories(conn, tx, id, categoryList);
+        SyncFts(conn, tx, id);
+        CleanupOrphans(conn, tx);
+        tx.Commit();
+        return GetById(id) ?? new LibraryEntry { Id = id, Title = title, FileStatus = StatusPending };
     }
 
     // ---------------------------------------------------------------- 入库
@@ -215,7 +335,7 @@ public sealed partial class LibraryStore
                     audio_codec=$ac, audio_sample_rate=$asr, audio_channels=$ach,
                     bitrate=$br, file_size=$fs, container=$container,
                     file_path=$path, fingerprint=$fp, file_status='online',
-                    file_mtime_utc=$mtime, updated_at=$now
+                    file_mtime_utc=$mtime, original_file_name=$orig, updated_at=$now
                 WHERE id=$id
                 """;
             BindTechnical(upd, info, path, fingerprint, mtime, now);
@@ -224,22 +344,36 @@ public sealed partial class LibraryStore
             return (eid, false);
         }
 
+        // 文件名乱码/无意义时不猜标题：写占位标题，原文件名仍单独保留。
+        string title = "";
+        long placeholderNo = 0;
+        if (TitleQuality.LooksGarbled(path))
+        {
+            placeholderNo = NextPlaceholderNo(conn, tx);
+            title = PlaceholderTitle.Format(placeholderNo);
+        }
+
         using (var ins = conn.CreateCommand())
         {
             ins.Transaction = tx;
             ins.CommandText = """
                 INSERT INTO entries (
-                    duration, width, height, fps, video_codec, video_profile, pixel_format,
+                    title, duration, width, height, fps, video_codec, video_profile, pixel_format,
                     audio_codec, audio_sample_rate, audio_channels, bitrate, file_size, container,
-                    file_path, fingerprint, file_status, file_mtime_utc, created_at, updated_at
+                    file_path, fingerprint, file_status, file_mtime_utc,
+                    original_file_name, placeholder_no, title_is_placeholder, created_at, updated_at
                 ) VALUES (
-                    $duration, $width, $height, $fps, $vc, $vp, $pf,
+                    $title, $duration, $width, $height, $fps, $vc, $vp, $pf,
                     $ac, $asr, $ach, $br, $fs, $container,
-                    $path, $fp, 'online', $mtime, $now, $now
+                    $path, $fp, 'online', $mtime,
+                    $orig, $placeholderNo, $isPlaceholder, $now, $now
                 );
                 SELECT last_insert_rowid();
                 """;
             BindTechnical(ins, info, path, fingerprint, mtime, now);
+            ins.Parameters.AddWithValue("$title", title);
+            ins.Parameters.AddWithValue("$placeholderNo", placeholderNo);
+            ins.Parameters.AddWithValue("$isPlaceholder", placeholderNo > 0 ? 1 : 0);
             long id = (long)ins.ExecuteScalar()!;
             SyncFts(conn, tx, id);
             return (id, true);
@@ -263,6 +397,7 @@ public sealed partial class LibraryStore
         cmd.Parameters.AddWithValue("$br", info?.BitRate ?? 0);
         cmd.Parameters.AddWithValue("$fs", info?.Size ?? 0);
         cmd.Parameters.AddWithValue("$container", info?.ContainerText ?? "");
+        cmd.Parameters.AddWithValue("$orig", Path.GetFileName(path));
         cmd.Parameters.AddWithValue("$path", path);
         cmd.Parameters.AddWithValue("$fp", fp ?? "");
         cmd.Parameters.AddWithValue("$mtime", mtime);
@@ -341,7 +476,15 @@ public sealed partial class LibraryStore
             using (var upd = conn.CreateCommand())
             {
                 upd.Transaction = tx;
-                upd.CommandText = "UPDATE entries SET code=$code, title=$title, updated_at=$now WHERE id=$id";
+                upd.CommandText = """
+                    UPDATE entries SET
+                        code=$code, title=$title,
+                        title_is_placeholder=CASE
+                            WHEN placeholder_no > 0 AND $title = '未知视频' || printf('%03d', placeholder_no) THEN 1
+                            ELSE 0 END,
+                        updated_at=$now
+                    WHERE id=$id
+                    """;
                 upd.Parameters.AddWithValue("$code", code);
                 upd.Parameters.AddWithValue("$title", title);
                 upd.Parameters.AddWithValue("$now", now);
@@ -382,7 +525,7 @@ public sealed partial class LibraryStore
                 audio_codec=$ac, audio_sample_rate=$asr, audio_channels=$ach,
                 bitrate=$br, file_size=$fs, container=$container,
                 file_path=$path, fingerprint=$fp, file_status=$status,
-                file_mtime_utc=$mtime, updated_at=$now
+                file_mtime_utc=$mtime, original_file_name=$orig, updated_at=$now
             WHERE id=$id
             """;
         BindTechnical(upd, info, path, fingerprint, mtime, now);
@@ -392,6 +535,37 @@ public sealed partial class LibraryStore
         tx.Commit();
     }
 
+    /// <summary>把本地文件关联到已有条目（占位条目拿到原片后走这里回填技术参数）。</summary>
+    internal void LinkFile(long id, string path, MediaInfo? info, string fingerprint)
+    {
+        path = Path.GetFullPath(path);
+        if (!File.Exists(path)) throw new FileNotFoundException("原片不存在", path);
+        fingerprint ??= "";
+
+        using var conn = Open();
+        using (var check = conn.CreateCommand())
+        {
+            check.CommandText = """
+                SELECT id FROM entries
+                WHERE id<>$id AND (file_path=$path OR ($fp<>'' AND fingerprint=$fp))
+                LIMIT 1
+                """;
+            check.Parameters.AddWithValue("$id", id);
+            check.Parameters.AddWithValue("$path", path);
+            check.Parameters.AddWithValue("$fp", fingerprint);
+            if (check.ExecuteScalar() is long other)
+                throw new InvalidOperationException($"该原片已关联到其他条目（id={other}），未重复关联");
+        }
+        using (var exists = conn.CreateCommand())
+        {
+            exists.CommandText = "SELECT COUNT(*) FROM entries WHERE id=$id";
+            exists.Parameters.AddWithValue("$id", id);
+            if ((long)exists.ExecuteScalar()! == 0)
+                throw new InvalidOperationException("条目不存在或已被删除");
+        }
+        UpdateTechnical(id, path, info, fingerprint);
+    }
+
     /// <summary>检查所有原片的文件状态，更新在线/丢失标记，返回状态发生变化的条目数。</summary>
     public int RefreshFileStatuses()
     {
@@ -399,7 +573,7 @@ public sealed partial class LibraryStore
         var rows = new List<(long Id, string Path, string Status)>();
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, file_path, file_status FROM entries";
+            cmd.CommandText = $"SELECT id, file_path, file_status FROM entries WHERE file_status<>'{StatusPending}'";
             using var r = cmd.ExecuteReader();
             while (r.Read()) rows.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
         }
@@ -574,17 +748,27 @@ public sealed partial class LibraryStore
             ps.Add(("$status", query.FileStatus.Trim().ToLowerInvariant()));
             where.Add("e.file_status = $status");
         }
+        switch ((query.EntryFlag ?? "").Trim().ToLowerInvariant())
+        {
+            case "pending":
+                where.Add($"e.file_status = '{StatusPending}'");
+                break;
+            case "placeholder":
+                where.Add("e.title_is_placeholder = 1");
+                break;
+        }
 
         string whereSql = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : "";
 
         using var conn = Open();
-        int total, online, missing;
+        int total, online, missing, pending;
         using (var stats = conn.CreateCommand())
         {
             stats.CommandText = $"""
                 SELECT COUNT(*),
                        COALESCE(SUM(CASE WHEN e.file_status='online' THEN 1 ELSE 0 END), 0),
-                       COALESCE(SUM(CASE WHEN e.file_status='missing' THEN 1 ELSE 0 END), 0)
+                       COALESCE(SUM(CASE WHEN e.file_status='missing' THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN e.file_status='pending' THEN 1 ELSE 0 END), 0)
                 FROM entries e {whereSql}
                 """;
             foreach (var (name, value) in ps) stats.Parameters.AddWithValue(name, value);
@@ -593,6 +777,7 @@ public sealed partial class LibraryStore
             total = r.GetInt32(0);
             online = r.GetInt32(1);
             missing = r.GetInt32(2);
+            pending = r.GetInt32(3);
         }
 
         var entries = new List<LibraryEntry>();
@@ -617,6 +802,7 @@ public sealed partial class LibraryStore
             TotalCount = total,
             OnlineCount = online,
             MissingCount = missing,
+            PendingCount = pending,
             Offset = offset,
         };
     }
@@ -826,8 +1012,9 @@ public sealed partial class LibraryStore
             {
                 try { exists = File.Exists(path); } catch { exists = false; }
             }
-            string status = exists ? StatusOnline : StatusMissing;
+            string status = path.Length == 0 ? StatusPending : exists ? StatusOnline : StatusMissing;
             string mtime = exists ? File.GetLastWriteTimeUtc(path).ToString("o") : (src.FileModifiedUtc ?? "");
+            ReservePlaceholderNo(conn, tx, src.PlaceholderNo);
             string createdAt = string.IsNullOrWhiteSpace(src.CreatedAt) ? now : src.CreatedAt;
             string updatedAt = string.IsNullOrWhiteSpace(src.UpdatedAt) ? now : src.UpdatedAt;
 
@@ -842,6 +1029,7 @@ public sealed partial class LibraryStore
                         audio_codec, audio_sample_rate, audio_channels,
                         bitrate, file_size, container,
                         file_path, fingerprint, file_status, file_mtime_utc,
+                        original_file_name, placeholder_no, title_is_placeholder,
                         created_at, updated_at
                     ) VALUES (
                         $code, $title, $duration, $width, $height, $fps,
@@ -849,6 +1037,7 @@ public sealed partial class LibraryStore
                         $ac, $asr, $ach,
                         $br, $fs, $container,
                         $path, $fp, $status, $mtime,
+                        $orig, $placeholderNo, $isPlaceholder,
                         $created, $updated
                     );
                     SELECT last_insert_rowid();
@@ -872,6 +1061,9 @@ public sealed partial class LibraryStore
                 ins.Parameters.AddWithValue("$fp", fp);
                 ins.Parameters.AddWithValue("$status", status);
                 ins.Parameters.AddWithValue("$mtime", mtime);
+                ins.Parameters.AddWithValue("$orig", src.OriginalFileName ?? "");
+                ins.Parameters.AddWithValue("$placeholderNo", src.PlaceholderNo);
+                ins.Parameters.AddWithValue("$isPlaceholder", src.TitleIsPlaceholder ? 1 : 0);
                 ins.Parameters.AddWithValue("$created", createdAt);
                 ins.Parameters.AddWithValue("$updated", updatedAt);
                 newId = (long)ins.ExecuteScalar()!;
@@ -1119,6 +1311,9 @@ public sealed partial class LibraryStore
                 Fingerprint = r.GetString(r.GetOrdinal("fingerprint")),
                 FileStatus = r.GetString(r.GetOrdinal("file_status")),
                 FileModifiedUtc = r.GetString(r.GetOrdinal("file_mtime_utc")),
+                OriginalFileName = r.GetString(r.GetOrdinal("original_file_name")),
+                PlaceholderNo = r.GetInt64(r.GetOrdinal("placeholder_no")),
+                TitleIsPlaceholder = r.GetInt32(r.GetOrdinal("title_is_placeholder")) != 0,
                 CreatedAt = r.GetString(r.GetOrdinal("created_at")),
                 UpdatedAt = r.GetString(r.GetOrdinal("updated_at")),
             });
