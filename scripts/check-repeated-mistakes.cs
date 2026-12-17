@@ -88,10 +88,11 @@
 //      (rules 19-21 are checked on the working tree)
 //  22. The user-facing zip package version comes only from the tag on HEAD, not from
 //      auto-inferred signals (git describe, --dirty, commit short hash, or "latest tag"
-//      via --sort). A package must be cut by a release action (`git tag`), so the zip name
-//      matches the release tag exactly and feedback can name a real version. The error
-//      names the forbidden signal and the one supported source. Checked on both trees so
-//      `--ref` can prove it catches the historical auto-inferring version.
+//      via --sort) or from csproj <Version> (which drifts across tags). A package must be
+//      cut by a release action (`git tag`), so the zip name matches the release tag exactly
+//      and feedback can name a real version. The error names the forbidden signal and the
+//      one supported source. Checked on both trees so `--ref` can prove it catches the
+//      historical auto-inferring version.
 //      (working tree + --ref)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
@@ -345,6 +346,12 @@ static List<string> CheckZipVersionSource(string root, string? gitRef)
             {
                 errors.Add($"{rel}:{lineno}: dirty state folded into the package version; " +
                            "a package is cut by a release action (git tag), not by auto-detected worktree state");
+            }
+            if (code.Contains("<Version>", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}:{lineno}: version read from csproj <Version>; it drifts across tags " +
+                           "(several releases shipped with the same <Version>), so the zip name would not " +
+                           "match the release tag — read the tag on HEAD with `git tag --points-at HEAD`");
             }
         }
         string allCode = string.Join("\n", SplitLines(text).Select(line =>
