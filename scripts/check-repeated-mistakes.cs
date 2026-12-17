@@ -78,11 +78,11 @@
 //      when edited with sed/redirects or written by tools that default to LF. The error names
 //      file and line.
 //  20. The main checkout stays on `main` and clean: no feature branch checked out there and no
-//      uncommitted/untracked changes. All development happens in a linked worktree
-//      (`git worktree add ../clipvault-dev/<branch> -b <branch>`), so the main worktree can
-//      always run gate/pack from a clean main. Switching to a feature branch inside the main
-//      worktree is rejected the same way as editing it. Checked on the working tree only
-//      (skipped for --ref).
+//      uncommitted/untracked changes. All development happens in a linked worktree created by
+//      `dotnet run scripts/worktree-add.cs -- <branch>` (it also links runtime/testdata assets),
+//      so the main worktree can always run gate/pack from a clean main. Switching to a feature
+//      branch inside the main worktree is rejected the same way as editing it. Checked on the
+//      working tree only (skipped for --ref).
 //  21. Every feature recipe under .agents/skills/verify-clipvault/features/*.md (except
 //      README.md) keeps the entry contract: an H1 title followed by exactly these H2 sections
 //      in order: Sub-features, How to get to it (user POV), Driving it with control-clipvault,
@@ -96,7 +96,13 @@
 //      and feedback can name a real version. The error names the forbidden signal and the
 //      one supported source. Checked on both trees so `--ref` can prove it catches the
 //      historical auto-inferring version.
-//      (working tree + --ref)
+//  23. Worktree creation has one supported path: `scripts/worktree-add.cs`, which links the
+//      main worktree's runtime/ffmpeg, runtime/libmpv/win-x64 and testdata/*.mp4. Invoking
+//      git's worktree add subcommand directly in live surfaces, docs or checker hints
+//      produces a worktree without those ignored assets, so tests and selftests silently
+//      skip/fail there. Only scripts/worktree-add.cs itself may spell the raw command.
+//      Checked on both trees (working tree + --ref) so the historical hints can be used as proof.
+//      (rules 22-23 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -184,6 +190,7 @@ try
     errors.AddRange(CheckSource(root, gitRef));
     errors.AddRange(CheckVersions(root, gitRef));
     errors.AddRange(CheckZipVersionSource(root, gitRef));
+    errors.AddRange(CheckWorktreeSingleWay(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckColors(root, gitRef));
     errors.AddRange(CheckAppResources(root, gitRef));
@@ -225,7 +232,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, worktree-single-way, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1039,8 +1046,8 @@ static List<string> CheckMainWorktreeClean(string root)
     if (branch.Length > 0 && branch != "main")
     {
         errors.Add($"主工作树必须在 main（当前检出 {branch}）；所有开发在 linked worktree 进行：" +
-                   $"运行 git switch main 切回主分支，再运行 git worktree add ../clipvault-dev/{branch} {branch} " +
-                   $"（新分支用 -b {branch}），在新工作树里改动并提交");
+                   $"运行 git switch main 切回主分支，再运行 dotnet run scripts/worktree-add.cs -- {branch} " +
+                   "（已存在分支会直接检出，不存在则新建，并自动链接 runtime/testdata 资产）");
     }
     var dirty = SplitLines(RunGit(root, ["status", "--porcelain", "--untracked-files=normal"], throwOnError: false))
         .Where(l => l.Trim().Length > 0)
@@ -1051,8 +1058,36 @@ static List<string> CheckMainWorktreeClean(string root)
     }
     string sample = string.Join("、", dirty.Take(3).Select(l => l.Trim()));
     errors.Add($"主工作树有 {dirty.Count} 项未提交改动（{sample}{(dirty.Count > 3 ? "…" : "")}）；" +
-               "主工作树必须保持在 main 且干净：先运行 git worktree add ../clipvault-dev/<分支名> -b <分支名>，" +
-               "在新工作树里改动并提交后再合并回 main（已有的未提交改动先 git stash 搬过去或还原）");
+               "主工作树必须保持在 main 且干净：先运行 dotnet run scripts/worktree-add.cs -- <分支名> 开工作树，" +
+               "把改动搬过去提交后再合并回 main（已有的未提交改动先 git stash 搬过去或还原）");
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 23
+
+static List<string> CheckWorktreeSingleWay(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var rawAddRe = new Regex(@"\bgit\s+worktree\s+add\b");
+    foreach (var (rel, text) in LiveSurfaceFiles(root, gitRef))
+    {
+        if (rel == "scripts/worktree-add.cs")
+        {
+            continue; // 唯一实现者：内部才允许直接执行 git 的 worktree add 子命令
+        }
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            if (!rawAddRe.IsMatch(line))
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{lineno}: 直接执行 git 的 worktree add 子命令；统一用 " +
+                       "`dotnet run scripts/worktree-add.cs -- <分支名>`（自动链接主工作树的 runtime 与 testdata，" +
+                       "裸命令建出的工作树缺这些忽略资产，测试与自测会静默跳过）");
+        }
+    }
     return errors;
 }
 

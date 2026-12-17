@@ -1,10 +1,7 @@
 #!/usr/bin/env dotnet
-// 创建特性工作树并自动链接主工作树的本地资产（runtime、testdata）：
-//   git worktree add ../clipvault-dev/<分支名> -b <分支名>
-//   link-assets.cs 挂 runtime/ffmpeg、runtime/libmpv/win-x64 与 testdata/*.mp4
-//
-// 用法（主工作树根目录）：
+// 创建或检出特性工作树并自动链接主工作树的本地资产（runtime、testdata）：
 //   dotnet run scripts/worktree-add.cs -- <分支名> [--base <起点ref>] [--path <目录>] [--no-link]
+//   分支已存在时直接检出该分支并链接资产；不存在时从 --base（默认 HEAD）新建再链接。
 //
 // 默认目录：主工作树同级 ../clipvault-dev/<分支名（/ 替换为 -）>。
 
@@ -69,8 +66,25 @@ if (Directory.Exists(targetDir) || File.Exists(targetDir))
     return 2;
 }
 
-var addArgs = new List<string> { "-C", mainRoot, "worktree", "add", "-b", branch, targetDir };
-if (!string.IsNullOrWhiteSpace(baseRef)) addArgs.Add(baseRef);
+bool branchExists = Run("git", ["-C", mainRoot, "show-ref", "--verify", "--quiet", $"refs/heads/{branch}"]).ExitCode == 0;
+if (branchExists && !string.IsNullOrWhiteSpace(baseRef))
+{
+    Console.Error.WriteLine($"[worktree-add] --base 只用于新建分支，分支 {branch} 已存在");
+    return 2;
+}
+var addArgs = new List<string> { "-C", mainRoot, "worktree", "add" };
+if (branchExists)
+{
+    addArgs.Add(targetDir);
+    addArgs.Add(branch);
+}
+else
+{
+    addArgs.Add("-b");
+    addArgs.Add(branch);
+    addArgs.Add(targetDir);
+    if (!string.IsNullOrWhiteSpace(baseRef)) addArgs.Add(baseRef);
+}
 var add = Run("git", addArgs);
 if (add.StdOut.Length > 0) Console.Write(add.StdOut);
 if (add.StdErr.Length > 0) Console.Error.Write(add.StdErr);
@@ -108,14 +122,15 @@ if (!noLink)
     }
 }
 
-Console.WriteLine($"[worktree-add] 已创建工作树：{targetDir}（分支 {branch}）");
+Console.WriteLine($"[worktree-add] 已创建工作树：{targetDir}（分支 {branch}，{(branchExists ? "检出已有分支" : "新建分支")}）");
 Console.WriteLine($"[worktree-add] 下一步：cd \"{targetDir}\" && dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug");
 return 0;
 
 static void PrintUsage()
 {
     Console.WriteLine("用法: dotnet run scripts/worktree-add.cs -- <分支名> [--base <起点ref>] [--path <目录>] [--no-link]");
-    Console.WriteLine("  --base     创建分支的起点 ref（默认当前 HEAD）");
+    Console.WriteLine("  分支已存在时检出该分支；不存在时从 --base（默认当前 HEAD）新建");
+    Console.WriteLine("  --base     新建分支的起点 ref（不能与已存在分支同用）");
     Console.WriteLine("  --path     工作树目录（默认 ../clipvault-dev/<分支名>，/ 替换为 -）");
     Console.WriteLine("  --no-link  只建工作树，不链接 runtime/testdata 资产");
 }
