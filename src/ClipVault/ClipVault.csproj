@@ -8,9 +8,12 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- clippy 等价档：推荐规则集全部当警告，再由 TreatWarningsAsErrors 升级为错误。
-         All 档去重后 718 条（CA2007 ConfigureAwait、CA1303 本地化字符串等）与 Avalonia GUI 冲突，明确不采用。
-         第三方分析器同样不引入：Meziantou.Analyzer 去重后新增 559 条，其中 MA0004(ConfigureAwait)、MA0006(String.Equals)、
-         MA0048(文件名匹配)、MA0016、MA0051 合计约 500 条对本项目是反的，必须逐条关掉才能用——那是更多 mute，不是更严格。
+         All 档会引入大量与本项目冲突的规则（CA2007 ConfigureAwait、CA1303 本地化字符串等），明确不采用。
+         第三方分析器同样不引入：Meziantou 默认规则里的 MA0004(ConfigureAwait)、MA0006(String.Equals)、
+         MA0048(文件名匹配)、MA0016、MA0051 与 Avalonia GUI 和 partial 分部文件相反，必须逐条关掉才能用——
+         那是更多 mute，不是更严格。
+         具体条数不写死在这里（会随代码漂移）：需要时临时设 AnalysisMode=All（或临时加包）构建，
+         按 gate 报的「去重后」口径统计即可。
          要改这个决定，须同步改 scripts/check-repeated-mistakes.cs 规则 11 并走评审。 -->
     <AnalysisMode>Recommended</AnalysisMode>
     <!-- 依赖审计覆盖传递依赖，漏洞告警同样被 TreatWarningsAsErrors 升级为错误 -->

@@ -61,7 +61,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    点击工具栏 **剪辑**（或媒体库条目详情的 **剪辑**）进入剪辑台：时间轴变为带缩略图条的关键帧时间轴，右侧面板用「起点 = 播放头（吸附）」「终点 = 播放头（吸附）」设置裁剪点并「添加片段」；片段按列表顺序导出，单段走无损裁剪，多段参数一致走无损合并；参数不一致时拒绝合并并反馈差异字段，提示先统一参数。剪辑中仍可切换 720p/1080p/480p 代理预览；「系统播放器打开原片」或应用内播放失败时使用系统默认播放器兜底。
 
-5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 23 项检查，M2 搜索/重定位自测 22 项、M3 备份/导入自测 11 项、M4 剪辑台自测 18 项、M5 压测自测 11 项（默认 1000 条合成条目 + 20 个真实小视频）、媒体进程 module 自测 15 项（3 项真实 adapter + 8 项 fake adapter + 1 项统一探测解析 + 3 项播放源状态机假 player / 假 proxy）、片尾状态与重播自测 6 项。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
+5. 运行自测。每个场景的检查项数量由 helper 的 `EXPECTED_CHECKS` 在运行时断言并打印（`selftest: PASS checks=N/M`），本文不复述具体条数；M5 的合成条目数用 `--selftest-m5-count N` 调整（默认值见 `--help`）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
 
    ```bash
    src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
@@ -99,9 +99,11 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 ## 验证脚本
 
-静态门禁一条命令：`dotnet run scripts/gate.cs -- --fast`（12 条防复发规则 + 严格构建 `AnalysisMode=Recommended`、警告即错误 + `dotnet format --verify-no-changes` 格式校验）；提交或打包前用 `-- --full` 追加裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、单元测试、依赖漏洞审计、`packages.lock.json` 锁文件检查与性能阈值（冷启动中位数 / 工作集，需桌面会话）。
+静态门禁只有一条命令：`dotnet run scripts/gate.cs -- --fast`。它跑防复发规则、严格构建（`AnalysisMode=Recommended`，警告即错误）和 `dotnet format --verify-no-changes`。
 
-单元测试在 `tests/ClipVault.Tests/`（MSTest 4，纯逻辑：ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件），与主工程同一严格档；端到端行为仍由下方 `--selftest` 场景证明。
+提交或打包前改用 `-- --full`。它在上面三步之外追加：裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、单元测试、依赖漏洞审计、`packages.lock.json` 锁文件检查、性能阈值（冷启动中位数与工作集，需要桌面会话）。
+
+单元测试在 `tests/ClipVault.Tests/`，用 MSTest 4，覆盖纯逻辑：ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件。测试工程与主工程同一严格档。端到端行为仍由下面的 `--selftest` 场景证明。
 
 `.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：
 

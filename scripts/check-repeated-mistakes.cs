@@ -49,7 +49,11 @@
 //  14. No probe files left behind (`__*probe*`). Proving a rule catches a mistake must use
 //      `--ref <commit>` on this script; injecting temporary files into the working tree and
 //      forgetting them is how a "proof" turns into a broken checkout.
-//      (rules 13 and 14 are checked on the working tree)
+//  15. No hard-coded self-test check counts in live surfaces. The count lives in
+//      control_clipvault.cs's EXPECTED_CHECKS and is asserted plus printed at run time
+//      (`selftest: PASS checks=N/M`); a number copied into prose silently goes stale the first
+//      time a scenario gains or loses a check, and nobody notices because nothing fails.
+//      (rules 13-15 are checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -75,7 +79,7 @@ for (int i = 0; i < args.Length; i++)
 {
     if (args[i] is "-h" or "--help")
     {
-        Console.WriteLine("Repeated-mistake guard rails (9 rules; see the header of scripts/check-repeated-mistakes.cs).");
+        Console.WriteLine("Repeated-mistake guard rails; the numbered rule list is the header comment of scripts/check-repeated-mistakes.cs.");
         Console.WriteLine("  --ref <git-ref>  scan that commit's tree instead of the working tree");
         return 0;
     }
@@ -121,6 +125,7 @@ try
         errors.AddRange(CheckProjectConsistency(root));
         errors.AddRange(CheckScriptReferences(root));
         errors.AddRange(CheckProbeLeftovers(root));
+        errors.AddRange(CheckCheckCounts(root));
     }
 }
 catch (Exception ex)
@@ -143,7 +148,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, and ffmpeg-runtime rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, and ffmpeg-runtime rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -594,6 +599,30 @@ static List<string> CheckProbeLeftovers(string root)
             errors.Add($"{rel}: 探针文件残留；证明某条规则能拦住错误请用 " +
                        "dotnet run scripts/check-repeated-mistakes.cs -- --ref <提交>，" +
                        "不要往工作区注入临时文件（用完必须删掉）");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 15
+
+static List<string> CheckCheckCounts(string root)
+{
+    var errors = new List<string>();
+    var countRe = new Regex(@"\d+\s*项检查");
+    foreach (var (rel, text) in LiveSurfaceFiles(root, null))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            if (!countRe.IsMatch(line))
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{lineno}: 硬编码了自测检查项数量（场景一变就漂移）；数量由 " +
+                       ".agents/skills/verify-clipvault/scripts/control_clipvault.cs 的 EXPECTED_CHECKS " +
+                       "在运行时断言并打印（selftest: PASS checks=N/M），改成引用这条运行时输出");
         }
     }
     return errors;
