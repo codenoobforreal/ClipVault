@@ -72,6 +72,7 @@ public partial class MainWindow : Window
     private string? _selfTestVideo;
     private string? _selfTestLibraryVideo;
     private string? _selfTestM2Video;
+    private string? _selfTestM3Video;
     private string? _selfTestReportPath;
     private bool _selfTestProxyFailure;
     private int _selfTestProxyHeight = 720;
@@ -159,6 +160,16 @@ public partial class MainWindow : Window
                 _selfTestM2Video = a["--selftest-m2=".Length..];
                 continue;
             }
+            if (a == "--selftest-m3" && i + 1 < args.Length)
+            {
+                _selfTestM3Video = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-m3=", StringComparison.Ordinal))
+            {
+                _selfTestM3Video = a["--selftest-m3=".Length..];
+                continue;
+            }
             if (a == "--selftest-proxy-height" && i + 1 < args.Length && int.TryParse(args[++i], out var proxyHeight))
             {
                 _selfTestProxyHeight = proxyHeight is 480 or 720 or 1080 ? proxyHeight : 720;
@@ -191,7 +202,12 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_selfTestM2Video != null)
+        if (_selfTestM3Video != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m3-report.json");
+            _ = RunM3SelfTestAsync(_selfTestM3Video, reportPath);
+        }
+        else if (_selfTestM2Video != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m2-report.json");
             _ = RunM2SelfTestAsync(_selfTestM2Video, reportPath);

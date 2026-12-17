@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using ClipVault.Backup;
 using ClipVault.Library;
 using ClipVault.Media;
 using ClipVault.ViewModels;
@@ -23,8 +24,14 @@ public partial class LibraryView : UserControl
     /// <summary>自测可替换文件选择器来源；生产为空时使用 Avalonia 原生文件选择器。</summary>
     public Func<Task<IReadOnlyList<string>>>? FilePickerOverride { get; set; }
 
-    /// <summary>自测可替换目录选择器来源（重定位指定目录）。</summary>
+    /// <summary>自测可替换目录选择器来源（重定位指定目录 / 导入后扫描目录）。</summary>
     public Func<Task<string?>>? FolderPickerOverride { get; set; }
+
+    /// <summary>自测可替换备份导出路径选择器来源。</summary>
+    public Func<Task<string?>>? ExportPathOverride { get; set; }
+
+    /// <summary>自测可替换备份导入文件选择器来源。</summary>
+    public Func<Task<string?>>? ImportPathOverride { get; set; }
 
     public LibraryViewModel ViewModel => _vm;
     public LibraryStore? Store => _store;
@@ -111,6 +118,185 @@ public partial class LibraryView : UserControl
 
     public void ReloadSelecting(long? id) => Reload(id);
 
+    // ---------------------------------------------------------------- 备份导出 / 导入
+
+    /// <summary>把当前媒体库导出为 .mblib 备份包（不含原片视频文件）。</summary>
+    public async Task<BackupExportResult?> ExportBackupAsync()
+    {
+        if (_store == null) return null;
+        try
+        {
+            string? path;
+            if (ExportPathOverride != null)
+            {
+                path = await ExportPathOverride();
+            }
+            else
+            {
+                var top = TopLevel.GetTopLevel(this);
+                if (top?.StorageProvider == null) return null;
+                var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "导出 ClipVault 备份包",
+                    SuggestedFileName = $"ClipVault-{DateTime.Now:yyyyMMdd-HHmmss}{BackupService.Extension}",
+                    DefaultExtension = "mblib",
+                    FileTypeChoices = new[]
+                    {
+                        new FilePickerFileType("ClipVault 备份包") { Patterns = new[] { "*.mblib" } },
+                    },
+                });
+                path = file?.TryGetLocalPath();
+            }
+            if (string.IsNullOrWhiteSpace(path)) return null;
+
+            var store = _store;
+            var target = path!;
+            _vm.IsBusy = true;
+            _vm.StatusText = "正在导出备份…";
+            var res = await Task.Run(() => BackupService.Export(store, target));
+            _vm.IsBusy = false;
+            _vm.StatusText = $"备份导出成功：{res.EntryCount} 条条目，{MediaProbe.FormatSize(res.SizeBytes)} → {res.FilePath}";
+            DiagLog.Write($"backup export: {res.FilePath} entries={res.EntryCount} size={res.SizeBytes}");
+            return res;
+        }
+        catch (Exception ex)
+        {
+            _vm.IsBusy = false;
+            DiagLog.Write("backup export failed: " + ex);
+            _vm.StatusText = "备份导出失败：" + ex.Message;
+            return null;
+        }
+    }
+
+    private async void OnExportBackupClick(object? sender, RoutedEventArgs e)
+    {
+        await ExportBackupAsync();
+    }
+
+    private async void OnImportMergeClick(object? sender, RoutedEventArgs e)
+    {
+        await ImportBackupAsync(ImportMode.Merge);
+    }
+
+    private async void OnImportReplaceClick(object? sender, RoutedEventArgs e)
+    {
+        await ImportBackupAsync(ImportMode.Replace);
+    }
+
+    /// <summary>导入 .mblib 备份包：合并进现有库，或清空现有库后重建。导入后有缺失新条目时提示选择目录自动扫描重绑定。</summary>
+    public async Task<ImportOutcome> ImportBackupAsync(ImportMode mode)
+    {
+        if (_store == null) return new ImportOutcome { Message = "媒体库未初始化" };
+        var store = _store;
+        try
+        {
+            if (mode == ImportMode.Replace)
+            {
+                var owner = TopLevel.GetTopLevel(this) as Window;
+                long current = store.CountEntries();
+                bool confirmed = owner == null || await ConfirmDialog.ShowAsync(
+                    owner,
+                    $"清空重建媒体库将删除当前 {current} 条条目、人员与类别，再导入备份包；原片视频文件不会被删除。确定继续？",
+                    "清空并导入");
+                if (!confirmed) return new ImportOutcome { Message = "已取消重建导入" };
+            }
+
+            string? path;
+            if (ImportPathOverride != null)
+            {
+                path = await ImportPathOverride();
+            }
+            else
+            {
+                var top = TopLevel.GetTopLevel(this);
+                if (top?.StorageProvider == null) return new ImportOutcome { Message = "文件选择器不可用" };
+                var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "选择 ClipVault 备份包（.mblib）",
+                    AllowMultiple = false,
+                    FileTypeFilter = new[]
+                    {
+                        new FilePickerFileType("ClipVault 备份包") { Patterns = new[] { "*.mblib" } },
+                        FilePickerFileTypes.All,
+                    },
+                });
+                path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+            }
+            if (string.IsNullOrWhiteSpace(path))
+                return new ImportOutcome { Message = "未选择备份包" };
+
+            _vm.IsBusy = true;
+            _vm.StatusText = $"正在导入备份：{Path.GetFileName(path)}…";
+            var p = path!;
+            var summary = await Task.Run(() => BackupService.Import(store, p, new ImportOptions { Mode = mode }));
+            _vm.IsBusy = false;
+
+            long? selectId = summary.CreatedIds.Count > 0 ? summary.CreatedIds[0]
+                : summary.MergedIds.Count > 0 ? summary.MergedIds[0] : null;
+            ReloadAll(selectId);
+
+            string modeLabel = mode == ImportMode.Replace ? "重建" : "合并";
+            var msg = $"备份导入完成（{modeLabel}）：备份 {summary.TotalInBackup} 条，新增 {summary.Created} 条，合并 {summary.Merged} 条";
+            if (mode == ImportMode.Replace) msg += $"，已清空 {summary.ReplacedCleared} 条旧条目";
+            msg += $"，当前缺失 {store.CountMissing()} 条";
+
+            RelocationResult? relocation = null;
+            var missingNew = store.GetMissingEntries(summary.CreatedIds);
+            if (missingNew.Count > 0)
+            {
+                _vm.StatusText = msg + $"；有 {missingNew.Count} 条新导入原片缺失，请选择目标目录扫描重绑定…";
+                string? scanDir = await PickFolderPathAsync("选择目标媒体目录（按内容指纹重新绑定缺失原片）");
+                if (!string.IsNullOrWhiteSpace(scanDir))
+                {
+                    relocation = await RelocateFromDirectoryAsync(scanDir!, summary.CreatedIds);
+                    msg += $"；扫描目录重绑定 {relocation.Relocated.Count} 条，仍丢失 {relocation.MissingRemaining} 条";
+                }
+                else
+                {
+                    msg += "；未选择扫描目录，缺失条目可稍后使用重定位按钮";
+                }
+            }
+
+            _vm.StatusText = msg;
+            DiagLog.Write($"backup import mode={mode} archive={p} created={summary.Created} merged={summary.Merged} cleared={summary.ReplacedCleared} relocated={relocation?.Relocated.Count ?? 0}");
+            return new ImportOutcome
+            {
+                Completed = true,
+                Summary = summary,
+                Relocation = relocation,
+                Message = msg,
+            };
+        }
+        catch (Exception ex)
+        {
+            _vm.IsBusy = false;
+            DiagLog.Write("backup import failed: " + ex);
+            _vm.StatusText = "备份导入失败：" + ex.Message;
+            return new ImportOutcome { Message = ex.Message };
+        }
+    }
+
+    /// <summary>重置筛选并重新加载全部条目，可选中指定条目。</summary>
+    public void ReloadAll(long? selectId = null)
+    {
+        _vm.ResetFilters();
+        _query = new EntryQuery();
+        Reload(selectId);
+    }
+
+    private async Task<string?> PickFolderPathAsync(string title)
+    {
+        if (FolderPickerOverride != null) return await FolderPickerOverride();
+        var top = TopLevel.GetTopLevel(this);
+        if (top?.StorageProvider == null) return null;
+        var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = title,
+            AllowMultiple = false,
+        });
+        return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+    }
+
     // ---------------------------------------------------------------- 重定位
 
     private async void OnRelocateHistoryClick(object? sender, RoutedEventArgs e)
@@ -137,22 +323,7 @@ public partial class LibraryView : UserControl
         if (_store == null) return null;
         try
         {
-            string? dir;
-            if (FolderPickerOverride != null)
-            {
-                dir = await FolderPickerOverride();
-            }
-            else
-            {
-                var top = TopLevel.GetTopLevel(this);
-                if (top?.StorageProvider == null) return null;
-                var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-                {
-                    Title = "选择要扫描重定位的目录",
-                    AllowMultiple = false,
-                });
-                dir = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
-            }
+            string? dir = await PickFolderPathAsync("选择要扫描重定位的目录");
             if (string.IsNullOrWhiteSpace(dir)) return null;
             IReadOnlyCollection<long>? only = null;
             if (_vm.SelectedEntry is { IsOnline: false } sel) only = new[] { sel.Id };
@@ -482,4 +653,12 @@ public partial class LibraryView : UserControl
             return false;
         }
     }
+}
+
+public sealed class ImportOutcome
+{
+    public bool Completed { get; init; }
+    public BackupImportSummary? Summary { get; init; }
+    public RelocationResult? Relocation { get; init; }
+    public string Message { get; init; } = "";
 }
