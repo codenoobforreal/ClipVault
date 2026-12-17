@@ -1,30 +1,28 @@
 using System.Diagnostics;
 using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using ClipVault.Library;
 using ClipVault.Media;
+using ClipVault.ViewModels;
 using Microsoft.Data.Sqlite;
 
-namespace ClipVault.Views;
+namespace ClipVault.Verification;
 
 /// <summary>
-/// M2 自测：多条件搜索筛选（FTS5 + LIKE 兜底、关联/时长/分辨率/编码/状态、分页）与
-/// 文件追踪/重定位（大小预筛 + 内容指纹比对、历史目录/指定目录、界面筛选与重定位入口）。
+/// M2 流程验证（无窗口）：多条件搜索筛选（FTS5 + LIKE 兜底、关联/时长/分辨率/编码/状态、分页）、
+/// 文件追踪/重定位（大小预筛 + 内容指纹比对、历史目录/指定目录）与工作台筛选/重定位流程。
 /// 使用独立临时数据库与临时目录，不污染正式媒体库。
 /// </summary>
-public partial class MainWindow
+internal sealed class SearchVerification
 {
-    private async Task RunM2SelfTestAsync(string videoPath, string reportPath)
+    private readonly MediaTools _tools;
+    public SearchVerification(MediaTools tools) => _tools = tools;
+
+    public async Task<SelfTestReport> RunAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
         report.Metrics["selftest_mode"] = "m2";
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
-        int exitCode = 1;
 
         string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m2-{Guid.NewGuid():N}");
         string tempDb = Path.Combine(tempDir, "m2.db");
@@ -53,7 +51,7 @@ public partial class MainWindow
             async Task<LibraryEntry> CreateEntryAsync(string filePath, int size, int seed, MediaInfo info,
                 string code, string title, string actors, string directors, string categories)
             {
-                byte[] bytes = MakeBytes(size, seed);
+                byte[] bytes = SelfTestSupport.MakeBytes(size, seed);
                 await File.WriteAllBytesAsync(filePath, bytes);
                 info.Size = bytes.Length;
                 string fp = await Task.Run(() => Fingerprint.ComputeQuick(filePath));
@@ -72,15 +70,15 @@ public partial class MainWindow
                 LibraryStore.ParseNameList("测试、4K"));
             var entryA = store.GetById(ingestA.EntryId)!;
 
-            var bInfo = FakeMediaInfo(300, 1920, 1080, "hevc", "Main 10", "yuv420p10le", "", 0, 0, 8_000_000);
+            var bInfo = SelfTestSupport.FakeMediaInfo(300, 1920, 1080, "hevc", "Main 10", "yuv420p10le", "", 0, 0, 8_000_000);
             var entryB = await CreateEntryAsync(Path.Combine(videosDir, "b.mp4"), 16000, 1, bInfo,
                 "B-1080-002", "Bravo 1080 HEVC", "演员乙、演员丙", "导演乙", "测试、1080p");
 
-            var cInfo = FakeMediaInfo(60, 1280, 720, "h264", "High", "yuv420p", "aac", 48000, 2, 4_000_000);
+            var cInfo = SelfTestSupport.FakeMediaInfo(60, 1280, 720, "h264", "High", "yuv420p", "aac", 48000, 2, 4_000_000);
             var entryC = await CreateEntryAsync(Path.Combine(videosDir, "c.mp4"), 18000, 2, cInfo,
                 "C-720-003", "Charlie 720 H264", "演员甲", "导演甲", "自测、720p");
 
-            var dInfo = FakeMediaInfo(30, 854, 480, "av1", "Main", "yuv420p", "opus", 48000, 2, 1_500_000);
+            var dInfo = SelfTestSupport.FakeMediaInfo(30, 854, 480, "av1", "Main", "yuv420p", "opus", 48000, 2, 1_500_000);
             var entryD = await CreateEntryAsync(Path.Combine(videosDir, "d.mp4"), 19000, 3, dInfo,
                 "D-SD-004", "Delta 低清 AV1", "演员丁", "导演丙", "自测、SD");
 
@@ -208,10 +206,11 @@ public partial class MainWindow
                 $"Zulu → {Codes(sZulu)}；Charlie → {sCharlie.TotalCount} 条");
 
             // ---------- 14. 界面筛选栏：多条件应用 / 空结果 / 非法时长 / 重置 ----------
-            ShowLibraryView();
-            LibraryView.PageSize = 200;
-            LibraryView.UseStore(store);
-            var vm = LibraryView.ViewModel;
+            var m2Ui = new FakeLibraryWorkspaceUi();
+            var ws = new LibraryWorkspace(m2Ui, _tools.FfprobePath);
+            ws.PageSize = 200;
+            ws.UseStore(store);
+            var vm = ws.ViewModel;
             vm.FilterKeyword = "试片";
             vm.FilterActor = "演员甲";
             vm.FilterCategory = "测试";
@@ -221,7 +220,7 @@ public partial class MainWindow
             vm.SelectedVideoCodec = vm.VideoCodecOptions.First(o => o.Key == "h264");
             vm.SelectedAudioCodec = vm.AudioCodecOptions.First(o => o.Key == "aac");
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "online");
-            bool applied = LibraryView.ApplyFilter();
+            bool applied = ws.ApplyFilter();
             bool uiFilterOk = applied && vm.Entries.Count == 1 && vm.Entries[0].Id == aId
                 && vm.CountText.Contains("匹配 1 条") && vm.StatusText.Contains("已应用筛选");
 
@@ -234,36 +233,36 @@ public partial class MainWindow
             vm.SelectedVideoCodec = vm.VideoCodecOptions.First(o => o.Key == "");
             vm.SelectedAudioCodec = vm.AudioCodecOptions.First(o => o.Key == "");
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "");
-            bool emptyApplied = LibraryView.ApplyFilter();
+            bool emptyApplied = ws.ApplyFilter();
             bool emptyOk = emptyApplied && vm.Entries.Count == 0 && vm.HasNoSelection && vm.EmptyHintText.StartsWith("没有匹配");
 
             vm.FilterKeyword = "";
             vm.FilterMinDuration = "abc";
-            bool badApplied = LibraryView.ApplyFilter();
+            bool badApplied = ws.ApplyFilter();
             vm.FilterMinDuration = "100";
             vm.FilterMaxDuration = "10";
-            bool badRange = LibraryView.ApplyFilter();
+            bool badRange = ws.ApplyFilter();
             bool invalidOk = !badApplied && !badRange && vm.StatusText.Contains("筛选条件错误");
 
-            LibraryView.ResetFilter();
+            ws.ResetFilter();
             bool resetOk = vm.Entries.Count == 4 && vm.FilterKeyword == "" && vm.FilterMinDuration == ""
                 && vm.SelectedResolution?.Key == "" && vm.StatusText.Contains("已重置筛选");
             report.AddCheck("界面筛选栏：多条件应用/空结果提示/非法时长拒绝/重置", uiFilterOk && emptyOk && invalidOk && resetOk,
                 $"多条件应用={applied}（条数 {vm.Entries.Count} 前验证 ok={uiFilterOk}）；空结果={emptyOk}；非法时长拒绝={invalidOk}；重置={resetOk}，重置后条数={vm.Entries.Count}");
 
             // ---------- 15. 界面分页加载更多 ----------
-            LibraryView.PageSize = 2;
-            LibraryView.Reload();
+            ws.PageSize = 2;
+            ws.Reload();
             bool p1Ok = vm.Entries.Count == 2 && vm.HasMore && vm.CountText.Contains("匹配 4 条");
-            LibraryView.LoadMore();
+            ws.LoadMore();
             bool pEndOk = vm.Entries.Count == 4 && !vm.HasMore && vm.Entries.Select(e => e.Id).Distinct().Count() == 4;
-            LibraryView.PageSize = 200;
-            LibraryView.ResetFilter();
+            ws.PageSize = 200;
+            ws.ResetFilter();
             report.AddCheck("界面分页「加载更多」（PageSize=2 逐页追加 4 条）", p1Ok && pEndOk,
                 $"首页 2 条 HasMore=true={p1Ok}；加载后 {vm.Entries.Count} 条 HasMore=false={pEndOk}");
 
             // ---------- 16. 文件追踪：移动/改名并标记丢失 ----------
-            var relocInfo = FakeMediaInfo(10, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 1, 1_000_000);
+            var relocInfo = SelfTestSupport.FakeMediaInfo(10, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 1, 1_000_000);
             var r1Orig = Path.Combine(relocOldDir, "r1.mp4");
             var entryR1 = await CreateEntryAsync(r1Orig, 30000, 11, relocInfo,
                 "R-RELOC-001", "Reloc One", "", "", "");
@@ -277,7 +276,7 @@ public partial class MainWindow
 
             string r1Renamed = Path.Combine(relocOldDir, "r1-renamed.mp4");
             string r1Decoy = Path.Combine(relocOldDir, "r1-decoy.mp4");
-            await File.WriteAllBytesAsync(r1Decoy, MakeBytes(30000, 99)); // 同大小但内容不同
+            await File.WriteAllBytesAsync(r1Decoy, SelfTestSupport.MakeBytes(30000, 99)); // 同大小但内容不同
             File.Move(r1Orig, r1Renamed);
 
             Directory.CreateDirectory(Path.Combine(relocNewDir, "nested"));
@@ -288,8 +287,8 @@ public partial class MainWindow
             File.Move(r3Orig, r3Moved);
             Directory.Delete(relocHistory, true); // 原历史目录消失
 
-            await File.WriteAllBytesAsync(Path.Combine(relocWrongDir, "r2-decoy.mp4"), MakeBytes(31000, 88)); // 同大小不同内容
-            await File.WriteAllBytesAsync(Path.Combine(relocWrongDir, "decoy.txt"), MakeBytes(777, 5));
+            await File.WriteAllBytesAsync(Path.Combine(relocWrongDir, "r2-decoy.mp4"), SelfTestSupport.MakeBytes(31000, 88)); // 同大小不同内容
+            await File.WriteAllBytesAsync(Path.Combine(relocWrongDir, "decoy.txt"), SelfTestSupport.MakeBytes(777, 5));
 
             int changed = store.RefreshFileStatuses();
             var missingBefore = store.Search(new EntryQuery { FileStatus = "missing" });
@@ -301,9 +300,7 @@ public partial class MainWindow
                 $"状态变更 {changed} 条；丢失={Codes(missingBefore)}；R1 仍指向旧路径={store.GetById(r1Id)!.FilePath == r1Orig}");
 
             // ---------- 17. 历史媒体目录重定位（同目录改名 + 诱饵过滤 + 不存在目录容错） ----------
-            var svc = new RelocationService();
-            var histDirs = store.GetHistoricalDirectories();
-            var histRes = await Task.Run(() => svc.Relocate(store, histDirs));
+            var histRes = await Task.Run(() => store.RelocateMissing());
             var r1After = store.GetById(r1Id)!;
             bool histOk = histRes.Relocated.Count == 1
                 && histRes.Relocated[0].EntryId == r1Id
@@ -317,7 +314,7 @@ public partial class MainWindow
                 $"扫描 {histRes.ScannedFiles} 个文件，大小候选 {histRes.SizeCandidates}，重定位 {histRes.Relocated.Count} 条，仍丢失 {histRes.MissingRemaining}；R1 新路径={r1After.FilePath}；容错={string.Join("|", histRes.Errors.Take(2))}");
 
             // ---------- 18. 指定目录不误配同大小不同内容文件 ----------
-            var wrongRes = await Task.Run(() => svc.Relocate(store, new[] { relocWrongDir }));
+            var wrongRes = await Task.Run(() => store.RelocateMissing(new[] { relocWrongDir }));
             var r2Still = store.GetById(r2Id)!;
             bool wrongOk = wrongRes.Relocated.Count == 0 && wrongRes.SizeCandidates >= 1
                 && wrongRes.ScannedFiles >= 2 && !r2Still.IsOnline
@@ -327,20 +324,17 @@ public partial class MainWindow
                 $"扫描 {wrongRes.ScannedFiles} 文件，大小候选 {wrongRes.SizeCandidates}，重定位 {wrongRes.Relocated.Count}，R2 仍丢失={!r2Still.IsOnline}");
 
             // ---------- 19. 界面「重定位目录…」：选中丢失条目定向重定位 ----------
-            ShowLibraryView();
-            LibraryView.PageSize = 200;
-            LibraryView.UseStore(store); // 重置筛选条件
-            vm = LibraryView.ViewModel;
-            LibraryView.ReloadSelecting(r2Id);
+            ws.PageSize = 200;
+            ws.UseStore(store); // 重置筛选条件
+            vm = ws.ViewModel;
+            ws.ReloadSelecting(r2Id);
             bool pickerCalled = false;
-            LibraryView.FolderPickerOverride = () =>
+            m2Ui.OnPickFolder = _ =>
             {
                 pickerCalled = true;
                 return Task.FromResult<string?>(relocNewDir);
             };
-            RelocationResult? pickRes;
-            try { pickRes = await LibraryView.PickAndRelocateDirectoryAsync(); }
-            finally { LibraryView.FolderPickerOverride = null; }
+            RelocationResult? pickRes = await ws.PickAndRelocateDirectoryAsync();
             var r2After = store.GetById(r2Id)!;
             bool pickOk = pickerCalled && pickRes != null && pickRes.Relocated.Count == 1
                 && pickRes.Relocated[0].EntryId == r2Id
@@ -354,16 +348,14 @@ public partial class MainWindow
                 $"选择器调用={pickerCalled}，重定位 {(pickRes?.Relocated.Count ?? 0)} 条：{r2After.FilePath}；状态={vm.StatusText}；详情={vm.DetailMessage}");
 
             // ---------- 20. 界面「重定位目录…」：选中在线条目时重定位其余丢失条目 ----------
-            LibraryView.ReloadSelecting(aId);
+            ws.ReloadSelecting(aId);
             pickerCalled = false;
-            LibraryView.FolderPickerOverride = () =>
+            m2Ui.OnPickFolder = _ =>
             {
                 pickerCalled = true;
                 return Task.FromResult<string?>(relocNewDir);
             };
-            RelocationResult? pickAllRes;
-            try { pickAllRes = await LibraryView.PickAndRelocateDirectoryAsync(); }
-            finally { LibraryView.FolderPickerOverride = null; }
+            RelocationResult? pickAllRes = await ws.PickAndRelocateDirectoryAsync();
             var r3After = store.GetById(r3Id)!;
             var dAfter = store.GetById(dId)!;
             bool pickAllOk = pickerCalled && pickAllRes != null && pickAllRes.Relocated.Count == 1
@@ -378,12 +370,12 @@ public partial class MainWindow
 
             // ---------- 21. 界面按丢失状态筛选 ----------
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "missing");
-            bool appliedMissing = LibraryView.ApplyFilter();
+            bool appliedMissing = ws.ApplyFilter();
             bool finalFilterOk = appliedMissing && vm.Entries.Count == 1 && vm.Entries[0].Id == dId
                 && vm.CountText.Contains("匹配 1 条") && vm.CountText.Contains("丢失 1");
             report.AddCheck("界面按丢失状态筛选（重定位后仅剩 D 丢失）", finalFilterOk,
                 $"应用={appliedMissing}，条目数={vm.Entries.Count}，计数={vm.CountText}");
-            LibraryView.ResetFilter();
+            ws.ResetFilter();
         }
         catch (Exception ex)
         {
@@ -393,17 +385,6 @@ public partial class MainWindow
         }
         finally
         {
-            try
-            {
-                LibraryView.FolderPickerOverride = null;
-                LibraryView.PageSize = 200;
-                LibraryView.UseStore(AppServices.Library);
-                ShowPlayerView();
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("m2 selftest restore ui failed: " + ex.Message);
-            }
             try
             {
                 SqliteConnection.ClearAllPools();
@@ -416,66 +397,9 @@ public partial class MainWindow
 
             total.Stop();
             report.TotalMs = total.ElapsedMilliseconds;
-            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                });
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
-                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
-            }
-            int passed = report.Checks.Count(c => c.Passed);
-            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
-            Console.Out.Flush();
-            exitCode = report.Passed ? 0 : 1;
+            SelfTestSupport.FinalizeAndWrite(report, reportPath);
         }
 
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
-    }
-
-    private static byte[] MakeBytes(int length, int seed)
-    {
-        var bytes = new byte[length];
-        for (int i = 0; i < length; i++)
-            bytes[i] = (byte)((i * 31 + seed * 17 + (i >> 3)) % 251);
-        return bytes;
-    }
-
-    private static MediaInfo FakeMediaInfo(double duration, int width, int height,
-        string videoCodec, string videoProfile, string pixFmt,
-        string audioCodec, int sampleRate, int channels, long bitRate)
-    {
-        return new MediaInfo
-        {
-            FormatName = "mov,mp4,m4a,3gp,3g2,mj2",
-            Duration = duration,
-            Size = 0,
-            BitRate = bitRate,
-            Video = new VideoStreamInfo
-            {
-                Codec = videoCodec,
-                Profile = videoProfile,
-                Width = width,
-                Height = height,
-                Fps = 30,
-                PixelFormat = pixFmt,
-                BitRate = bitRate,
-            },
-            Audio = audioCodec.Length == 0 ? null : new AudioStreamInfo
-            {
-                Codec = audioCodec,
-                SampleRate = sampleRate,
-                Channels = channels,
-                BitRate = 128000,
-            },
-        };
+        return report;
     }
 }

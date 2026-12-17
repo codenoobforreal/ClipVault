@@ -26,7 +26,7 @@ Preconditions: build target or packaged `dist/ClipVault`, test clips exist, no o
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m5-benchmark-dev --scenario m5 --root .artifacts/verify-clipvault/roots/m5-verify
   ```
-  Expect `selftest: PASS checks=11/11`; `Metrics.selftest_mode == "m5"`, `batch_ingest_ms`, `batch_ingest_rate_per_s`, `real_batch_ingest_ms`, `backup_export_ms`, `backup_import_ms`, etc. Use `--benchmark-count 200` for a quick run or `5000` for a heavier one.
+  Expect `selftest: PASS checks=11/11`; `Metrics.selftest_mode == "m5"`, `batch_ingest_ms`, `batch_ingest_rate_per_s`, `real_batch_ingest_ms`, `backup_export_ms`, `backup_import_ms`, etc. Keep the default count of 1000: `--benchmark-count N` does change the synthetic count, but the pagination check hardcodes offsets 800/1000 and expects 200 results on page 5, so any `N != 1000` fails that check. If you must run a different count, expect and report the pagination failure; do not treat it as a product regression.
 - **Packaged M5:**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name m5-dist --scenario m5 --root .artifacts/verify-clipvault/roots/m5-dist
@@ -34,11 +34,11 @@ Preconditions: build target or packaged `dist/ClipVault`, test clips exist, no o
   Expect `11/11`; report `Metrics.ffmpeg_path`/`ffprobe_path` under `dist/ClipVault/runtime/ffmpeg/`.
 - **Copied portable package:** copy `dist/ClipVault` to a fresh directory, then run its `ClipVault.exe --selftest-m5 <abs video> --selftest-report <json>` with `CLIPVAULT_ROOT=<isolated root>`. Expect `11/11` with tool paths inside the copy and an empty `data/` in the copy.
 - **Package checks:** `doctor --target dist` (12/12) and verify `dist/ClipVault/runtime/VERSIONS.txt` plus required files `ClipVault.exe`, `e_sqlite3.dll`, `runtime/ffmpeg/{ffmpeg,ffprobe}.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`.
-- **Regressions:** M1 20/20, M2 22/22, M3 11/11, M4 17/17, M0 20/20 on dev and dist.
+- **Regressions:** M1 23/23, M2 22/22, M3 11/11, M4 18/18, M0 20/20 on dev and dist.
 
 ## Gotchas
 
-- The synthetic 1000 entries use `FakeMediaInfo` and tiny uniquely seeded files; they stress SQLite/FTS/search/backup paths, not FFprobe or decode. Only 20 real FFprobe invocations are timed.
+- The synthetic 1000 entries use `FakeMediaInfo` and tiny uniquely seeded files; they stress SQLite/FTS/search/backup paths, not FFprobe or decode. Only the real clips invoke FFprobe: 20 per ingest round, and both rounds are timed (`real_batch_ingest_ms` and `real_batch_repeat_ms`), so 40 real probes occur across the two timed windows.
 - Real clip fixtures are generated with per-clip frame counts (8, 10, ... frames at 24 fps) so fingerprints are distinct; scaling only `-t` can round to the same frame count and cause dedupe.
 - Default thresholds are loose regression guards (synthetic batch <= 20 s and >= 50 entries/s, search <= 3 s, export <= 10 s, import <= 30 s, real batch <= 60 s); machine speed changes absolute numbers.
 - Benchmark temp fixtures live under the root's `data/selftest-m5-*` and are removed in `finally`; `SqliteConnection.ClearAllPools()` runs before directory deletion.

@@ -35,11 +35,11 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m3/library-backup-toolbar.png --settle 1.0
   ```
   Expect 导出备份… and 导入备份 ▾ buttons in the toolbar.
-- **Regressions:** `--scenario m2` 22/22, `--scenario library` 20/20, default `--selftest` 20/20.
+- **Regressions:** `--scenario m2` 22/22, `--scenario library` 23/23, default `--selftest` 20/20.
 
 ## Gotchas
 
 - The M3 test moves its dummy B original into a target directory to simulate another machine; the export archive itself never contains video data.
-- Replace import is confirmed through the real `ConfirmDialog` with `ConfirmDialog.OpenedHook`; cancel path must not invoke the import file picker or change the DB.
-- Save/open/folder native dialog windows are not OS-automated; tests inject paths via `ExportPathOverride`, `ImportPathOverride`, `FolderPickerOverride` and call the real handlers.
+- Replace import is confirmed through `FakeLibraryWorkspaceUi.OnConfirm` (the `ILibraryWorkspaceUi` seam); the real UI uses `ConfirmDialog.ShowAsync`. Cancel path must not invoke the import file picker or change the DB. (`ConfirmDialog.OpenedHook` is the M1 library test's seam, not M3's.)
+- Save/open/folder native dialog windows are not OS-automated; tests inject paths via `FakeLibraryWorkspaceUi.OnPickExportPath` / `OnPickImportPath` / `OnPickFolder` (the `ILibraryWorkspaceUi.PickBackupExportPathAsync` / `PickBackupImportPathAsync` / `PickFolderAsync` seams) and call the real handlers.
 - The status summary before auto-relocation reports missing count at import time; final message appends `扫描目录重绑定 N 条，仍丢失 M 条`.

@@ -26,7 +26,7 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
   Expect `selftest: PASS checks=6/6`; report `Metrics.selftest_mode == "eof"` with `eof_label == "重播"`, `eof_badge` containing「已播放完毕」, `eof_display_position_s == 12`.
 - **Packaged EOF:** add `--target dist`; expect 6/6.
 - **Live UI capture:** launch with `--video testdata/clip_4k_h264.mp4 --root ...`, wait ≥13 s, screenshot; expect「重播」+ `00:12.00 / 00:12.00` + badge「已播放完毕」.
-- **Regressions:** default `--selftest` (20/20), `--scenario proxy-failure` (6/6), M1 20/20, M2 22/22, M3 11/11, M4 17/17, M5 11/11, media 11/11 on dev and dist.
+- **Regressions:** default `--selftest` (20/20), `--scenario proxy-failure` (6/6), M1 23/23, M2 22/22, M3 11/11, M4 18/18, M5 11/11, media 15/15 on dev and dist.
 
 ## Gotchas
 

@@ -1,32 +1,30 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using ClipVault.Backup;
 using ClipVault.Library;
 using ClipVault.Media;
+using ClipVault.ViewModels;
 using Microsoft.Data.Sqlite;
 
-namespace ClipVault.Views;
+namespace ClipVault.Verification;
 
 /// <summary>
-/// M3 自测：.mblib 导出（manifest.json + library.json）、重建导入（空库/清空非空库）、
+/// M3 流程验证（无窗口）：.mblib 导出（manifest.json + library.json）、重建导入（空库/清空非空库）、
 /// 合并导入（编号/指纹去重与元数据并集）、坏包校验、缺失标记、导入时目标目录自动重绑定，
-/// 以及媒体库界面的导出/导入/确认对话框入口。使用独立临时数据库与目录。
+/// 以及工作台导出/导入/确认对话框流程。使用独立临时数据库与目录。
 /// </summary>
-public partial class MainWindow
+internal sealed class BackupVerification
 {
-    private async Task RunM3SelfTestAsync(string videoPath, string reportPath)
+    private readonly MediaTools _tools;
+    public BackupVerification(MediaTools tools) => _tools = tools;
+
+    public async Task<SelfTestReport> RunAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
         report.Metrics["selftest_mode"] = "m3";
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
-        int exitCode = 1;
 
         string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m3-{Guid.NewGuid():N}");
         string sourceMediaDir = Path.Combine(tempDir, "source-media");
@@ -54,9 +52,9 @@ public partial class MainWindow
                 LibraryStore.ParseNameList("测试、备份"));
 
             string bFile = Path.Combine(sourceMediaDir, "b.mp4");
-            byte[] bBytes = MakeBytes(24000, 21);
+            byte[] bBytes = SelfTestSupport.MakeBytes(24000, 21);
             await File.WriteAllBytesAsync(bFile, bBytes);
-            var bInfo = FakeMediaInfo(120, 1920, 1080, "hevc", "Main", "yuv420p", "aac", 48000, 2, 6_000_000);
+            var bInfo = SelfTestSupport.FakeMediaInfo(120, 1920, 1080, "hevc", "Main", "yuv420p", "aac", 48000, 2, 6_000_000);
             bInfo.Size = bBytes.Length;
             string fpB = await Task.Run(() => Fingerprint.ComputeQuick(bFile));
             var ingestB = source.Ingest(bFile, bInfo, fpB);
@@ -109,7 +107,7 @@ public partial class MainWindow
             // ---------- 重建导入空库 + 往返一致 ----------
             var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"));
             rebuilt.Initialize();
-            var sumRebuild = await Task.Run(() => BackupService.Import(rebuilt, backupPath, new ImportOptions { Mode = ImportMode.Replace }));
+            var sumRebuild = await Task.Run(() => BackupService.Import(rebuilt, backupPath, ImportMode.Replace));
             var srcEntries = source.GetAll().OrderBy(e => e.Code).ToList();
             var dstEntries = rebuilt.GetAll().OrderBy(e => e.Code).ToList();
             string Signature(LibraryEntry e) =>
@@ -136,28 +134,28 @@ public partial class MainWindow
             var replaceStore = new LibraryStore(Path.Combine(tempDir, "replace-nonempty.db"));
             replaceStore.Initialize();
             string xFile = Path.Combine(tempDir, "x-old.mp4");
-            await File.WriteAllBytesAsync(xFile, MakeBytes(12000, 5));
-            var xInfo = FakeMediaInfo(5, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 800_000);
+            await File.WriteAllBytesAsync(xFile, SelfTestSupport.MakeBytes(12000, 5));
+            var xInfo = SelfTestSupport.FakeMediaInfo(5, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 800_000);
             xInfo.Size = 12000;
             var xIngest = replaceStore.Ingest(xFile, xInfo, Fingerprint.ComputeQuick(xFile));
             replaceStore.UpdateMetadata(xIngest.EntryId, "X-OLD-001", "旧条目",
                 LibraryStore.ParseNameList("旧演员"), LibraryStore.ParseNameList("旧导演"), LibraryStore.ParseNameList("旧类别"));
-            var sumReplace = await Task.Run(() => BackupService.Import(replaceStore, backupPath, new ImportOptions { Mode = ImportMode.Replace }));
+            var sumReplace = await Task.Run(() => BackupService.Import(replaceStore, backupPath, ImportMode.Replace));
             bool replaceOk = sumReplace.ReplacedCleared == 1 && sumReplace.Created == 2 && sumReplace.Merged == 0
                 && replaceStore.CountEntries() == 2
                 && replaceStore.Search(new EntryQuery { Keyword = "旧条目" }).TotalCount == 0
-                && Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'") == 0
-                && Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'") == 0
-                && Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM entries_fts WHERE entries_fts MATCH '备份'") == 2;
+                && SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'") == 0
+                && SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'") == 0
+                && SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM entries_fts WHERE entries_fts MATCH '备份'") == 2;
             report.AddCheck("重建导入覆盖非空库：清空旧条目并清理旧人员/类别/FTS", replaceOk,
-                $"已清空旧条目 {sumReplace.ReplacedCleared} 条，新增 {sumReplace.Created} 条；导入后条目={replaceStore.CountEntries()}；旧人员={Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'")}，旧类别={Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'")}");
+                $"已清空旧条目 {sumReplace.ReplacedCleared} 条，新增 {sumReplace.Created} 条；导入后条目={replaceStore.CountEntries()}；旧人员={SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'")}，旧类别={SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'")}");
 
             // ---------- 合并导入：编号匹配 + 指纹匹配 + 元数据并集 ----------
             var mergeStore = new LibraryStore(Path.Combine(tempDir, "merge.db"));
             mergeStore.Initialize();
             string keepFile = Path.Combine(tempDir, "keep.mp4");
-            await File.WriteAllBytesAsync(keepFile, MakeBytes(13000, 6));
-            var keepInfo = FakeMediaInfo(8, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 900_000);
+            await File.WriteAllBytesAsync(keepFile, SelfTestSupport.MakeBytes(13000, 6));
+            var keepInfo = SelfTestSupport.FakeMediaInfo(8, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 2, 900_000);
             keepInfo.Size = 13000;
             var keepIngest = mergeStore.Ingest(keepFile, keepInfo, Fingerprint.ComputeQuick(keepFile));
             mergeStore.UpdateMetadata(keepIngest.EntryId, "X-KEEP-001", "保留条目",
@@ -172,7 +170,7 @@ public partial class MainWindow
             mergeStore.UpdateMetadata(localBIngest.EntryId, "", "",
                 LibraryStore.ParseNameList("本地演员B"), Array.Empty<string>(), LibraryStore.ParseNameList("本地分类B"));
 
-            var sumMerge = await Task.Run(() => BackupService.Import(mergeStore, backupPath, new ImportOptions { Mode = ImportMode.Merge }));
+            var sumMerge = await Task.Run(() => BackupService.Import(mergeStore, backupPath, ImportMode.Merge));
             var mergedA = mergeStore.GetById(localAIngest.EntryId)!;
             var mergedB = mergeStore.GetById(localBIngest.EntryId)!;
             bool mergeOk = sumMerge.Created == 0 && sumMerge.Merged == 2 && mergeStore.CountEntries() == 3
@@ -235,10 +233,10 @@ public partial class MainWindow
 
             var missingStore = new LibraryStore(Path.Combine(tempDir, "import-missing.db"));
             missingStore.Initialize();
-            var sumMissing = await Task.Run(() => BackupService.Import(missingStore, backupPath, new ImportOptions { Mode = ImportMode.Merge }));
+            var sumMissing = await Task.Run(() => BackupService.Import(missingStore, backupPath, ImportMode.Merge));
             var missB = missingStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
             var missA = missingStore.Search(new EntryQuery { Code = "A-4K-001" }).Entries.FirstOrDefault();
-            bool missingOk = sumMissing.Created == 2 && sumMissing.RelocatedCount == 0
+            bool missingOk = sumMissing.Created == 2 && sumMissing.MissingCreatedIds.Count == 1
                 && sumMissing.MissingCount == 1 && missA is { IsOnline: true }
                 && missB is { IsOnline: false }
                 && string.Equals(missB.FilePath, Path.GetFullPath(bFile), StringComparison.OrdinalIgnoreCase);
@@ -247,31 +245,32 @@ public partial class MainWindow
 
             var relocImportStore = new LibraryStore(Path.Combine(tempDir, "import-reloc.db"));
             relocImportStore.Initialize();
-            var sumReloc = await Task.Run(() => BackupService.Import(relocImportStore, backupPath,
-                new ImportOptions { Mode = ImportMode.Merge, RelocateDirectory = targetDir }));
+            var relocOutcome = await new BackupModule(relocImportStore).ImportRebuildAsync(
+                backupPath, ImportMode.Merge, relocateDirectory: targetDir);
+            var sumReloc = relocOutcome.Summary!;
             var relocB = relocImportStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
-            bool importRelocOk = sumReloc.Created == 2 && sumReloc.RelocatedCount == 1
-                && sumReloc.MissingCount == 0 && relocB is { IsOnline: true }
-                && string.Equals(relocB.FilePath, Path.GetFullPath(bMoved), StringComparison.OrdinalIgnoreCase)
-                && sumReloc.Relocation != null && sumReloc.Relocation.Relocated.Count == 1;
+            bool importRelocOk = relocOutcome.Completed
+                && sumReloc.Created == 2
+                && relocOutcome.Relocation != null && relocOutcome.Relocation.Relocated.Count == 1
+                && relocOutcome.Relocation.MissingRemaining == 0 && relocB is { IsOnline: true }
+                && string.Equals(relocB.FilePath, Path.GetFullPath(bMoved), StringComparison.OrdinalIgnoreCase);
             report.AddCheck("导入时扫描目标目录自动重绑定（按大小预筛 + 指纹找回改名原片）", importRelocOk,
-                $"新增 {sumReloc.Created}，自动重绑定 {sumReloc.RelocatedCount} 条，缺失 {sumReloc.MissingCount}；B 新路径={relocB?.FilePath}，状态={relocB?.StatusText}");
+                $"新增 {sumReloc.Created}，自动重绑定 {relocOutcome.Relocation?.Relocated.Count ?? 0} 条，仍丢失 {relocOutcome.Relocation?.MissingRemaining}；B 新路径={relocB?.FilePath}，状态={relocB?.StatusText}");
 
             // ---------- 界面导出备份 ----------
-            ShowLibraryView();
-            LibraryView.PageSize = 200;
-            LibraryView.UseStore(source);
-            var vm = LibraryView.ViewModel;
+            var m3Ui = new FakeLibraryWorkspaceUi();
+            var ws = new LibraryWorkspace(m3Ui, _tools.FfprobePath);
+            ws.PageSize = 200;
+            ws.UseStore(source);
+            var vm = ws.ViewModel;
             string uiExportPath = Path.Combine(backupDir, "ui-export.mblib");
             bool exportPickerCalled = false;
-            LibraryView.ExportPathOverride = () =>
+            m3Ui.OnPickExportPath = () =>
             {
                 exportPickerCalled = true;
                 return Task.FromResult<string?>(uiExportPath);
             };
-            BackupExportResult? uiExport;
-            try { uiExport = await LibraryView.ExportBackupAsync(); }
-            finally { LibraryView.ExportPathOverride = null; }
+            BackupExportResult? uiExport = await ws.ExportBackupAsync();
             var uiArchive = BackupService.ReadArchive(uiExportPath);
             bool uiExportOk = exportPickerCalled && uiExport != null && uiExport.EntryCount == 2
                 && File.Exists(uiExportPath) && uiArchive.Library.Entries.Count == 2
@@ -282,24 +281,22 @@ public partial class MainWindow
             // ---------- 界面合并导入 + 自动扫描重绑定 ----------
             var uiStore = new LibraryStore(Path.Combine(tempDir, "ui-store.db"));
             uiStore.Initialize();
-            LibraryView.UseStore(uiStore);
-            vm = LibraryView.ViewModel;
+            ws.UseStore(uiStore);
+            vm = ws.ViewModel;
             bool importPathCalled = false, folderPickerCalls = false;
             int folderCalls = 0;
-            LibraryView.ImportPathOverride = () =>
+            m3Ui.OnPickImportPath = () =>
             {
                 importPathCalled = true;
                 return Task.FromResult<string?>(backupPath);
             };
-            LibraryView.FolderPickerOverride = () =>
+            m3Ui.OnPickFolder = _ =>
             {
                 folderPickerCalls = true;
                 folderCalls++;
                 return Task.FromResult<string?>(targetDir);
             };
-            ImportOutcome outcomeMerge;
-            try { outcomeMerge = await LibraryView.ImportBackupAsync(ImportMode.Merge); }
-            finally { LibraryView.ImportPathOverride = null; LibraryView.FolderPickerOverride = null; }
+            ImportOutcome outcomeMerge = await ws.ImportBackupAsync(ImportMode.Merge);
             var uiEntB = uiStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
             bool uiMergeOk = importPathCalled && folderPickerCalls && folderCalls == 1
                 && outcomeMerge.Completed && outcomeMerge.Summary != null
@@ -314,20 +311,19 @@ public partial class MainWindow
 
             // ---------- 界面重建导入：对话框取消 ----------
             bool cancelImportPathCalled = false;
-            LibraryView.ImportPathOverride = () =>
+            m3Ui.OnPickImportPath = () =>
             {
                 cancelImportPathCalled = true;
                 return Task.FromResult<string?>(backupPath);
             };
+            m3Ui.OnPickFolder = null;
             string cancelDialogText = "";
-            ConfirmDialog.OpenedHook = d =>
+            m3Ui.OnConfirm = (message, label) =>
             {
-                cancelDialogText = d.Message;
-                Dispatcher.UIThread.Post(() => d.ClickCancel(), DispatcherPriority.Background);
+                cancelDialogText = message;
+                return Task.FromResult(false);
             };
-            ImportOutcome outcomeCancel;
-            try { outcomeCancel = await LibraryView.ImportBackupAsync(ImportMode.Replace); }
-            finally { ConfirmDialog.OpenedHook = null; LibraryView.ImportPathOverride = null; }
+            ImportOutcome outcomeCancel = await ws.ImportBackupAsync(ImportMode.Replace);
             bool replaceCancelOk = !outcomeCancel.Completed && !cancelImportPathCalled
                 && uiStore.CountEntries() == 2 && cancelDialogText.Contains("清空重建媒体库")
                 && outcomeCancel.Message.Contains("已取消");
@@ -338,24 +334,22 @@ public partial class MainWindow
             bool confirmImportPathCalled = false;
             int confirmFolderCalls = 0;
             string confirmDialogText = "";
-            LibraryView.ImportPathOverride = () =>
+            m3Ui.OnPickImportPath = () =>
             {
                 confirmImportPathCalled = true;
                 return Task.FromResult<string?>(backupPath);
             };
-            LibraryView.FolderPickerOverride = () =>
+            m3Ui.OnPickFolder = _ =>
             {
                 confirmFolderCalls++;
                 return Task.FromResult<string?>(targetDir);
             };
-            ConfirmDialog.OpenedHook = d =>
+            m3Ui.OnConfirm = (message, label) =>
             {
-                confirmDialogText = d.Message;
-                Dispatcher.UIThread.Post(() => d.ClickConfirm(), DispatcherPriority.Background);
+                confirmDialogText = message;
+                return Task.FromResult(true);
             };
-            ImportOutcome outcomeReplace;
-            try { outcomeReplace = await LibraryView.ImportBackupAsync(ImportMode.Replace); }
-            finally { ConfirmDialog.OpenedHook = null; LibraryView.ImportPathOverride = null; LibraryView.FolderPickerOverride = null; }
+            ImportOutcome outcomeReplace = await ws.ImportBackupAsync(ImportMode.Replace);
             var finalB = uiStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
             var finalA = uiStore.Search(new EntryQuery { Code = "A-4K-001" }).Entries.FirstOrDefault();
             bool uiReplaceOk = confirmImportPathCalled && confirmFolderCalls == 1
@@ -382,20 +376,6 @@ public partial class MainWindow
         {
             try
             {
-                ConfirmDialog.OpenedHook = null;
-                LibraryView.ExportPathOverride = null;
-                LibraryView.ImportPathOverride = null;
-                LibraryView.FolderPickerOverride = null;
-                LibraryView.PageSize = 200;
-                LibraryView.UseStore(AppServices.Library);
-                ShowPlayerView();
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("m3 selftest restore ui failed: " + ex.Message);
-            }
-            try
-            {
                 SqliteConnection.ClearAllPools();
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
             }
@@ -406,28 +386,9 @@ public partial class MainWindow
 
             total.Stop();
             report.TotalMs = total.ElapsedMilliseconds;
-            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                });
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
-                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
-            }
-            int passed = report.Checks.Count(c => c.Passed);
-            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
-            Console.Out.Flush();
-            exitCode = report.Passed ? 0 : 1;
+            SelfTestSupport.FinalizeAndWrite(report, reportPath);
         }
 
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+        return report;
     }
 }

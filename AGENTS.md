@@ -19,23 +19,9 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 ## 常用命令
 
 - 构建 Debug：`dotnet build src/ClipVault/ClipVault.csproj -c Debug`
-- 生成测试片：`bash scripts/make-testdata.sh`。产物为 `testdata/clip_4k_h264.mp4` 和 `testdata/clip_4k_hevc10.mp4`，视频文件不入库。
-- 运行应用：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe testdata/clip_4k_h264.mp4`
-- 默认自测：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-h264.json`
-  - `--selftest-proxy-height 480|720|1080` 指定代理档位，默认 720。
-  - `--selftest-proxy-failure` 运行 6 项代理失败回退检查。
-  - `CLIPVAULT_ROOT=<目录>` 隔离可写数据目录，工具仍从捆绑目录、配置覆盖或 PATH 查找。
-- 媒体库自测（20 项，使用独立临时数据库）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json`
-- 媒体库数据库位于数据根目录的 `data/library.db`（SQLite，WAL，FTS5）。
-- M2 搜索/重定位自测（22 项，使用独立临时数据库与目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json`
-- M3 备份/导入自测（11 项，使用独立临时数据库与目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json`
-- M4 剪辑台自测（17 项，使用独立临时数据库/目录并生成小夹具）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json`
-- M5 压测自测（11 项，默认 1000 合成 + 20 真实小视频，独立临时库）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json`
-- 媒体进程 module 自测（11 项，3 真实 + 8 fake adapter，独立临时目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json`
-- 片尾状态与重播自测（6 项）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json`
-- 绿色打包产物包含 `runtime/VERSIONS.txt` 版本与哈希清单，`scripts/pack.sh` 在打包后校验必需文件与目录。
-- 绿色打包：`bash scripts/pack.sh`，产物为 `dist/ClipVault/`。
-- 验证技能：`.agents/skills/verify-clipvault/`。常用入口为 `python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor`，完整命令见 `.agents/skills/verify-clipvault/SKILL.md`。
+- 生成测试片：`bash scripts/make-testdata.sh`（产物视频不入库）。
+- 验证：`python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor`。全部 selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证命令见 `.agents/skills/verify-clipvault/SKILL.md`。
+- 绿色打包：`bash scripts/pack.sh` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 
 ## Agent skills
 

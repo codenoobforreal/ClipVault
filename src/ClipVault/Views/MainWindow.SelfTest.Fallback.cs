@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using ClipVault.Media;
+using ClipVault.Verification;
 using ClipVault.ViewModels;
 
 namespace ClipVault.Views;
@@ -62,12 +63,12 @@ public partial class MainWindow
             report.Metrics["effective_proxy_height"] = eh;
             report.Metrics["expected_proxy_path"] = expectedProxy;
 
-            long seqBeforeOpen = _fileLoadedSeq;
+            long seqBeforeOpen = _source.FileLoadedSeq;
             var swOpen = Stopwatch.StartNew();
             await OpenFileAsync(videoPath);
             bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000);
             report.AddCheck("原片加载", loaded,
-                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
+                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_source.Duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
             if (!loaded) throw new InvalidOperationException("原片加载超时");
 
             await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 3000);
@@ -82,7 +83,7 @@ public partial class MainWindow
 
             // 注入必定失败的 ffmpeg（不存在的路径），经 ComboBox SelectionChanged 触发真实 OnQualitySelected
             _proxyService = new ProxyService(Path.Combine(Path.GetTempPath(), $"clipvault-missing-ffmpeg-{Guid.NewGuid():N}.exe"));
-            long seqBeforeSelect = _fileLoadedSeq;
+            long seqBeforeSelect = _source.FileLoadedSeq;
             double posBeforeSelect = player.Position;
             var opt = _vm.QualityOptions.First(o => o.Key == $"{proxyHeight}p");
             var swFallback = Stopwatch.StartNew();
@@ -98,16 +99,16 @@ public partial class MainWindow
 
             bool statusProxyOk = _vm.ProxyStatusText == "代理生成失败，已回退原片";
             bool statusTextOk = _vm.StatusText.StartsWith("代理生成失败：", StringComparison.Ordinal);
-            bool stillOriginal = !_currentIsProxy && _currentSourceLabel == "原片"
-                                 && _fileLoadedSeq == seqBeforeSelect
-                                 && PathEquals(_lastLoadedPath, Path.GetFullPath(videoPath));
+            bool stillOriginal = !_source.IsCurrentProxy && _source.CurrentSourceLabel == "原片"
+                                 && _source.FileLoadedSeq == seqBeforeSelect
+                                 && PathEquals(_source.LastLoadedPath, Path.GetFullPath(videoPath));
             bool proxyAbsent = !ProxyService.IsUsableFile(expectedProxy) && !File.Exists(expectedProxy);
             report.Metrics["fallback_ms"] = fallbackMs;
             report.Metrics["fallback_proxy_status"] = _vm.ProxyStatusText;
             report.Metrics["fallback_status_text"] = _vm.StatusText;
             report.Metrics["fallback_proxy_exists"] = File.Exists(expectedProxy);
             report.AddCheck("代理生成失败自动回退原片", fellBack && statusProxyOk && statusTextOk && stillOriginal && proxyAbsent,
-                $"选择 {proxyHeight}p（经 ComboBox，ffmpeg 指向不存在的路径）→ {fallbackMs} ms 后回退；档位={_vm.SelectedQuality?.Label}，下拉选中={(QualityBox.SelectedItem as QualityOption)?.Key}，代理状态=\"{_vm.ProxyStatusText}\"，状态栏=\"{_vm.StatusText}\"，播放源={_currentSourceLabel}，播放源文件未变={_fileLoadedSeq == seqBeforeSelect}，代理文件={(File.Exists(expectedProxy) ? "存在" : "未生成")}");
+                $"选择 {proxyHeight}p（经 ComboBox，ffmpeg 指向不存在的路径）→ {fallbackMs} ms 后回退；档位={_vm.SelectedQuality?.Label}，下拉选中={(QualityBox.SelectedItem as QualityOption)?.Key}，代理状态=\"{_vm.ProxyStatusText}\"，状态栏=\"{_vm.StatusText}\"，播放源={_source.CurrentSourceLabel}，播放源文件未变={_source.FileLoadedSeq == seqBeforeSelect}，代理文件={(File.Exists(expectedProxy) ? "存在" : "未生成")}");
 
             double r1 = player.Position;
             await Task.Delay(800);

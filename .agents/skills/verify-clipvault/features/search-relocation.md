@@ -36,11 +36,11 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m2/library-filters.png --settle 1.0
   ```
   Expect the filter bar (关键词/编号/演员/导演/类别/时长/分辨率/编码/状态/搜索/重置), relocation buttons and count text `匹配 N 条 · 在线 A · 丢失 B`.
-- **Regressions:** run `--selftest-library` (20/20) and default `--selftest` (20/20).
+- **Regressions:** run `--selftest-library` (23/23) and default `--selftest` (20/20).
 
 ## Gotchas
 
 - M2 self-test creates its own temp entries including relocation fixtures with dummy files; it never touches the real `data/library.db`.
 - Relocation uses the persisted `file_size` plus quick content fingerprint; dummy files must have distinct content at matching sizes to test decoys, and `FakeMediaInfo.Size` must be set to the real file length for candidate bucketing.
-- UI folder picker uses `LibraryView.FolderPickerOverride` in tests; the native folder dialog itself is not OS-automated.
+- UI folder picker uses `FakeLibraryWorkspaceUi.OnPickFolder` (the `ILibraryWorkspaceUi.PickFolderAsync` seam) in tests; the native folder dialog itself is not OS-automated.
 - Empty query returns all entries; filtered counts show `匹配 X 条 · 在线 A · 丢失 B`.

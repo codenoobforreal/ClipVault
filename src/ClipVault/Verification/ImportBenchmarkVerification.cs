@@ -1,37 +1,40 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using ClipVault.Backup;
 using ClipVault.Library;
 using ClipVault.Media;
+using ClipVault.ViewModels;
 using Microsoft.Data.Sqlite;
 
-namespace ClipVault.Views;
+namespace ClipVault.Verification;
 
 /// <summary>
-/// M5 自测：大批量导入性能压测。
+/// M5 流程验证（无窗口）：大批量导入性能压测。
 /// 合成条目批量入库（单事务 + 去重）、大库元数据写入与 FTS、关键词/组合筛选与分页、
-/// 文件状态刷新、.mblib 导出/重建导入，以及 20 个真实小视频经界面入口并行探测 + 批量入库。
+/// 文件状态刷新、.mblib 导出/重建导入，以及 20 个真实小视频经工作台入口并行探测 + 批量入库。
 /// 使用独立临时数据库与目录。
 /// </summary>
-public partial class MainWindow
+internal sealed class ImportBenchmarkVerification
 {
-    private async Task RunM5SelfTestAsync(string videoPath, string reportPath)
+    private readonly MediaTools _tools;
+    private readonly int _syntheticCount;
+    public ImportBenchmarkVerification(MediaTools tools, int syntheticCount)
+    {
+        _tools = tools;
+        _syntheticCount = syntheticCount is >= 100 and <= 20000 ? syntheticCount : 1000;
+    }
+
+    public async Task<SelfTestReport> RunAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
-        int syntheticCount = _selfTestM5Count is >= 100 and <= 20000 ? _selfTestM5Count : 1000;
+        int syntheticCount = _syntheticCount;
         const int realCount = 20;
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
         report.Metrics["selftest_mode"] = "m5";
         report.Metrics["synthetic_count"] = syntheticCount;
         report.Metrics["real_clip_count"] = realCount;
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
-        int exitCode = 1;
 
         string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m5-{Guid.NewGuid():N}");
         string syntheticDir = Path.Combine(tempDir, "synthetic");
@@ -56,14 +59,14 @@ public partial class MainWindow
             for (int i = 0; i < syntheticCount; i++)
             {
                 string file = Path.Combine(syntheticDir, $"syn_{i:00000}.mp4");
-                byte[] bytes = MakeBytes(1200 + (i % 97) * 13, i + 1);
+                byte[] bytes = SelfTestSupport.MakeBytes(1200 + (i % 97) * 13, i + 1);
                 File.WriteAllBytes(file, bytes);
                 MediaInfo info = (i % 4) switch
                 {
-                    0 => FakeMediaInfo(120, 3840, 2160, "h264", "High", "yuv420p", "aac", 48000, 2, 20_000_000),
-                    1 => FakeMediaInfo(240, 1920, 1080, "hevc", "Main 10", "yuv420p10le", "", 0, 0, 8_000_000),
-                    2 => FakeMediaInfo(60, 1280, 720, "h264", "High", "yuv420p", "aac", 48000, 2, 4_000_000),
-                    _ => FakeMediaInfo(30, 854, 480, "av1", "Main", "yuv420p", "opus", 48000, 2, 1_500_000),
+                    0 => SelfTestSupport.FakeMediaInfo(120, 3840, 2160, "h264", "High", "yuv420p", "aac", 48000, 2, 20_000_000),
+                    1 => SelfTestSupport.FakeMediaInfo(240, 1920, 1080, "hevc", "Main 10", "yuv420p10le", "", 0, 0, 8_000_000),
+                    2 => SelfTestSupport.FakeMediaInfo(60, 1280, 720, "h264", "High", "yuv420p", "aac", 48000, 2, 4_000_000),
+                    _ => SelfTestSupport.FakeMediaInfo(30, 854, 480, "av1", "Main", "yuv420p", "opus", 48000, 2, 1_500_000),
                 };
                 info.Size = bytes.Length;
                 items.Add(new IngestBatchItem
@@ -85,7 +88,7 @@ public partial class MainWindow
                     try
                     {
                         string dur = ((8 + i * 2) / 24.0).ToString("0.000", CultureInfo.InvariantCulture);
-                        await RunFfmpegFixtureAsync(new[]
+                        await SelfTestSupport.RunFfmpegFixtureAsync(_tools.FfmpegPath, new[]
                         {
                             "-hide_banner", "-loglevel", "error", "-y",
                             "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24",
@@ -251,7 +254,7 @@ public partial class MainWindow
             var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"));
             rebuilt.Initialize();
             var swImport = Stopwatch.StartNew();
-            var importRes = BackupService.Import(rebuilt, backupPath, new ImportOptions { Mode = ImportMode.Replace });
+            var importRes = BackupService.Import(rebuilt, backupPath, ImportMode.Replace);
             swImport.Stop();
             var rebuiltMeta = rebuilt.Search(new EntryQuery { Code = "M5-0000" }).Entries.FirstOrDefault();
             bool backupOk = exportRes.EntryCount == syntheticCount
@@ -275,10 +278,12 @@ public partial class MainWindow
             // ---------- 8. 真实视频经界面入口批量入库（并行探测 + 批量事务） ----------
             var uiStore = new LibraryStore(Path.Combine(tempDir, "ui.db"));
             uiStore.Initialize();
-            LibraryView.UseStore(uiStore);
-            var lvm = LibraryView.ViewModel;
+            var uiWorkspace = new LibraryWorkspace(new FakeLibraryWorkspaceUi(), _tools.FfprobePath);
+            uiWorkspace.PageSize = 200;
+            uiWorkspace.UseStore(uiStore);
+            var lvm = uiWorkspace.ViewModel;
             var swReal = Stopwatch.StartNew();
-            var realRes = await LibraryView.IngestFilesAsync(realPaths);
+            var realRes = await uiWorkspace.IngestFilesAsync(realPaths);
             swReal.Stop();
             double realRate = swReal.Elapsed.TotalSeconds > 0 ? realCount / swReal.Elapsed.TotalSeconds : 0;
             bool realOk = realRes.Count == realCount
@@ -296,7 +301,7 @@ public partial class MainWindow
 
             // ---------- 9. 真实视频重复批量入库（去重） ----------
             var swRealRepeat = Stopwatch.StartNew();
-            var realRepeat = await LibraryView.IngestFilesAsync(realPaths);
+            var realRepeat = await uiWorkspace.IngestFilesAsync(realPaths);
             swRealRepeat.Stop();
             bool realRepeatOk = realRepeat.Count == realCount
                 && realRepeat.All(r => !r.Created)
@@ -330,15 +335,6 @@ public partial class MainWindow
         {
             try
             {
-                LibraryView.UseStore(AppServices.Library);
-                ShowPlayerView();
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("m5 selftest restore ui failed: " + ex.Message);
-            }
-            try
-            {
                 SqliteConnection.ClearAllPools();
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
             }
@@ -349,27 +345,9 @@ public partial class MainWindow
 
             total.Stop();
             report.TotalMs = total.ElapsedMilliseconds;
-            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                });
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
-                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
-            }
-            int passed = report.Checks.Count(c => c.Passed);
-            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
-            Console.Out.Flush();
-            exitCode = report.Passed ? 0 : 1;
+            SelfTestSupport.FinalizeAndWrite(report, reportPath);
         }
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+
+        return report;
     }
 }

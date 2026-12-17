@@ -28,11 +28,11 @@ The edit desk reuses the embedded libmpv player and proxy quality selector. Ente
 
 Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.exe` running (the test launches and kills its own mpv), interactive desktop.
 
-- **M4 self-test (17 checks, isolated temp DB/dirs/fixtures):**
+- **M4 self-test (18 checks, isolated temp DB/dirs/fixtures):**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name m4-edit-desk --scenario m4 --root .artifacts/verify-clipvault/roots/m4-verify
   ```
-  Expect `selftest: PASS checks=17/17`; report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `reencode_mismatch`, `external_player_*`, `system_fallback_launched`.
+  Expect `selftest: PASS checks=18/18`; report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `reencode_mismatch`, `external_player_*`, `system_fallback_launched`.
 - **Packaged M4:**
   ```
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name m4-dist --scenario m4 --root .artifacts/verify-clipvault/roots/m4-dist2
@@ -42,7 +42,7 @@ Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.
   python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --root .artifacts/verify-clipvault/roots/m4-ui --video testdata/clip_4k_h264.mp4 --edit --out .artifacts/verify-clipvault/m4/edit-desk.png --settle 1.0
   ```
   Expect `edit thumbnails ready:` in the log and a window showing the thumbnail strip, edit panel, keyframes and 0 segments.
-- **Regressions:** `--scenario m3` 11/11, `--scenario m2` 22/22, `--scenario library` 20/20, default `--selftest` 20/20 (dev and dist).
+- **Regressions:** `--scenario m3` 11/11, `--scenario m2` 22/22, `--scenario library` 23/23, default `--selftest` 20/20 (dev and dist).
 
 ## Gotchas
 

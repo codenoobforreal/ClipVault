@@ -29,15 +29,15 @@ public sealed class RelocationResult
     public long ElapsedMs { get; set; }
 }
 
-/// <summary>
-/// 重定位：扫描历史媒体目录或用户指定目录，先按文件大小筛候选，再比对内容指纹，
-/// 命中后把丢失条目重新关联到移动/改名后的原片。
-/// </summary>
-public sealed class RelocationService
+public sealed partial class LibraryStore
 {
-    public RelocationResult Relocate(
-        LibraryStore store,
-        IEnumerable<string> directories,
+    /// <summary>
+    /// 扫描重定位（完整操作）：刷新文件状态 → 取丢失条目 → 扫描目录（null 表示媒体库历史目录），
+    /// 先按文件大小筛候选，再比对内容指纹，命中后把丢失条目重新关联到移动/改名后的原片，
+    /// 结束后再刷新状态并返回结果与剩余缺失数。
+    /// </summary>
+    public RelocationResult RelocateMissing(
+        IEnumerable<string>? directories = null,
         IReadOnlyCollection<long>? onlyEntryIds = null,
         IProgress<RelocationProgress>? progress = null,
         CancellationToken ct = default)
@@ -45,11 +45,11 @@ public sealed class RelocationService
         var sw = Stopwatch.StartNew();
         var result = new RelocationResult();
 
-        store.RefreshFileStatuses();
-        var missing = store.GetMissingEntries(onlyEntryIds);
+        RefreshFileStatuses();
+        var missing = GetMissingEntries(onlyEntryIds);
         if (missing.Count == 0)
         {
-            result.MissingRemaining = store.CountMissing();
+            result.MissingRemaining = CountMissing();
             sw.Stop();
             result.ElapsedMs = sw.ElapsedMilliseconds;
             return result;
@@ -68,7 +68,7 @@ public sealed class RelocationService
             list.Add(e);
         }
 
-        var dirs = directories
+        var dirs = (directories ?? GetHistoricalDirectories())
             .Where(d => !string.IsNullOrWhiteSpace(d))
             .Select(d => { try { return Path.GetFullPath(d); } catch { return ""; } })
             .Where(d => d.Length > 0)
@@ -165,7 +165,7 @@ public sealed class RelocationService
 
                     try
                     {
-                        store.RelocateEntry(hit.Id, file);
+                        RelocateEntry(hit.Id, file);
                         result.Relocated.Add(new RelocationItem
                         {
                             EntryId = hit.Id,
@@ -200,8 +200,8 @@ public sealed class RelocationService
             if (remainingEntries <= 0) break;
         }
 
-        store.RefreshFileStatuses();
-        result.MissingRemaining = store.CountMissing();
+        RefreshFileStatuses();
+        result.MissingRemaining = CountMissing();
         sw.Stop();
         result.ElapsedMs = sw.ElapsedMilliseconds;
         return result;

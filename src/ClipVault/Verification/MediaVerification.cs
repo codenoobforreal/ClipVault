@@ -1,52 +1,20 @@
 using System.Diagnostics;
 using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using ClipVault.Editing;
 using ClipVault.Media;
+using ClipVault.Playback;
 
-namespace ClipVault.Views;
+namespace ClipVault.Verification;
 
 /// <summary>
-/// 媒体进程 module 自测：真 adapter（ffmpeg/ffprobe 进度、失败、取消）与 fake adapter
-/// （探测、关键帧、代理、缩略图、剪辑单段裁剪均经 seam 注入，不启动真实工具）。
+/// 媒体进程 module 流程验证（无窗口）：真 adapter（ffmpeg/ffprobe 进度、失败、取消）、fake adapter
+/// （探测、关键帧、代理、缩略图、剪辑单段裁剪均经 seam 注入，不启动真实工具）与播放源状态机假 player / 假 proxy。
 /// 使用独立临时目录与唯一指纹，不污染正式媒体库与缓存。
 /// </summary>
-public partial class MainWindow
+internal sealed class MediaVerification
 {
-    private sealed class FakeMediaCall
-    {
-        public string ExePath { get; init; } = "";
-        public List<string> Args { get; init; } = new();
-        public double ExpectedDurationSeconds { get; init; }
-        public string LastArg => Args.Count > 0 ? Args[^1] : "";
-    }
-
-    private sealed class FakeMediaProcess : IMediaProcess
-    {
-        public List<FakeMediaCall> Calls { get; } = new();
-        public Func<FakeMediaCall, Action<MediaProgress>?, CancellationToken, Task<MediaProcessResult>> Handler { get; set; }
-            = (_, _, _) => Task.FromResult(new MediaProcessResult { ToolName = "ffmpeg", ExitCode = 0 });
-
-        public Task<MediaProcessResult> RunAsync(
-            string exePath,
-            IReadOnlyList<string> args,
-            double expectedDurationSeconds = 0,
-            Action<MediaProgress>? onProgress = null,
-            CancellationToken ct = default)
-        {
-            var call = new FakeMediaCall
-            {
-                ExePath = exePath,
-                Args = args.ToList(),
-                ExpectedDurationSeconds = expectedDurationSeconds,
-            };
-            Calls.Add(call);
-            return Handler(call, onProgress, ct);
-        }
-    }
+    private readonly MediaTools _tools;
+    public MediaVerification(MediaTools tools) => _tools = tools;
 
     private sealed class InlineProgress<T> : IProgress<T>
     {
@@ -55,14 +23,48 @@ public partial class MainWindow
         public void Report(T value) => _handler(value);
     }
 
-    private async Task RunMediaSelfTestAsync(string videoPath, string reportPath)
+    /// <summary>假播放器适配器：记录 LoadFile / Seek / SetPaused，不触发真实 mpv 事件。</summary>
+    private sealed class FakeSourcePlayer : IPlaybackSourcePlayer
+    {
+        public string CurrentPath { get; private set; } = "";
+        public double Position { get; set; }
+        public bool IsPaused { get; set; }
+        public bool EofReached { get; set; }
+        public List<string> Loaded { get; } = new();
+        public List<double> Seeks { get; } = new();
+        public void LoadFile(string path) { CurrentPath = path; Loaded.Add(path); }
+        public void SeekExact(double seconds) => Seeks.Add(seconds);
+        public void SetPaused(bool paused) { IsPaused = paused; }
+    }
+
+    /// <summary>假宿主：记录状态机回传的显示更新，不依赖窗口与视图模型。</summary>
+    private sealed class FakeSourceHost : IPlaybackSourceHost
+    {
+        public bool IsClosing { get; set; }
+        public bool HasFile { get; set; }
+        public string SelectedQualityKey { get; set; } = PlaybackSourceMachine.SourceKey;
+        public List<string> ProxyStatuses { get; } = new();
+        public List<string> Statuses { get; } = new();
+        public List<string> SilentQualitySelections { get; } = new();
+        public List<(bool Paused, bool Ended, double? Position)> UiStates { get; } = new();
+        public int BadgeUpdates { get; private set; }
+        public void PostToUi(Action action) => action();
+        public void SetSelectedQualitySilently(string key) { SilentQualitySelections.Add(key); SelectedQualityKey = key; }
+        public void SetProxyStatus(string text) => ProxyStatuses.Add(text);
+        public void SetStatus(string text) => Statuses.Add(text);
+        public void SetHasFile(bool hasFile) => HasFile = hasFile;
+        public void ApplyPlaybackUi(bool paused, bool ended, double? positionSeconds = null)
+            => UiStates.Add((paused, ended, positionSeconds));
+        public void RefreshPlaybackBadge() => BadgeUpdates++;
+        public void Log(string message) { }
+    }
+
+    public async Task<SelfTestReport> RunAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
         report.Metrics["selftest_mode"] = "media";
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
-        int exitCode = 1;
 
         string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-media-{Guid.NewGuid():N}");
         var cleanupProxyPaths = new List<string>();
@@ -124,7 +126,7 @@ public partial class MainWindow
 
             // ---------- 3. MediaTempFile 原子提交/清理与 MediaFiles ----------
             string atomicTarget = Path.Combine(tempDir, "atomic.bin");
-            byte[] atomicBytes = MakeBytes(1500, 41);
+            byte[] atomicBytes = SelfTestSupport.MakeBytes(1500, 41);
             string atomicTempName = "";
             bool atomicSeen = false;
             using (var tmp = MediaTempFile.Beside(atomicTarget))
@@ -227,6 +229,29 @@ public partial class MainWindow
             report.Metrics["clip_signature"] = clipInfo.Signature;
             report.AddCheck("ClipProbe 经 fake adapter：剪辑签名解析与失败错误", clipSuccess && clipErrorOk,
                 $"调用次数={clipFake.Calls.Count}，签名={clipInfo.Signature}，时长={clipInfo.DurationSeconds:0.000}s，失败错误=「{clipErrorMessage}」");
+
+            // ---------- 5a. 统一探测解析：同一 JSON 投影为 MediaInfo 与 ClipTechInfo（跳过封面流、时长回退） ----------
+            const string sharedJson = """
+                {"format":{"format_name":"matroska,webm","size":"2048","bit_rate":"1000000"},
+                 "streams":[
+                   {"codec_type":"video","codec_name":"mjpeg","width":320,"height":240,"disposition":{"attached_pic":1}},
+                   {"codec_type":"video","codec_name":"hevc","profile":"Main 10","width":1280,"height":720,"pix_fmt":"yuv420p10le","r_frame_rate":"30/1","avg_frame_rate":"30000/1001","time_base":"1/90000","sample_aspect_ratio":"1:1","duration":"3.5","bit_rate":"800000"},
+                   {"codec_type":"audio","codec_name":"aac","profile":"LC","sample_rate":"48000","channels":2,"channel_layout":"stereo"}
+                 ]}
+                """;
+            var sharedMedia = MediaProbe.Parse(videoPath, sharedJson);
+            var sharedClip = ClipProbe.Parse(videoPath, sharedJson);
+            bool sharedOk = sharedMedia.VideoStreamCount == 1 && sharedMedia.AudioStreamCount == 1
+                && sharedMedia.Video is { Codec: "hevc", Width: 1280, Height: 720, PixelFormat: "yuv420p10le" }
+                && sharedMedia.Audio is { Codec: "aac", SampleRate: 48000, Channels: 2 }
+                && sharedMedia.ContainerText == "MKV"
+                && Math.Abs(sharedMedia.Duration - 3.5) < 0.001
+                && Math.Abs(sharedMedia.Video!.Fps - 30000.0 / 1001) < 0.001
+                && Math.Abs(sharedClip.DurationSeconds - sharedMedia.Duration) < 0.001
+                && sharedClip.Signature == "hevc|main 10|1280|720|yuv420p10le|30/1|1/90000|1:1|a|aac|lc|48000|2|stereo"
+                && sharedClip.SizeBytes == new FileInfo(videoPath).Length;
+            report.AddCheck("统一探测解析：同一 JSON 投影为媒体参数与剪辑签名（跳过封面流、时长回退）", sharedOk,
+                $"媒体={sharedMedia.Video?.Codec} {sharedMedia.Video?.Width}×{sharedMedia.Video?.Height}，流数(视频/音频)={sharedMedia.VideoStreamCount}/{sharedMedia.AudioStreamCount}，时长={sharedMedia.Duration:0.000}s，fps={sharedMedia.Video?.Fps:0.000}；剪辑签名={sharedClip.Signature}，时长={sharedClip.DurationSeconds:0.000}s");
 
             // ---------- 6. KeyframeService 经 fake adapter + 纯解析 ----------
             var keyFake = new FakeMediaProcess
@@ -447,6 +472,112 @@ public partial class MainWindow
             report.Metrics["real_cancel_events"] = cancelEvents.Count;
             report.AddCheck("真实进程 adapter：取消时终止进程树并经 MediaTempFile 清理", realCancelOk,
                 $"捕获取消={realCanceled}，耗时={swCancel.ElapsedMilliseconds} ms，进度事件={cancelEvents.Count}，输出目标存在={File.Exists(cancelOut)}，无临时残留={!Directory.EnumerateFiles(tempDir, "real_cancel*").Any()}");
+            // ---------- 12. 播放源状态机（假 player / 假 proxy）：按需生成代理并切换，恢复位置/暂停与切回原片 ----------
+            string srcFpA = "selftest-source-" + Guid.NewGuid().ToString("N");
+            string proxyA = ProxyService.ProxyPath(srcFpA, 480);
+            cleanupProxyPaths.Add(proxyA);
+            var proxyFakeOk = new FakeMediaProcess
+            {
+                Handler = (call, _, _) =>
+                {
+                    File.WriteAllBytes(call.LastArg, new byte[4096]);
+                    return Task.FromResult(new MediaProcessResult { ToolName = "ffmpeg", ExitCode = 0 });
+                },
+            };
+            var proxyOk = new ProxyService(_tools.FfmpegPath, proxyFakeOk);
+            var hostA = new FakeSourceHost();
+            var playerA = new FakeSourcePlayer();
+            var machineA = new PlaybackSourceMachine(hostA, () => proxyOk, _tools.FfmpegPath) { Player = playerA };
+            machineA.BeginOpen();
+            machineA.SetOpenedMedia(videoPath, srcFpA, 12.0, 1080);
+            machineA.LoadOriginal();
+            machineA.OnFileLoaded();
+            bool initialA = hostA.HasFile && machineA.FileLoadedSeq == 1
+                && SelfTestSupport.PathEquals(machineA.LastLoadedPath, Path.GetFullPath(videoPath))
+                && machineA.CurrentSourceLabel == "原片" && !machineA.IsCurrentProxy;
+            playerA.Position = 3.0;
+            playerA.SetPaused(true);
+            hostA.SelectedQualityKey = "480p";
+            machineA.SelectQuality("480p");
+            bool proxyLoadedA = await SelfTestSupport.WaitUntilAsync(() => playerA.Loaded.Count >= 2, 8000, 20);
+            if (proxyLoadedA) machineA.OnFileLoaded();
+            bool proxySwitchOk = initialA && proxyLoadedA
+                && SelfTestSupport.PathEquals(playerA.Loaded[1], proxyA)
+                && machineA.CurrentSourceLabel == "480p 代理" && machineA.IsCurrentProxy
+                && playerA.Seeks.Count == 1 && Math.Abs(playerA.Seeks[0] - 3.0) < 0.001
+                && playerA.IsPaused
+                && hostA.UiStates.Count > 0 && hostA.UiStates[^1].Paused && !hostA.UiStates[^1].Ended
+                && hostA.UiStates[^1].Position == 3.0
+                && hostA.ProxyStatuses.Contains("480p 代理已就绪")
+                && machineA.LastProxyGenMs >= 0 && !machineA.HasActiveProxyJob;
+            hostA.SelectedQualityKey = "source";
+            machineA.SelectQuality("source");
+            bool backLoadedA = playerA.Loaded.Count >= 3;
+            if (backLoadedA) machineA.OnFileLoaded();
+            bool backOk = backLoadedA && SelfTestSupport.PathEquals(playerA.Loaded[2], Path.GetFullPath(videoPath))
+                && machineA.CurrentSourceLabel == "原片" && !machineA.IsCurrentProxy
+                && playerA.Seeks.Count == 2 && Math.Abs(playerA.Seeks[1] - 3.0) < 0.001 && playerA.IsPaused;
+            report.AddCheck("播放源状态机（假 player / 假 proxy）：按需生成切换并恢复位置/暂停，切回原片", proxySwitchOk && backOk,
+                $"初始={initialA}，代理加载={proxyLoadedA}（{Path.GetFileName(playerA.Loaded.ElementAtOrDefault(1) ?? "")}），代理就绪={hostA.ProxyStatuses.Contains("480p 代理已就绪")}，生成耗时 {machineA.LastProxyGenMs} ms，切回原片={backOk}，位置={playerA.Seeks.LastOrDefault():0.000}s，暂停={playerA.IsPaused}");
+
+            // ---------- 13. 播放源状态机：代理生成失败自动回退档位到原片 ----------
+            string srcFpB = "selftest-source-" + Guid.NewGuid().ToString("N");
+            var proxyFailSvc = new ProxyService(_tools.FfmpegPath, new FakeMediaProcess
+            {
+                Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
+                {
+                    ToolName = "ffmpeg", ExitCode = 1, Stderr = "simulated proxy failure",
+                }),
+            });
+            var hostB = new FakeSourceHost();
+            var playerB = new FakeSourcePlayer();
+            var machineB = new PlaybackSourceMachine(hostB, () => proxyFailSvc, _tools.FfmpegPath) { Player = playerB };
+            machineB.BeginOpen();
+            machineB.SetOpenedMedia(videoPath, srcFpB, 12.0, 1080);
+            machineB.LoadOriginal();
+            machineB.OnFileLoaded();
+            hostB.SelectedQualityKey = "720p";
+            machineB.SelectQuality("720p");
+            bool failedB = await SelfTestSupport.WaitUntilAsync(() => hostB.SilentQualitySelections.Count > 0, 8000, 20);
+            bool failBackOk = failedB
+                && hostB.SelectedQualityKey == "source"
+                && hostB.ProxyStatuses.Contains("代理生成失败，已回退原片")
+                && hostB.Statuses.Any(s => s.Contains("代理生成失败：") && s.Contains("simulated proxy failure"))
+                && playerB.Loaded.Count == 1
+                && machineB.CurrentSourceLabel == "原片" && !machineB.IsCurrentProxy
+                && !machineB.HasActiveProxyJob;
+            report.AddCheck("播放源状态机：代理生成失败自动回退原片档位", failBackOk,
+                $"回退={failedB}，档位={hostB.SelectedQualityKey}，代理状态={string.Join("|", hostB.ProxyStatuses)}，播放源={machineB.CurrentSourceLabel}，加载次数={playerB.Loaded.Count}");
+
+            // ---------- 14. 播放源状态机：代理加载失败自动回退原片并恢复播放源 ----------
+            string srcFpC = "selftest-source-" + Guid.NewGuid().ToString("N");
+            string proxyC = ProxyService.ProxyPath(srcFpC, 720);
+            cleanupProxyPaths.Add(proxyC);
+            Directory.CreateDirectory(Path.GetDirectoryName(proxyC)!);
+            File.WriteAllBytes(proxyC, new byte[4096]);
+            var hostC = new FakeSourceHost();
+            var playerC = new FakeSourcePlayer();
+            var machineC = new PlaybackSourceMachine(hostC, () => proxyFailSvc, _tools.FfmpegPath) { Player = playerC };
+            machineC.BeginOpen();
+            machineC.SetOpenedMedia(videoPath, srcFpC, 12.0, 1080);
+            machineC.LoadOriginal();
+            machineC.OnFileLoaded();
+            playerC.Position = 5.0;
+            hostC.SelectedQualityKey = "720p";
+            machineC.SelectQuality("720p");
+            bool proxyLoadRequested = playerC.Loaded.Count == 2 && SelfTestSupport.PathEquals(playerC.Loaded[1], proxyC);
+            bool handled = machineC.OnFileLoadFailed("simulated proxy load failure");
+            bool fallbackRequested = playerC.Loaded.Count == 3 && SelfTestSupport.PathEquals(playerC.Loaded[2], Path.GetFullPath(videoPath));
+            if (fallbackRequested) machineC.OnFileLoaded();
+            bool loadFailOk = proxyLoadRequested && handled && fallbackRequested
+                && hostC.SelectedQualityKey == "source"
+                && hostC.ProxyStatuses.Contains("代理加载失败，已回退原片")
+                && hostC.Statuses.Any(s => s.Contains("代理加载失败，已回退原片：simulated proxy load failure"))
+                && machineC.CurrentSourceLabel == "原片" && !machineC.IsCurrentProxy
+                && hostC.UiStates.Count > 0 && !hostC.UiStates[^1].Paused && !hostC.UiStates[^1].Ended
+                && hostC.UiStates[^1].Position == 0;
+            report.AddCheck("播放源状态机：代理加载失败自动回退原片", loadFailOk,
+                $"请求加载代理={proxyLoadRequested}，失败被处理={handled}，回退加载原片={fallbackRequested}，档位={hostC.SelectedQualityKey}，播放源={machineC.CurrentSourceLabel}，状态={hostC.Statuses.LastOrDefault()}");
         }
         catch (Exception ex)
         {
@@ -469,27 +600,9 @@ public partial class MainWindow
 
             total.Stop();
             report.TotalMs = total.ElapsedMilliseconds;
-            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                });
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
-                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
-            }
-            int passed = report.Checks.Count(c => c.Passed);
-            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
-            Console.Out.Flush();
-            exitCode = report.Passed ? 0 : 1;
+            SelfTestSupport.FinalizeAndWrite(report, reportPath);
         }
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+
+        return report;
     }
 }

@@ -133,8 +133,8 @@ public sealed class IngestResult
     public LibraryEntry Entry { get; init; } = new();
 }
 
-/// <summary>批量入库项：已完成探测与指纹计算后的文件信息。</summary>
-public sealed class IngestBatchItem
+/// <summary>批量入库项：已完成探测与指纹计算后的文件信息（入库核心的内部输入）。</summary>
+internal sealed class IngestBatchItem
 {
     public string Path { get; init; } = "";
     public MediaInfo? Info { get; init; }
