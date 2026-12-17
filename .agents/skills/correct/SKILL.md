@@ -43,6 +43,5 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 - **历史改写**：先 `git bundle create ../clipvault-backups/<日期>-<tip>.bundle --all` 导出仓库外备份——`.artifacts/` 会被发布清理误删，备份不放仓库内。改写用 `git commit-tree <tree> -p <prev>` 链式构造新链：不碰工作区、树必然与原 tip 一致，`git diff <新> <旧> --stat` 为空加 `git rev-list --count` 核验后跑 gate。推送远端仅在操作者明确批准后用 `git push --force-with-lease`；治理约定以 `AGENTS.md`「本地开发工作流」为准，此处不重复细节以免两处漂移。为修提交语言而改写时，另查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交。
 - **SSH 新端点主机键**：首次接入新 SSH 端点（如 `ssh.github.com:443`）不许把 keyscan 输出直接写进 known_hosts。流程：`ssh-keyscan -t ed25519 <host>` 实测键 → `ssh-keygen -lf` 算指纹 → 与官方公布指纹逐字符比对，并与本机已信任键（如 `github.com`）对照原始公钥 → 让操作者在 Git 交互确认框里点 OK。
 - **环境注记**：Shell 可能在会话中途切换（PowerShell ↔ Git Bash）：写命令前先确认 Shell 种类，bash 里跑 PowerShell 片段用 `pwsh -NoProfile -File <脚本>`。沙箱默认只放行仓库目录，操作仓库外路径（`../`、`~/.ssh`、gh 凭据文件等）会被拒——预判到就先说明理由，再显式跳出沙箱执行。
-- **中断报告**：长任务被打断或操作者问“进行到哪里了 / 怎么停止了”时，先列出已完成、未完成、下一步，再继续；不要只回“继续”或静默。
 
-提交正文语言与「先报进度再继续」不工具化：判据不可靠（正文混排英文标识符、进度是对话行为），替代约定写在 `AGENTS.md`「常用命令 · 进度报告」与「防复发规则」末尾，不再作为 backlog 悬挂。当前 backlog：origin URL 必须为 SSH deploy key 别名（尚无历史违反样本，攒到第一次违反再加规则）；`control_clipvault.cs` 场景清单与 gate 冒烟清单、文档的一致性检查（目前靠人工评估选定场景，尚无失败样本）。
+当前 backlog：origin URL 必须为 SSH deploy key 别名（尚无历史违反样本，攒到第一次违反再加规则）；`control_clipvault.cs` 场景清单与 gate 冒烟清单、文档的一致性检查（目前靠人工评估选定场景，尚无失败样本）。
