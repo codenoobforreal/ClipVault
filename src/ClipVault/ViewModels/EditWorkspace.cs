@@ -60,7 +60,7 @@ public sealed class EditWorkspace
         _editing = true;
         _vm.IsEditing = true;
         _vm.EditButtonLabel = "退出剪辑";
-        _vm.ExportStatusText = "";
+        _vm.ReportExportFeedback("");
         _vm.ExportProgressText = "";
         _vm.ExportProgress = 0;
         _vm.IsExporting = false;
@@ -72,7 +72,7 @@ public sealed class EditWorkspace
         _vm.EditStartText = FormatEditSeconds(start);
         _vm.EditEndText = FormatEditSeconds(end);
         SyncSegments(null);
-        _vm.EditMessage = "用「起点/终点 = 播放头」吸附关键帧，再点击「添加片段」；多段按顺序裁剪并合并。";
+        _vm.ReportEditFeedback("用「起点/终点 = 播放头」吸附关键帧，再点击「添加片段」；多段按顺序裁剪并合并。");
     }
 
     /// <summary>结束剪辑会话：取消导出、清空片段并恢复播放器时间轴状态。</summary>
@@ -85,8 +85,8 @@ public sealed class EditWorkspace
         _vm.IsEditing = false;
         _vm.EditButtonLabel = "剪辑";
         SyncSegments(null);
-        _vm.EditMessage = "";
-        _vm.ExportStatusText = "";
+        _vm.ReportEditFeedback("");
+        _vm.ReportExportFeedback("");
         _vm.ExportProgressText = "";
         _vm.ExportProgress = 0;
         _vm.IsExporting = false;
@@ -99,19 +99,19 @@ public sealed class EditWorkspace
     {
         if (!_editing || _ui.PlayheadSeconds is not double playhead || !_vm.HasFile)
         {
-            _vm.EditMessage = "请先进入剪辑台并打开原片";
+            _vm.ReportEditFeedback("请先进入剪辑台并打开原片");
             return null;
         }
         double raw = double.IsNaN(playhead) || playhead < 0 ? 0 : playhead;
         if (_plan.SnapStart(raw) is not SnapResult snap)
         {
-            _vm.EditMessage = "未取得关键帧列表，无法吸附起点";
+            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附起点");
             return null;
         }
         _vm.EditStartText = FormatEditSeconds(snap.Time);
-        _vm.EditMessage = snap.Snapped
+        _vm.ReportEditFeedback(snap.Snapped
             ? $"起点已吸附到关键帧 {FormatEditSeconds(snap.Time)}s（播放头 {FormatEditSeconds(raw)}s，偏移 {snap.Distance:0.000}s）"
-            : $"起点设为 {FormatEditSeconds(snap.Time)}s（已在关键帧上）";
+            : $"起点设为 {FormatEditSeconds(snap.Time)}s（已在关键帧上）");
         return snap.Time;
     }
 
@@ -120,21 +120,21 @@ public sealed class EditWorkspace
     {
         if (!_editing || _ui.PlayheadSeconds is not double playhead || !_vm.HasFile)
         {
-            _vm.EditMessage = "请先进入剪辑台并打开原片";
+            _vm.ReportEditFeedback("请先进入剪辑台并打开原片");
             return null;
         }
         double dur = _plan.Duration;
         double raw = Math.Clamp(playhead, 0, dur > 0 ? dur : 1e9);
         if (_plan.SnapEnd(raw) is not SnapResult snap)
         {
-            _vm.EditMessage = "未取得关键帧列表，无法吸附终点";
+            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附终点");
             return null;
         }
         _vm.EditEndText = FormatEditSeconds(snap.Time);
         bool isEof = dur > 0 && Math.Abs(snap.Time - dur) <= 1e-6;
-        _vm.EditMessage = snap.Snapped
+        _vm.ReportEditFeedback(snap.Snapped
             ? $"终点已吸附到{(isEof ? "片尾" : "关键帧")} {FormatEditSeconds(snap.Time)}s（播放头 {FormatEditSeconds(raw)}s，偏移 {snap.Distance:0.000}s）"
-            : $"终点设为 {FormatEditSeconds(snap.Time)}s（{(isEof ? "片尾" : "已在关键帧上")}）";
+            : $"终点设为 {FormatEditSeconds(snap.Time)}s（{(isEof ? "片尾" : "已在关键帧上")}）");
         return snap.Time;
     }
 
@@ -143,21 +143,21 @@ public sealed class EditWorkspace
     {
         if (!_editing || _plan.OriginalPath == null)
         {
-            _vm.EditMessage = "请先进入剪辑台并打开原片";
+            _vm.ReportEditFeedback("请先进入剪辑台并打开原片");
             return false;
         }
         if (!TryParseSeconds(_vm.EditStartText, out var start) || !TryParseSeconds(_vm.EditEndText, out var end))
         {
-            _vm.EditMessage = "无法添加片段：起点和终点必须为数字秒数";
+            _vm.ReportEditFeedback("无法添加片段：起点和终点必须为数字秒数");
             return false;
         }
         if (!_plan.TryAddSegment(start, end, out var seg, out var error))
         {
-            _vm.EditMessage = "无法添加片段：" + error;
+            _vm.ReportEditFeedback("无法添加片段：" + error);
             return false;
         }
         SyncSegments(_plan.SegmentCount - 1);
-        _vm.EditMessage = $"已添加片段 {seg!.Index}：{seg.TimeRangeText}（{seg.DurationSeconds:0.00}s）";
+        _vm.ReportEditFeedback($"已添加片段 {seg!.Index}：{seg.TimeRangeText}（{seg.DurationSeconds:0.00}s）", transient: true);
         return true;
     }
 
@@ -166,7 +166,7 @@ public sealed class EditWorkspace
         var sel = _vm.SelectedSegment;
         if (sel == null)
         {
-            _vm.EditMessage = "请先在片段列表中选择要移除的片段";
+            _vm.ReportEditFeedback("请先在片段列表中选择要移除的片段");
             return;
         }
         int idx = _vm.Segments.IndexOf(sel);
@@ -174,7 +174,7 @@ public sealed class EditWorkspace
         _plan.RemoveAt(idx);
         int? newSel = _plan.SegmentCount == 0 ? null : Math.Min(idx, _plan.SegmentCount - 1);
         SyncSegments(newSel);
-        _vm.EditMessage = $"已移除片段（剩余 {_plan.SegmentCount} 段）";
+        _vm.ReportEditFeedback($"已移除片段（剩余 {_plan.SegmentCount} 段）", transient: true);
     }
 
     /// <summary>移除指定序号的片段（0 起始，自测用）。</summary>
@@ -190,7 +190,7 @@ public sealed class EditWorkspace
     {
         _plan.Clear();
         SyncSegments(null);
-        _vm.EditMessage = "已清空片段列表";
+        _vm.ReportEditFeedback("已清空片段列表", transient: true);
     }
 
     /// <summary>直接登记已准备的片段（多源合并等场景）；索引重排并同步界面。</summary>
@@ -222,12 +222,12 @@ public sealed class EditWorkspace
         if (!_editing) return null;
         if (_vm.IsExporting)
         {
-            _vm.EditMessage = "正在导出中，请等待完成或取消";
+            _vm.ReportEditFeedback("正在导出中，请等待完成或取消");
             return null;
         }
         if (!_plan.HasSegments)
         {
-            _vm.EditMessage = "没有可导出的片段，请先添加至少一个片段";
+            _vm.ReportEditFeedback("没有可导出的片段，请先添加至少一个片段");
             return null;
         }
         string? path;
@@ -240,7 +240,7 @@ public sealed class EditWorkspace
         }
         catch (Exception ex)
         {
-            _vm.EditMessage = "选择输出文件失败：" + ex.Message;
+            _vm.ReportEditFeedback("选择输出文件失败：" + ex.Message);
             return null;
         }
         if (string.IsNullOrWhiteSpace(path)) return null;
@@ -252,22 +252,22 @@ public sealed class EditWorkspace
     {
         if (!_editing || _plan.OriginalPath == null)
         {
-            _vm.EditMessage = "请先进入剪辑台并添加片段";
+            _vm.ReportEditFeedback("请先进入剪辑台并添加片段");
             return null;
         }
         if (_vm.IsExporting)
         {
-            _vm.EditMessage = "正在导出中，请等待完成或取消";
+            _vm.ReportEditFeedback("正在导出中，请等待完成或取消");
             return null;
         }
         if (!_plan.HasSegments)
         {
-            _vm.EditMessage = "没有可导出的片段，请先添加至少一个片段";
+            _vm.ReportEditFeedback("没有可导出的片段，请先添加至少一个片段");
             return null;
         }
         if (string.IsNullOrWhiteSpace(outputPath))
         {
-            _vm.EditMessage = "输出路径为空";
+            _vm.ReportEditFeedback("输出路径为空");
             return null;
         }
 
@@ -277,9 +277,9 @@ public sealed class EditWorkspace
         _vm.IsExporting = true;
         _vm.ExportProgress = 0;
         _vm.ExportProgressText = "准备导出…";
-        _vm.ExportStatusText = "";
-        _vm.EditMessage = "";
-        _vm.StatusText = "正在导出剪辑…";
+        _vm.ReportExportFeedback("");
+        _vm.ReportEditFeedback("");
+        _vm.ReportStatus("正在导出剪辑…");
 
         var progress = new Progress<EditProgress>(p =>
         {
@@ -287,7 +287,7 @@ public sealed class EditWorkspace
             _vm.ExportProgress = p.Fraction;
             string segText = p.SegmentCount > 1 ? $" · 片段 {p.SegmentIndex}/{p.SegmentCount}" : "";
             _vm.ExportProgressText = $"{p.Phase}{segText} {p.Fraction * 100:0}%";
-            _vm.StatusText = $"正在导出：{p.Phase}{segText} {p.Fraction * 100:0}%";
+            _vm.ReportStatus($"正在导出：{p.Phase}{segText} {p.Fraction * 100:0}%");
         });
 
         try
@@ -299,28 +299,23 @@ public sealed class EditWorkspace
                 ? (result.Mode == "single-cut" ? "无损裁剪" : "无损合并")
                 : "重编码合并";
             string detail = $"{modeLabel}完成：{result.SegmentCount} 段 · {result.DurationSeconds:0.00}s · {MediaProbe.FormatSize(result.SizeBytes)} · {result.ElapsedMs} ms · {result.OutputPath}";
-            _vm.ExportStatusText = detail;
-            _vm.StatusText = $"导出完成（{modeLabel}）：{result.OutputPath}";
-            _vm.EditMessage = result.Lossless
-                ? $"导出完成（{modeLabel}）：{result.Message}"
-                : $"导出完成（{modeLabel}，非无损）：{result.Message}";
+            _vm.ReportExportFeedback(detail);
+            _vm.ReportStatus($"导出完成（{modeLabel}）：{result.OutputPath}");
             DiagLog.Write($"edit export ok mode={result.Mode} lossless={result.Lossless} segments={result.SegmentCount} dur={result.DurationSeconds:0.000} size={result.SizeBytes} path={result.OutputPath} ms={result.ElapsedMs}");
             return result;
         }
         catch (OperationCanceledException)
         {
             DiagLog.Write("edit export canceled");
-            _vm.ExportStatusText = "已取消导出";
-            _vm.EditMessage = "已取消导出";
-            _vm.StatusText = "已取消导出";
+            _vm.ReportExportFeedback("已取消导出");
+            _vm.ReportStatus("已取消导出");
             return null;
         }
         catch (Exception ex)
         {
             DiagLog.Write("edit export failed: " + ex);
-            _vm.ExportStatusText = "导出失败：" + ex.Message;
-            _vm.EditMessage = "导出失败：" + ex.Message;
-            _vm.StatusText = "导出失败：" + ex.Message;
+            _vm.ReportExportFeedback("导出失败：" + ex.Message);
+            _vm.ReportStatus("导出失败：" + ex.Message);
             return null;
         }
         finally

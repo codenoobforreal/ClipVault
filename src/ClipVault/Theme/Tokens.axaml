@@ -1,0 +1,71 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- Global tokens: 原始色值，仅 alias 层引用，UI 不直接使用 -->
+  <Color x:Key="Palette.Bg.Base">#0E1014</Color>
+  <Color x:Key="Palette.Bg.Deep">#0B0D12</Color>
+  <Color x:Key="Palette.Bg.Filter">#10141B</Color>
+  <Color x:Key="Palette.Bg.Panel">#12151C</Color>
+  <Color x:Key="Palette.Bg.Toolbar">#141821</Color>
+  <Color x:Key="Palette.Bg.Item">#151A23</Color>
+  <Color x:Key="Palette.Bg.List">#0F131A</Color>
+  <Color x:Key="Palette.Border.Subtle">#1E2430</Color>
+  <Color x:Key="Palette.Border.Default">#232A36</Color>
+  <Color x:Key="Palette.Border.Input">#2A3242</Color>
+  <Color x:Key="Palette.Text.Primary">#E6EAF0</Color>
+  <Color x:Key="Palette.Text.Secondary">#C7D0DD</Color>
+  <Color x:Key="Palette.Text.Tertiary">#9AA4B2</Color>
+  <Color x:Key="Palette.Text.Muted">#8B94A3</Color>
+  <Color x:Key="Palette.Text.Dim">#7F8A9B</Color>
+  <Color x:Key="Palette.Text.Badge">#AEB7C6</Color>
+  <Color x:Key="Palette.Text.List">#D7DEE9</Color>
+  <Color x:Key="Palette.Semantic.Danger">#F08A5D</Color>
+  <Color x:Key="Palette.Semantic.Warning">#F5C26B</Color>
+  <Color x:Key="Palette.Semantic.Success">#7BC96F</Color>
+  <Color x:Key="Palette.Accent">#3B82F6</Color>
+  <Color x:Key="Palette.Accent.Light">#93C5FD</Color>
+  <Color x:Key="Palette.Accent.Deep">#60A5FA</Color>
+  <Color x:Key="Palette.Accent.Muted">#8792A6</Color>
+  <Color x:Key="Palette.Track">#2A313D</Color>
+  <Color x:Key="Palette.Track.Hover">#394352</Color>
+  <Color x:Key="Palette.Playhead">#F8FAFC</Color>
+  <Color x:Key="Palette.Strip.Keyframe">#E2E8F0</Color>
+
+  <!-- Alias tokens: UI 只引用这一层 -->
+  <SolidColorBrush x:Key="Bg.Base" Color="{StaticResource Palette.Bg.Base}" />
+  <SolidColorBrush x:Key="Bg.Deep" Color="{StaticResource Palette.Bg.Deep}" />
+  <SolidColorBrush x:Key="Bg.Filter" Color="{StaticResource Palette.Bg.Filter}" />
+  <SolidColorBrush x:Key="Bg.Panel" Color="{StaticResource Palette.Bg.Panel}" />
+  <SolidColorBrush x:Key="Bg.Toolbar" Color="{StaticResource Palette.Bg.Toolbar}" />
+  <SolidColorBrush x:Key="Bg.Item" Color="{StaticResource Palette.Bg.Item}" />
+  <SolidColorBrush x:Key="Bg.List" Color="{StaticResource Palette.Bg.List}" />
+  <SolidColorBrush x:Key="Border.Subtle" Color="{StaticResource Palette.Border.Subtle}" />
+  <SolidColorBrush x:Key="Border.Default" Color="{StaticResource Palette.Border.Default}" />
+  <SolidColorBrush x:Key="Border.Input" Color="{StaticResource Palette.Border.Input}" />
+  <SolidColorBrush x:Key="Text.Primary" Color="{StaticResource Palette.Text.Primary}" />
+  <SolidColorBrush x:Key="Text.Secondary" Color="{StaticResource Palette.Text.Secondary}" />
+  <SolidColorBrush x:Key="Text.Tertiary" Color="{StaticResource Palette.Text.Tertiary}" />
+  <SolidColorBrush x:Key="Text.Muted" Color="{StaticResource Palette.Text.Muted}" />
+  <SolidColorBrush x:Key="Text.Dim" Color="{StaticResource Palette.Text.Dim}" />
+  <SolidColorBrush x:Key="Text.Badge" Color="{StaticResource Palette.Text.Badge}" />
+  <SolidColorBrush x:Key="Text.List" Color="{StaticResource Palette.Text.List}" />
+  <SolidColorBrush x:Key="Status.Danger" Color="{StaticResource Palette.Semantic.Danger}" />
+  <SolidColorBrush x:Key="Status.Warning" Color="{StaticResource Palette.Semantic.Warning}" />
+  <SolidColorBrush x:Key="Status.Success" Color="{StaticResource Palette.Semantic.Success}" />
+  <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource Palette.Accent}" />
+  <SolidColorBrush x:Key="Accent.Light" Color="{StaticResource Palette.Accent.Light}" />
+  <SolidColorBrush x:Key="Accent.Deep" Color="{StaticResource Palette.Accent.Deep}" />
+  <SolidColorBrush x:Key="Accent.Muted" Color="{StaticResource Palette.Accent.Muted}" />
+  <SolidColorBrush x:Key="TrackBrush" Color="{StaticResource Palette.Track}" />
+  <SolidColorBrush x:Key="Track.Hover" Color="{StaticResource Palette.Track.Hover}" />
+  <SolidColorBrush x:Key="Timeline.Playhead" Color="{StaticResource Palette.Playhead}" Opacity="0.85" />
+  <SolidColorBrush x:Key="Timeline.StripKeyframe" Color="{StaticResource Palette.Strip.Keyframe}" Opacity="0.5" />
+  <SolidColorBrush x:Key="Timeline.SegmentFill" Color="{StaticResource Palette.Accent}" Opacity="0.24" />
+
+  <!-- Spacing ramp: 4px 基准 -->
+  <Thickness x:Key="Space.Xs">4</Thickness>
+  <Thickness x:Key="Space.Sm">8</Thickness>
+  <Thickness x:Key="Space.Md">12</Thickness>
+  <Thickness x:Key="Space.Lg">16</Thickness>
+
+</ResourceDictionary>

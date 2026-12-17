@@ -210,6 +210,29 @@ public sealed class LibraryViewModel : ObservableObject
         }
     }
 
+    // ---- 长操作进度（入库 / 备份 / 重定位）：determinate 进度条 + 百分比文案 ----
+    private bool _hasActivity;
+    private double _activityProgress;
+    private string _activityText = "";
+
+    public bool HasActivity
+    {
+        get => _hasActivity;
+        set => Set(ref _hasActivity, value);
+    }
+
+    public double ActivityProgress
+    {
+        get => _activityProgress;
+        set => Set(ref _activityProgress, Math.Clamp(value, 0, 1));
+    }
+
+    public string ActivityText
+    {
+        get => _activityText;
+        set => Set(ref _activityText, value);
+    }
+
     public bool HasDetailMessage => !string.IsNullOrEmpty(_detailMessage);
 
     public string CountText

@@ -14,6 +14,12 @@ Checks (each error names the fix to use):
      scripts/. pack.sh derives them from the csproj and obj/project.assets.json.
   5. Commit subjects on the current branch are Chinese; Conventional Commits prefixes stay
      untranslated. Scans the last 20 subjects of HEAD.
+  6. Hex color literals live only in Theme/Tokens.axaml. Views reference alias tokens
+     ({StaticResource}/{DynamicResource}); C# custom-drawn controls resolve via
+     Application.Current.TryGetResource — no second palette in code.
+  7. No StaticResource in App.axaml: Application.Styles is parsed before
+     Application.Resources, so StaticResource there throws KeyNotFoundException at startup
+     while the build still passes. Use DynamicResource.
 
 Usage:
   python scripts/check-repeated-mistakes.py                 # working tree
@@ -40,6 +46,13 @@ PROCESS_RE = re.compile(r"\bnew\s+ProcessStartInfo\b|\bProcess\.Start\s*\(")
 
 STATE_WRITE_RE = re.compile(r"\.(PlayPauseLabel|IsPaused|IsEnded)\s*=(?!=)")
 STRING_RE = re.compile(r'\$?"(?:[^"\\]|\\.)*"')
+
+# rule 6: single color source — hex literals only in Theme/Tokens.axaml
+TOKENS_FILE = f"{SRC}/Theme/Tokens.axaml"
+HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}\b")
+# rule 7: Application.Styles loads before Application.Resources; StaticResource there crashes at startup
+APP_AXAML = f"{SRC}/App.axaml"
+APP_STATIC_RES_RE = re.compile(r"\{StaticResource\s")
 
 # rule 3/4: live surfaces scanned for version hardcoding
 TFM_SURFACE_DIRS = ["scripts", ".agents"]
@@ -176,6 +189,72 @@ def check_commits() -> list[str]:
     return errors
 
 
+def check_colors(ref: str | None) -> list[str]:
+    """Rule 6: hex color literals live only in Theme/Tokens.axaml (single source of truth)."""
+    errors: list[str] = []
+
+    def scan(rel: str, text: str, path: Path) -> None:
+        if rel == TOKENS_FILE:
+            return
+        for lineno, line in enumerate(text.splitlines(), 1):
+            m = HEX_RE.search(line)
+            if m:
+                errors.append(
+                    f"{rel}:{lineno}: hardcoded color literal '{m.group(0)}'; "
+                    f"add an alias token in Theme/Tokens.axaml and reference it with "
+                    f"{{DynamicResource Key}} (styles) / {{StaticResource Key}} (views) / "
+                    f"Application.Current.TryGetResource (C#)"
+                )
+
+    if ref:
+        names = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-tree", "-r", "--name-only", ref, "--", SRC],
+            capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+        for rel in names:
+            if not (rel.endswith(".axaml") or rel.endswith(".cs")) or "/obj/" in rel or "/bin/" in rel:
+                continue
+            text = subprocess.run(
+                ["git", "-C", str(ROOT), "show", f"{ref}:{rel}"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            scan(rel, text, Path(rel))
+    else:
+        base = ROOT / SRC
+        for path in sorted(list(base.rglob("*.axaml")) + list(base.rglob("*.cs"))):
+            if "obj" in path.parts or "bin" in path.parts:
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            scan(rel, path.read_text(encoding="utf-8"), path)
+    return errors
+
+
+def check_app_resources(ref: str | None) -> list[str]:
+    """Rule 7: no StaticResource in App.axaml — Application.Styles is parsed before
+    Application.Resources, so StaticResource there throws KeyNotFoundException at startup
+    while the build still passes. DynamicResource resolves lazily and is safe."""
+    errors: list[str] = []
+    if ref:
+        text = subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"{ref}:{APP_AXAML}"],
+            capture_output=True, text=True, check=False,
+        ).stdout
+    else:
+        path = ROOT / APP_AXAML
+        if not path.exists():
+            return errors
+        text = path.read_text(encoding="utf-8")
+    for lineno, line in enumerate(text.splitlines(), 1):
+        m = APP_STATIC_RES_RE.search(line)
+        if m:
+            errors.append(
+                f"{APP_AXAML}:{lineno}: StaticResource in App.axaml; "
+                f"Application.Styles loads before Application.Resources, use {{DynamicResource}} "
+                f"(views may keep StaticResource — only App.axaml crashes at startup)"
+            )
+    return errors
+
+
 def check(ref: str | None) -> list[str]:
     errors: list[str] = []
     owner_seen = False
@@ -214,6 +293,8 @@ def check(ref: str | None) -> list[str]:
         errors.append(f"missing {STATE_OWNER}")
     errors.extend(check_versions(ref))
     errors.extend(check_commits())
+    errors.extend(check_colors(ref))
+    errors.extend(check_app_resources(ref))
     return errors
 
 
@@ -230,7 +311,7 @@ def main() -> int:
         if len(errors) > 60:
             print(f"  ... and {len(errors) - 60} more")
         return 1
-    print(f"PASS [{where}] playback state owner, media process boundary, and version-source rules intact")
+    print(f"PASS [{where}] playback state owner, media process boundary, version-source, color-token, and app-resource rules intact")
     return 0
 
 
