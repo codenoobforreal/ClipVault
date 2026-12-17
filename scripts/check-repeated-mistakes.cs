@@ -86,6 +86,13 @@
 //      Gotchas. The error names the file and the expected headings; the contract lives here,
 //      not as prose duplicated in features/README.md.
 //      (rules 19-21 are checked on the working tree)
+//  22. The user-facing zip package version comes only from the tag on HEAD, not from
+//      auto-inferred signals (git describe, --dirty, commit short hash, or "latest tag"
+//      via --sort). A package must be cut by a release action (`git tag`), so the zip name
+//      matches the release tag exactly and feedback can name a real version. The error
+//      names the forbidden signal and the one supported source. Checked on both trees so
+//      `--ref` can prove it catches the historical auto-inferring version.
+//      (working tree + --ref)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -172,6 +179,7 @@ try
 {
     errors.AddRange(CheckSource(root, gitRef));
     errors.AddRange(CheckVersions(root, gitRef));
+    errors.AddRange(CheckZipVersionSource(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckColors(root, gitRef));
     errors.AddRange(CheckAppResources(root, gitRef));
@@ -213,7 +221,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -300,6 +308,54 @@ static List<string> CheckVersions(string root, string? gitRef)
                 errors.Add($"{rel}:{lineno}: hardcoded package version '{pkg.Value}'; " +
                            "derive from " + Csproj + " / obj/project.assets.json like scripts/pack.cs does");
             }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 22
+
+static List<string> CheckZipVersionSource(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    foreach (var (rel, text) in LiveSurfaceFiles(root, gitRef))
+    {
+        if (rel != "scripts/pack-zip.cs")
+        {
+            continue;
+        }
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            int comment = line.IndexOf("//", StringComparison.Ordinal);
+            string code = comment >= 0 ? line[..comment] : line;
+            if (code.Contains("\"describe\"", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}:{lineno}: package version inferred from 'git describe'; " +
+                           "read the tag on HEAD with `git tag --points-at HEAD` instead — describe " +
+                           "degenerates to a bare hash after history rewrites, so feedback cannot name a real version");
+            }
+            if (code.Contains("\"--short\"", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}:{lineno}: commit short hash folded into the package version; " +
+                           "the zip name must equal the release tag exactly, drop the -g<hash> suffix");
+            }
+            if (code.Contains("\"-dirty\"", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}:{lineno}: dirty state folded into the package version; " +
+                           "a package is cut by a release action (git tag), not by auto-detected worktree state");
+            }
+        }
+        string allCode = string.Join("\n", SplitLines(text).Select(line =>
+        {
+            int comment = line.IndexOf("//", StringComparison.Ordinal);
+            return comment >= 0 ? line[..comment] : line;
+        }));
+        if (!allCode.Contains("\"--points-at\"", StringComparison.Ordinal))
+        {
+            errors.Add($"{rel}: package version is not read from the tag on HEAD; " +
+                       "use `git tag --points-at HEAD` so the zip name matches the release tag exactly");
         }
     }
     return errors;
