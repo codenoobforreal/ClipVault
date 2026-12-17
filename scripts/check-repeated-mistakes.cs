@@ -50,9 +50,12 @@
 //  13. Every script path mentioned in a live surface (README/AGENTS/.agents) exists. Scripts get
 //      renamed and re-languaged; docs that still point at the old file teach the next agent a
 //      command that cannot run. The error names the missing path, so the fix is mechanical.
-//  14. No probe files left behind (`__*probe*`). Proving a rule catches a mistake must use
-//      `--ref <commit>` on this script; injecting temporary files into the working tree and
-//      forgetting them is how a "proof" turns into a broken checkout.
+//  14. No temporary/negative-test files left behind: `__*probe*` names and names with
+//      identifier tokens temp/tmp/scratch/throwaway/negative/dummy (e.g. TrimProbeTemp.cs,
+//      GateNegativeTemp.cs). Proving a rule catches a mistake must use `--ref <commit>` on
+//      this script or put injected files under ignored .artifacts/ and delete them in the
+//      same step; forgetting a scratch source file in src/tests turns a "proof" into a
+//      committed broken checkout.
 //  15. No hard-coded self-test check counts in live surfaces. The count lives in
 //      control_clipvault.cs's EXPECTED_CHECKS and is asserted plus printed at run time
 //      (`selftest: PASS checks=N/M`); a number copied into prose silently goes stale the first
@@ -739,7 +742,10 @@ static List<string> CheckProbeLeftovers(string root)
 {
     var errors = new List<string>();
     var probeRe = new Regex(@"^__.*probe.*$", RegexOptions.IgnoreCase);
-    string[] skipped = [".git", "obj", "bin", ".artifacts", "dist"];
+    // 临时/负向验证文件常被随手起名 TrimProbeTemp.cs / GateNegativeTemp.cs，旧正则只认 __*probe*
+    // 会放行；按标识符词元识别临时名，不碰业务里合法的 ClipProbe/MediaProbe。
+    string[] tempTokens = ["temp", "tmp", "scratch", "throwaway", "negative", "dummy"];
+    string[] skipped = [".git", "obj", "bin", ".artifacts", "dist", ".scratch"];
     var pending = new Stack<string>();
     pending.Push(root);
     while (pending.Count > 0)
@@ -755,17 +761,38 @@ static List<string> CheckProbeLeftovers(string root)
         foreach (var file in Directory.EnumerateFiles(dir))
         {
             var name = Path.GetFileName(file);
-            if (!probeRe.IsMatch(name))
+            bool probeName = probeRe.IsMatch(name);
+            bool tempName = IdentifierTokens(Path.GetFileNameWithoutExtension(name))
+                .Any(t => tempTokens.Contains(t));
+            if (!probeName && !tempName)
             {
                 continue;
             }
             var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-            errors.Add($"{rel}: 探针文件残留；证明某条规则能拦住错误请用 " +
-                       "dotnet run scripts/check-repeated-mistakes.cs -- --ref <提交>，" +
-                       "不要往工作区注入临时文件（用完必须删掉）");
+            errors.Add($"{rel}: 临时/探针文件残留（{(tempName ? "临时命名词元" : "__*probe* 命名")}）；" +
+                       "证明某条规则能拦住错误请用 `--ref <提交>`，需要注入临时文件时放进忽略目录 " +
+                       ".artifacts/ 并在同一步删除，别留在受检目录里随提交进入编译");
         }
     }
     return errors;
+}
+
+static IEnumerable<string> IdentifierTokens(string stem)
+{
+    foreach (var chunk in Regex.Split(stem, @"[^A-Za-z0-9]+"))
+    {
+        if (chunk.Length == 0)
+        {
+            continue;
+        }
+        foreach (var part in Regex.Split(chunk, @"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"))
+        {
+            if (part.Length > 0)
+            {
+                yield return part.ToLowerInvariant();
+            }
+        }
+    }
 }
 
 // --------------------------------------------------------------------------- rule 15
