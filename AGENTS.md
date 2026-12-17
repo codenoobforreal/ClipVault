@@ -47,6 +47,8 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - `main` 不设分支保护、不设 ruleset、不开 auto-merge：安全由本地门禁与 hook 承担，远端不拦推送。
 - 远端只认 `main` 一个长期分支；特性分支合并后即可删除。
 - 推送用 SSH deploy key（单仓、只够推 `main` 与 tag）；连不上就第二天再试。
+- 远端历史只进不改：`git push --force*` 仅在操作者明确批准后执行；未获批准的历史整理只停留在本地分支。
+- 改写历史的固定顺序：先 `git bundle create ../clipvault-backups/<日期>-<tip>.bundle --all` 导出仓库外备份 → 本地改写 → `git diff` 新旧树为空 + gate 全绿 → 操作者批准 → `git push --force-with-lease`。
 - 断网或 GitHub 不可用：开发、合并、发布照常进行，唯一推迟的动作是备份推送（第二天再试）。
 - 启用 hook（每台机器一次）：`git config core.hooksPath .githooks`；漏了规则 16 直接报错，不会静默。
 
@@ -94,3 +96,5 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 | 编辑后行尾/缩进符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate 第 3 步），失败给修复命令 |
 | 诊断数只认 gate 报的去重后数字。MSBuild 会把同一条诊断输出两次 | gate 每步统一输出去重计数 |
 | 反馈走三通道单一入口：就地 / 全局 / 阻断，同一消息不得写多处 | 编译器 CS0272（`MainViewModel` 相关 setter 为 private）；`--selftest-m4`。`LibraryViewModel.StatusText` 不受此限 |
+| 提交正文以中文为主，允许英文标识符、路径与代码片段 | 约定，无自动检查：正文混排英文标识符，语言判定不可靠 |
+| force push 与历史改写需操作者批准，改写前先导出 bundle | 约定，无自动检查：批准是对话判断，bundle 在仓库外、仓库内脚本无法校验；见「本地开发工作流」 |
