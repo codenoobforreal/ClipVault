@@ -26,15 +26,15 @@ Preconditions: build target or packaged `dist/ClipVault`, test clips exist, no o
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name m5-benchmark-dev --scenario m5 --root .artifacts/verify-clipvault/roots/m5-verify
   ```
-  Expect `selftest: PASS checks=11/11`; `Metrics.selftest_mode == "m5"`, `batch_ingest_ms`, `batch_ingest_rate_per_s`, `real_batch_ingest_ms`, `backup_export_ms`, `backup_import_ms`, etc. Keep the default count of 1000: `--benchmark-count N` does change the synthetic count, but the pagination check hardcodes offsets 800/1000 and expects 200 results on page 5, so any `N != 1000` fails that check. If you must run a different count, expect and report the pagination failure; do not treat it as a product regression.
+  Expect `selftest: PASS`; `Metrics.selftest_mode == "m5"`, `batch_ingest_ms`, `batch_ingest_rate_per_s`, `real_batch_ingest_ms`, `backup_export_ms`, `backup_import_ms`, etc. Keep the default count of 1000: `--benchmark-count N` does change the synthetic count, but the pagination check hardcodes offsets 800/1000 and expects 200 results on page 5, so any `N != 1000` fails that check. If you must run a different count, expect and report the pagination failure; do not treat it as a product regression.
 - **Packaged M5:**
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m5-dist --scenario m5 --root .artifacts/verify-clipvault/roots/m5-dist
   ```
-  Expect `11/11`; report `Metrics.ffmpeg_path`/`ffprobe_path` under `dist/ClipVault/runtime/ffmpeg/`.
-- **Copied portable package:** copy `dist/ClipVault` to a fresh directory, then run its `ClipVault.exe --selftest-m5 <abs video> --selftest-report <json>` with `CLIPVAULT_ROOT=<isolated root>`. Expect `11/11` with tool paths inside the copy and an empty `data/` in the copy.
-- **Package checks:** `doctor --target dist` (12/12) and verify `dist/ClipVault/runtime/VERSIONS.txt` plus required files `ClipVault.exe`, `e_sqlite3.dll`, `runtime/ffmpeg/{ffmpeg,ffprobe}.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`.
-- **Regressions:** M1 23/23, M2 22/22, M3 11/11, M4 18/18, M0 20/20 on dev and dist.
+  Expect `selftest: PASS`; report `Metrics.ffmpeg_path`/`ffprobe_path` under `dist/ClipVault/runtime/ffmpeg/`.
+- **Copied portable package:** copy `dist/ClipVault` to a fresh directory, then run its `ClipVault.exe --selftest-m5 <abs video> --selftest-report <json>` with `CLIPVAULT_ROOT=<isolated root>`. Expect `selftest: PASS` with tool paths inside the copy and an empty `data/` in the copy.
+- **Package checks:** `doctor --target dist` (exit 0) and verify `dist/ClipVault/runtime/VERSIONS.txt` plus required files `ClipVault.exe`, `e_sqlite3.dll`, `runtime/ffmpeg/{ffmpeg,ffprobe}.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`.
+- **Regressions:** rerun the M0–M5 scenarios on dev and dist; each expects `selftest: PASS`.
 
 ## Gotchas
 

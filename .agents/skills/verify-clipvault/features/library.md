@@ -28,18 +28,18 @@ Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name m1-library-h264 --scenario library --root .artifacts/verify-clipvault/roots/m1-verify
   ```
-  Expect `selftest: PASS checks=23/23`; report at `.artifacts/verify-clipvault/m1-library-h264/report.json` with `Metrics.selftest_mode == "library"`, schema tables, ingest technical summary, FTS text, and UI binding details. Repeat with `testdata/clip_4k_hevc10.mp4`.
+  Expect `selftest: PASS`; report at `.artifacts/verify-clipvault/m1-library-h264/report.json` with `Metrics.selftest_mode == "library"`, schema tables, ingest technical summary, FTS text, and UI binding details. Repeat with `testdata/clip_4k_hevc10.mp4`.
 - **Packaged library self-test:**
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m1-library-dist --scenario library --root .artifacts/verify-clipvault/roots/m1-dist
   ```
-  Expect `checks=23/23` and `e_sqlite3.dll` present in `dist/ClipVault/`.
+  Expect `selftest: PASS` and `e_sqlite3.dll` present in `dist/ClipVault/`.
 - **GUI library capture:**
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m1/library-selected.png --settle 1.0
   ```
   Launch with a root whose `data/library.db` has at least one entry (for example the root used by the M0 playback selftest, which ingests on open). Expect title `ClipVault · 媒体库与播放`, left entry list, right metadata form with fields, technical summary, path, fingerprint and timestamps; log contains `library ready: entries=N`.
-- **M0 playback regression:** run the default `selftest` (20/20) after M1 changes.
+- **M0 playback regression:** run the default `selftest` after M1 changes.
 
 ## Gotchas
 

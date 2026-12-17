@@ -110,30 +110,9 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    # 产物：dist/ClipVault-vX.Y.Z.zip（唯一一个，随发布更新）
    ```
 
-## 验证脚本
+## 验证
 
-静态门禁只有一条命令：`dotnet run scripts/gate.cs -- --fast`。它跑防复发规则、严格构建（`AnalysisMode=Recommended`，警告即错误）和三个工程的 `dotnet format --verify-no-changes`。
-
-提交或打包前改用 `-- --full`。它在上面基础上追加：裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、测试（纯逻辑、无窗口流程与 Headless 界面）、真实窗口端到端冒烟（`--selftest` 的 default、eof、proxy-failure 三个高风险低成本场景）、依赖漏洞审计、`packages.lock.json` 锁文件检查、性能阈值（冷启动中位数与工作集）。端到端冒烟与性能阈值需要桌面会话、`runtime/` 工具和 `testdata/clip_4k_h264.mp4`（缺少测试片时先运行 `dotnet run scripts/make-testdata.cs`）。`library`、`m2`、`m3`、`m4`、`m5` 的窗口壳流程依赖外部播放器进程或耗时较长，留到发布前用验证脚本全量执行。
-
-`.githooks/` 里有两个 hook：`pre-commit` 跑防复发规则（秒级，只做静态检查），`commit-msg` 校验中文提交主题。克隆后启用一次：`git config core.hooksPath .githooks`。质量关口全部在本地：合并进 `main` 前跑 `-- --fast`，提交或打包前跑 `-- --full`，绿了才合。远端只做 `main` 的备份推送（SSH deploy key），连不上就第二天再试；GitHub 上没有任何自动化，断网不影响开发、合并与发布。
-
-测试分两层，均与主工程同一严格档：
-
-- `tests/ClipVault.Tests/`（MSTest 4）：纯逻辑单测（ffmpeg 进度解析、关键帧吸附/剪辑规划、名称解析、内容指纹、config.json、搜索条件、主视图模型播控/反馈状态）、常跑媒体库/备份/媒体模块单测（合成文件 + fake adapter：入库 CRUD/FTS/编号唯一、重定位、占位条目、备份往返/坏包、探测/代理/缩略图/剪辑命令与播放源状态机）加上无窗口流程验证（直接驱动 `Verification/` 模块跑媒体库核心、搜索重定位、备份导入、媒体进程与批量压测，独立临时库与目录，不启动窗口和 libmpv）。缺少 `testdata/clip_4k_h264.mp4` 或 `runtime/ffmpeg` 时流程测试标记为跳过；M5 批量压测需设置 `CLIPVAULT_RUN_BENCHMARK=1` 才运行。
-- `tests/ClipVault.HeadlessTests/`（xUnit v3 + `Avalonia.Headless.XUnit`）：在内存中加载真实 `App.axaml`、主窗口与媒体库视图，覆盖 XAML 编译绑定、播控按钮派生状态、Ctrl+L 快捷键、文本框双向输入与可见性绑定，不需要可见窗口、libmpv 或 GPU。
-
-需要窗口壳、真实播放器与真实外部进程的端到端行为仍由下面的 `--selftest` 场景证明。视觉回归（截图像素基线）按需再引入；Appium 真窗口 UI 测试不引入，避免与 `--selftest` 重复并增加 Node/驱动依赖。
-
-`.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：
-
-```bash
-dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor
-dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name h264
-dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/demo/opened.png
-```
-
-证据写到 `.artifacts/verify-clipvault/`，该目录已被 git 忽略。完整命令表、证据格式和每个功能的操作步骤见 [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md) 和 [.agents/skills/verify-clipvault/features/README.md](.agents/skills/verify-clipvault/features/README.md)。
+静态门禁与开发工作流（`--fast`/`--full`、hook、工作树、发布）以 [AGENTS.md](AGENTS.md) 为准；验证助手、证据格式与逐特性操作步骤见 [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md)。
 
 ## 绿色目录结构
 
@@ -193,17 +172,10 @@ ClipVault/
 
 ## 文档
 
-- [docs/project-summary.md](docs/project-summary.md)：需求、技术选型、架构、关键设计与里程碑。
-- [docs/m0-report.md](docs/m0-report.md)：M0 验证结果、已修复问题和已知限制。
-- [docs/m1-report.md](docs/m1-report.md)：M1 媒体库实现、自测结果与已知限制。
-- [docs/m2-report.md](docs/m2-report.md)：M2 搜索筛选与重定位实现、自测结果与已知限制。
-- [docs/m3-report.md](docs/m3-report.md)：M3 `.mblib` 备份导出与导入重建实现、自测结果与已知限制。
-- [docs/m4-report.md](docs/m4-report.md)：M4 剪辑台（无损裁剪/合并、缩略图条、代理预览、系统播放器兜底）实现、自测结果与已知限制。
-- [docs/m5-report.md](docs/m5-report.md)：M5 Windows 绿色打包与大批量导入压测的结果、指标与已知限制（macOS 暂缓）。
-- [docs/media-process-module.md](docs/media-process-module.md)：架构深化——媒体进程 module 的 interface、双 adapter、自测结果与已知限制。
-- [AGENTS.md](AGENTS.md)：协作 agent 使用的命令和仓库约定。
-- [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md)：验证命令与证据规范。
-- [runtime/libmpv/README.md](runtime/libmpv/README.md)：libmpv 二进制放置说明。
+- [docs/project-summary.md](docs/project-summary.md)：需求、技术选型、架构与里程碑。
+- [AGENTS.md](AGENTS.md)：agent 命令、门禁与仓库约定。
+- [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md)：验证命令、证据规范与特性地图。
+- `docs/` 下另有各里程碑报告、设计说明与 `docs/releases/` 发布说明。
 
 ## 第三方组件与许可
 

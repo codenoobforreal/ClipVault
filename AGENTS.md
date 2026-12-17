@@ -21,7 +21,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 - 用户视角 zip 包：`dotnet run scripts/pack-zip.cs` → `dist/ClipVault-vX.Y.Z.zip`（随发布流程执行，须先打 tag；复用绿色目录压缩为单个 zip，版本取当前 HEAD 上的 tag，HEAD 无 tag 会报错，成功后清理旧包只留最新一个）。供体验者走完整"下载 → 解压 → 运行"链路，反馈问题时报 zip 文件名里的 tag 即可对上发布历史。
 - 运行时二进制获取：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
-- 进度报告：有人问「进行到哪里了」或「怎么停了」时，先给出进度证据，再给下一步。进度证据取自 `gate` 的步号（如 `(4/8) 裁剪分析 PASS`）或 selftest 的 `N/M` 与 `.artifacts` 证据路径。然后列出已完成、未完成、下一步。不要只回一句「继续」。
+- 进度报告：有人问「进行到哪里了」或「怎么停了」时，先给出进度证据，再给下一步。进度证据取自 `gate`/selftest 输出中的步骤 PASS/FAIL、检查数或 `.artifacts` 证据路径。然后列出已完成、未完成、下一步。不要只回一句「继续」。
 
 ## 本地开发工作流：工作树开发、合并前过门禁、远端只做备份
 
@@ -64,6 +64,6 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 ## 防复发规则
 
-`dotnet run scripts/check-repeated-mistakes.cs` 强制全部防复发规则：规则清单与原理在脚本头部注释，每条错误自带文件、行号与改法，`--ref <提交>` 可验证规则拦得住历史错误。`.githooks/pre-commit` 跑同一条命令，`core.hooksPath` 漏配由规则 16 报错。规则表不在此重复。
+`dotnet run scripts/check-repeated-mistakes.cs`（也由 `.githooks/pre-commit` 调用）强制全部规则；规则清单、原理与 `--ref <提交>` 验证法在脚本头部注释，每条错误自带文件、行号与改法。
 
 无自动检查的约定：提交正文以中文为主（允许英文标识符、路径与代码片段）；force push 与历史改写需操作者批准，改写前先按「本地开发工作流」导出 bundle。

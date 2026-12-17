@@ -26,7 +26,7 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name m2-search-reloc --scenario m2 --root .artifacts/verify-clipvault/roots/m2-verify
   ```
-  Expect `selftest: PASS checks=22/22`; report `Metrics.selftest_mode == "m2"`. Checks cover all filters, combined filters, pagination, FTS sync, UI filter bar invalid/reset, UI load more, missing-file marking, historical relocation with same-size decoy and missing-dir tolerance, wrong-dir no false match, UI selected-entry relocation, UI all-missing relocation, final missing-status filter.
+  Expect `selftest: PASS`; report `Metrics.selftest_mode == "m2"`. Checks cover all filters, combined filters, pagination, FTS sync, UI filter bar invalid/reset, UI load more, missing-file marking, historical relocation with same-size decoy and missing-dir tolerance, wrong-dir no false match, UI selected-entry relocation, UI all-missing relocation, final missing-status filter.
 - **Packaged M2:**
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m2-dist --scenario m2 --root .artifacts/verify-clipvault/roots/m2-dist
@@ -36,7 +36,7 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m2/library-filters.png --settle 1.0
   ```
   Expect the filter bar (关键词/编号/演员/导演/类别/时长/分辨率/编码/状态/搜索/重置), relocation buttons and count text `匹配 N 条 · 在线 A · 丢失 B`.
-- **Regressions:** run `--selftest-library` (23/23) and default `--selftest` (20/20).
+- **Regressions:** run `--selftest-library` and default `--selftest`; each expects `selftest: PASS`.
 
 ## Gotchas
 
