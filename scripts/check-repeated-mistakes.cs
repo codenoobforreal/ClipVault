@@ -68,7 +68,17 @@
 //      via -c overrides, never persisted.
 //  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12). The GitHub App key stays
 //      in ~/.ssh/; a committed key is a permanent leak that rewriting history does not undo.
-//      (rules 16-18 are checked on the working tree)
+//  19. Text files under src/, tests/, root docs (README/AGENTS/editorconfig/global.json),
+//      scripts/**.cs, .agents/**.cs and .githooks/** keep the .editorconfig line ending/encoding/
+//      final-newline rules: CRLF and UTF-8 without BOM by default, LF for the script/hook paths.
+//      dotnet format only covers C# projects; markdown, axaml, json and csproj silently drift
+//      when edited with sed/redirects or written by tools that default to LF. The error names
+//      file and line.
+//  20. main worktree stays clean: no uncommitted or untracked changes while on branch `main`.
+//      Development belongs in a feature branch / git worktree; editing main directly makes
+//      merges and gate runs dirty and was the default shortcut for agents. Checked on the
+//      working tree only (skipped for --ref).
+//      (rules 19-20 are checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -171,6 +181,8 @@ try
         errors.AddRange(CheckHooksPath(root));
         errors.AddRange(CheckGitConfigCredentials(root));
         errors.AddRange(CheckPrivateKeys(root));
+        errors.AddRange(CheckEditorConfigFormat(root));
+        errors.AddRange(CheckMainWorktreeClean(root));
     }
 }
 catch (Exception ex)
@@ -193,7 +205,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, and private-key rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, and main-worktree-clean rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -781,6 +793,148 @@ static List<string> PeDllImports(string path)
         off += 20;
     }
     return names;
+}
+
+// --------------------------------------------------------------------------- rule 19
+
+static List<string> CheckEditorConfigFormat(string root)
+{
+    var errors = new List<string>();
+    var files = new SortedSet<string>(StringComparer.Ordinal);
+    foreach (var dir in new[] { "src", "tests", "scripts", ".agents", ".githooks" })
+    {
+        string baseDir = Path.Combine(root, dir);
+        if (!Directory.Exists(baseDir))
+        {
+            continue;
+        }
+        foreach (var path in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+            if (rel.Contains("/obj/", StringComparison.Ordinal) || rel.Contains("/bin/", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            bool wanted = dir switch
+            {
+                "src" or "tests" => true,
+                "scripts" => rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase),
+                ".agents" => rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase),
+                ".githooks" => true,
+                _ => false,
+            };
+            if (wanted)
+            {
+                files.Add(rel);
+            }
+        }
+    }
+    foreach (var rel in new[] { "README.md", "AGENTS.md", ".editorconfig", "global.json" })
+    {
+        if (File.Exists(Path.Combine(root, rel)))
+        {
+            files.Add(rel);
+        }
+    }
+    foreach (var rel in files)
+    {
+        if (rel.EndsWith("/packages.lock.json", StringComparison.OrdinalIgnoreCase))
+        {
+            continue; // NuGet 生成的锁文件不带末尾换行，重写会被 restore 反复覆盖
+        }
+        string path = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
+        byte[] bytes = File.ReadAllBytes(path);
+        if (Array.IndexOf(bytes, (byte)0) >= 0)
+        {
+            continue; // binary file, not covered by .editorconfig text rules
+        }
+        bool expectsLf = ExpectsLf(rel);
+        string? problem = FormatProblem(bytes, expectsLf, out int badLine);
+        if (problem is null)
+        {
+            continue;
+        }
+        string fix = expectsLf
+            ? "另存为 UTF-8 无 BOM + LF（.editorconfig 的 scripts/**.cs、.agents/**.cs、.githooks/** 规则）"
+            : "另存为 UTF-8 无 BOM + CRLF（.editorconfig 默认规则），不要在 CRLF 文件上用 sed -i/重定向改写";
+        errors.Add($"{rel}:{badLine}: {problem}；{fix}；C# 工程可先运行 dotnet format <csproj> whitespace 修复");
+    }
+    return errors;
+}
+
+static bool ExpectsLf(string rel) =>
+    (rel.StartsWith("scripts/", StringComparison.Ordinal) && rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ||
+    (rel.StartsWith(".agents/", StringComparison.Ordinal) && rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ||
+    rel.StartsWith(".githooks/", StringComparison.Ordinal);
+
+static string? FormatProblem(byte[] bytes, bool expectsLf, out int badLine)
+{
+    badLine = 1;
+    if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+    {
+        return "文件带 UTF-8 BOM";
+    }
+    string text = Encoding.UTF8.GetString(bytes);
+    int line = 1;
+    for (int i = 0; i < text.Length; i++)
+    {
+        char c = text[i];
+        if (c == '\r')
+        {
+            if (i + 1 < text.Length && text[i + 1] == '\n')
+            {
+                if (expectsLf)
+                {
+                    badLine = line;
+                    return "使用了 CRLF 行尾，但该路径按 .editorconfig 应为 LF";
+                }
+                i++;
+                line++;
+                continue;
+            }
+            badLine = line;
+            return "出现孤立的 CR 字符";
+        }
+        if (c == '\n')
+        {
+            if (!expectsLf)
+            {
+                badLine = line;
+                return "使用了 LF 行尾，但该路径按 .editorconfig 应为 CRLF";
+            }
+            line++;
+        }
+    }
+    if (text.Length > 0 && !text.EndsWith('\n'))
+    {
+        badLine = line;
+        return "文件末尾缺少换行（insert_final_newline=true）";
+    }
+    return null;
+}
+
+// --------------------------------------------------------------------------- rule 20
+
+static List<string> CheckMainWorktreeClean(string root)
+{
+    var errors = new List<string>();
+    string branch = RunGit(root, ["branch", "--show-current"], throwOnError: false).Trim();
+    if (branch != "main")
+    {
+        return errors;
+    }
+    var dirty = SplitLines(RunGit(root, ["status", "--porcelain", "--untracked-files=normal"], throwOnError: false))
+        .Where(l => l.Trim().Length > 0)
+        .ToList();
+    if (dirty.Count == 0)
+    {
+        return errors;
+    }
+    string sample = string.Join("、", dirty.Take(3).Select(l => l.Trim()));
+    errors.Add($"main 主工作树有 {dirty.Count} 项未提交改动（{sample}{(dirty.Count > 3 ? "…" : "")}）；" +
+               "主工作树必须保持在 main 且干净：先运行 git worktree add ../clipvault-dev/<分支名> -b <分支名>，" +
+               "在新工作树里改动并提交后再合并回 main");
+    return errors;
 }
 
 // --------------------------------------------------------------------------- inputs

@@ -90,8 +90,9 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 | 不许留探针文件（`__*probe*`）；证明规则有效用 `--ref`，不往工作区注入临时文件 | 规则 14 |
 | 测量数字（检查项数、耗时、告警条数）不写进文档与注释，取运行时输出 | 规则 15；gate 每步打印去重计数与实测值 |
 | `core.hooksPath` 必须指向 `.githooks`，否则 hook 静默失效 | 规则 16 |
+| `main` 主工作树保持干净，改动在特性分支/worktree 完成 | 规则 20（`pre-commit` 与 gate 拦下 `main` 上的未提交改动） |
 | `.git/config` 不放凭据（extraheader / token / URL 带 userinfo）；私钥不入库 | 规则 17–18 |
-| 编辑后行尾/缩进符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | `dotnet format --verify-no-changes`（gate 第 3 步），失败给修复命令 |
+| 编辑后行尾/缩进符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | 规则 19（src/tests/活文档/脚本/hook 的行尾、无 BOM 与末尾换行）；gate 第 3–5 步 `dotnet format --verify-no-changes`（缩进/风格） |
 | 诊断数只认 gate 报的去重后数字。MSBuild 会把同一条诊断输出两次 | gate 每步统一输出去重计数 |
 | 反馈走三通道单一入口：就地 / 全局 / 阻断，同一消息不得写多处 | 编译器 CS0272（`MainViewModel` 相关 setter 为 private）；`--selftest-m4`。`LibraryViewModel.StatusText` 不受此限 |
 | 提交正文以中文为主，允许英文标识符、路径与代码片段 | 约定，无自动检查：正文混排英文标识符，语言判定不可靠 |
