@@ -137,6 +137,9 @@ string tierLabel = tier switch
 };
 Console.WriteLine($"[gate] 档位: {tierLabel}");
 
+// 门禁自身不得留下副作用：运行前后各取一次 git 状态，任何被跟踪/未忽略文件的改写都判 FAIL。
+// 典型事例是 EnableTrimAnalyzer 的隐式 ILLink.Tasks 经 restore 改写已入库的 packages.lock.json。
+string? statusBefore = ReadGitStatus(root);
 var watch = Stopwatch.StartNew();
 bool allOk = true;
 int index = 0;
@@ -162,6 +165,19 @@ foreach (var (name, run) in steps)
                       + (detail.Length > 0 ? $" — {detail}" : ""));
 }
 watch.Stop();
+
+if (statusBefore is not null)
+{
+    string? statusAfter = ReadGitStatus(root);
+    if (statusAfter is null || !string.Equals(statusBefore, statusAfter, StringComparison.Ordinal))
+    {
+        allOk = false;
+        Console.WriteLine();
+        Console.WriteLine($"[gate] FAIL 工作区污染：本次运行改写了仓库文件（{DescribeStatusDelta(statusBefore, statusAfter ?? "")}）；" +
+                          "构建/脚本必须把产物与锁文件写进忽略目录 .artifacts 或临时目录（例如 -p:NuGetLockFilePath=...），" +
+                          "或先提交/还原这些改动再跑 gate");
+    }
+}
 
 Console.WriteLine();
 Console.WriteLine($"[gate] {(allOk ? "PASS" : "FAIL")} wall={watch.Elapsed.TotalSeconds:0.0}s");
@@ -432,6 +448,57 @@ static string RunCapture(string exe, string workdir, string[] exeArgs)
     var stderrTask = proc.StandardError.ReadToEndAsync();
     proc.WaitForExit();
     return stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
+}
+
+static string? ReadGitStatus(string root)
+{
+    var psi = new ProcessStartInfo("git")
+    {
+        WorkingDirectory = root,
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
+    };
+    psi.ArgumentList.Add("status");
+    psi.ArgumentList.Add("--porcelain=v1");
+    psi.ArgumentList.Add("--untracked-files=normal");
+    try
+    {
+        using var proc = Process.Start(psi);
+        if (proc is null)
+        {
+            return null;
+        }
+        string stdout = proc.StandardOutput.ReadToEnd();
+        proc.StandardError.ReadToEnd();
+        proc.WaitForExit();
+        return proc.ExitCode == 0 ? stdout : null;
+    }
+    catch (Exception)
+    {
+        return null;
+    }
+}
+
+static string DescribeStatusDelta(string before, string after)
+{
+    static string[] Lines(string s) => s.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    var beforeSet = Lines(before).ToHashSet(StringComparer.Ordinal);
+    var afterSet = Lines(after).ToHashSet(StringComparer.Ordinal);
+    var added = Lines(after).Where(l => !beforeSet.Contains(l)).ToList();
+    var gone = Lines(before).Where(l => !afterSet.Contains(l)).ToList();
+    var parts = new List<string>();
+    if (added.Count > 0)
+    {
+        parts.Add("新增/变更 " + string.Join("、", added.Take(5)) + (added.Count > 5 ? $" 等 {added.Count} 项" : ""));
+    }
+    if (gone.Count > 0)
+    {
+        parts.Add("消失/状态变化 " + string.Join("、", gone.Take(5)) + (gone.Count > 5 ? $" 等 {gone.Count} 项" : ""));
+    }
+    return parts.Count > 0 ? string.Join("；", parts) : "状态不一致";
 }
 
 static string FindRepoRoot(string start)
