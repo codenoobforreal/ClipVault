@@ -1,4 +1,5 @@
 using ClipVault.Config;
+using ClipVault.Library;
 using ClipVault.Media;
 
 namespace ClipVault;
@@ -8,6 +9,8 @@ public static class AppServices
 {
     public static AppConfig Config { get; private set; } = new();
     public static MediaTools Tools { get; private set; } = new();
+    public static LibraryStore Library { get; private set; } = null!;
+    public static string LibraryError { get; private set; } = "";
     private static bool _initialized;
 
     public static void Initialize()
@@ -26,6 +29,19 @@ public static class AppServices
         }
 
         Tools = MediaTools.Create(Config);
-        DiagLog.Write($"startup: root={AppPaths.Root}; ffmpeg={Tools.FfmpegPath}; ffprobe={Tools.FfprobePath}; libmpv={Tools.LibmpvPath}");
+
+        Library = new LibraryStore(AppPaths.LibraryDbPath);
+        try
+        {
+            Library.Initialize();
+            LibraryError = "";
+        }
+        catch (Exception ex)
+        {
+            LibraryError = "媒体库数据库初始化失败：" + ex.Message;
+            DiagLog.Write("library init failed: " + ex);
+        }
+
+        DiagLog.Write($"startup: root={AppPaths.Root}; ffmpeg={Tools.FfmpegPath}; ffprobe={Tools.FfprobePath}; libmpv={Tools.LibmpvPath}; db={AppPaths.LibraryDbPath}");
     }
 }

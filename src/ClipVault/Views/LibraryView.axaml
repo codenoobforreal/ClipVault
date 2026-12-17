@@ -1,0 +1,174 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ClipVault.ViewModels"
+             xmlns:lib="using:ClipVault.Library"
+             x:Class="ClipVault.Views.LibraryView"
+             x:DataType="vm:LibraryViewModel"
+             Background="#0E1014"
+             FontFamily="Microsoft YaHei UI, Segoe UI">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.fieldLabel">
+      <Setter Property="Foreground" Value="#9AA4B2" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Margin" Value="0,10,0,4" />
+    </Style>
+    <Style Selector="TextBox.field">
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Background" Value="#141821" />
+      <Setter Property="BorderBrush" Value="#2A3242" />
+    </Style>
+    <Style Selector="TextBlock.missing">
+      <Setter Property="Foreground" Value="#F08A5D" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="Auto,*,Auto">
+
+    <!-- 工具栏 -->
+    <Border Grid.Row="0" Background="#141821" BorderBrush="#232A36" BorderThickness="0,0,0,1" Padding="14,10">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+        <Button Grid.Column="0" Classes="accent" Content="入库视频…" Padding="18,7" CornerRadius="6"
+                Click="OnIngestClick" />
+        <Button Grid.Column="1" Content="刷新" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
+                Click="OnRefreshClick" />
+        <Button Grid.Column="2" Content="播放器" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
+                Click="OnBackToPlayerClick" />
+        <TextBlock Grid.Column="4" Text="{Binding CountText}" Foreground="#9AA4B2" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+
+    <!-- 列表 + 详情 -->
+    <Grid Grid.Row="1" ColumnDefinitions="380,*" Margin="14,12,14,8">
+
+      <!-- 条目列表 -->
+      <Border Grid.Column="0" Background="#12151C" BorderBrush="#232A36" BorderThickness="1" CornerRadius="8">
+        <ListBox x:Name="EntryList" ItemsSource="{Binding Entries}"
+                 SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
+                 Background="Transparent" BorderThickness="0" Padding="6">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="lib:LibraryEntry">
+              <Border Padding="10,8" CornerRadius="6" Background="#151A23">
+                <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="{Binding CodeDisplay}" FontWeight="SemiBold"
+                               Foreground="#E6EAF0" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11"
+                               Classes.missing="{Binding !IsOnline}" Foreground="#7BC96F" />
+                  </Grid>
+                  <TextBlock Text="{Binding TitleDisplay}" Foreground="#C7D0DD" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding ListSummary}" FontSize="11" Foreground="#8B94A3"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding PeopleSummary}" FontSize="11" Foreground="#7F8A9B"
+                             TextTrimming="CharacterEllipsis" IsVisible="{Binding PeopleSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <!-- 详情与录入 -->
+      <Border Grid.Column="1" Background="#12151C" BorderBrush="#232A36" BorderThickness="1" CornerRadius="8"
+              Margin="10,0,0,0" Padding="18,14">
+        <Grid>
+          <TextBlock Text="媒体库为空。点击「入库视频…」选择本地视频，或把视频拖入播放器窗口，即可自动入库并回填技术参数。"
+                     Foreground="#8B94A3" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center"
+                     MaxWidth="420" TextAlignment="Center" IsVisible="{Binding HasNoSelection}" />
+
+          <ScrollViewer IsVisible="{Binding HasSelection}" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="2">
+
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Text="条目元数据" FontSize="16" FontWeight="SemiBold" Foreground="#E6EAF0" />
+                <TextBlock Grid.Column="1" Text="{Binding StatusTextDetail}" Foreground="#9AA4B2" FontSize="12"
+                           VerticalAlignment="Center" />
+              </Grid>
+
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Grid.Column="0">
+                  <TextBlock Classes="fieldLabel" Text="编号" />
+                  <TextBox x:Name="CodeBox" Classes="field" Text="{Binding EditCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           Watermark="业务标识，例如 ABC-001" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Classes="fieldLabel" Text="标题" />
+                  <TextBox x:Name="TitleBox" Classes="field" Text="{Binding EditTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           Watermark="标题" />
+                </StackPanel>
+              </Grid>
+
+              <TextBlock Classes="fieldLabel" Text="演员（逗号、顿号或分号分隔）" />
+              <TextBox x:Name="ActorsBox" Classes="field" Text="{Binding EditActors, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       Watermark="多个演员用 、 或逗号分隔" />
+
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Grid.Column="0">
+                  <TextBlock Classes="fieldLabel" Text="导演（分隔同上）" />
+                  <TextBox x:Name="DirectorsBox" Classes="field" Text="{Binding EditDirectors, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           Watermark="导演" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Classes="fieldLabel" Text="类别（分隔同上）" />
+                  <TextBox x:Name="CategoriesBox" Classes="field" Text="{Binding EditCategories, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           Watermark="类别" />
+                </StackPanel>
+              </Grid>
+
+              <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
+                <Button x:Name="SaveButton" Classes="accent" Content="保存元数据" Padding="16,7" CornerRadius="6"
+                        Click="OnSaveClick" />
+                <Button x:Name="PlayInAppButton" Content="在应用内播放" Padding="14,7" CornerRadius="6"
+                        Click="OnPlayInAppClick" />
+                <Button x:Name="OpenSystemButton" Content="系统播放器打开" Padding="14,7" CornerRadius="6"
+                        Click="OnOpenSystemClick" />
+                <Button x:Name="ReprobeButton" Content="重新探测" Padding="14,7" CornerRadius="6"
+                        Click="OnReprobeClick" />
+                <Button x:Name="DeleteButton" Content="删除条目" Padding="14,7" CornerRadius="6"
+                        Foreground="#F08A5D" Click="OnDeleteClick" />
+              </StackPanel>
+
+              <TextBlock x:Name="DetailMessageText" Text="{Binding DetailMessage}" Foreground="#F5C26B"
+                         TextWrapping="Wrap" Margin="0,10,0,0" IsVisible="{Binding HasDetailMessage}" />
+
+              <Border Height="1" Background="#232A36" Margin="0,16,0,12" />
+
+              <TextBlock Text="技术参数（FFprobe 自动回填）" FontSize="14" FontWeight="SemiBold" Foreground="#E6EAF0" />
+              <TextBlock Text="{Binding TechnicalSummary}" Foreground="#C7D0DD" TextWrapping="Wrap" Margin="0,6,0,0" />
+
+              <TextBlock Classes="fieldLabel" Text="原片路径" />
+              <SelectableTextBlock Text="{Binding FilePath}" Foreground="#C7D0DD" TextWrapping="Wrap" />
+
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Grid.Column="0">
+                  <TextBlock Classes="fieldLabel" Text="内容指纹" />
+                  <SelectableTextBlock Text="{Binding Fingerprint}" Foreground="#9AA4B2" FontFamily="Consolas" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Classes="fieldLabel" Text="原片修改时间（本地）" />
+                  <TextBlock Text="{Binding FileModifiedText}" Foreground="#9AA4B2" />
+                </StackPanel>
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Grid.Column="0">
+                  <TextBlock Classes="fieldLabel" Text="入库时间（本地）" />
+                  <TextBlock Text="{Binding CreatedAtText}" Foreground="#9AA4B2" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Classes="fieldLabel" Text="更新时间（本地）" />
+                  <TextBlock Text="{Binding UpdatedAtText}" Foreground="#9AA4B2" />
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- 状态栏 -->
+    <Border Grid.Row="2" Background="#0B0D12" BorderBrush="#1E2430" BorderThickness="0,1,0,0" Padding="14,6">
+      <TextBlock x:Name="StatusBarText" Text="{Binding StatusText}" Foreground="#8B94A3" FontSize="12"
+                 TextTrimming="CharacterEllipsis" />
+    </Border>
+  </Grid>
+</UserControl>

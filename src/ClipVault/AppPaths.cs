@@ -19,6 +19,7 @@ public static class AppPaths
     public static string BackupsDir => EnsureDir("backups");
     public static string ConfigPath => Path.Combine(Root, "config.json");
     public static string LogPath => Path.Combine(DataDir, "clipvault.log");
+    public static string LibraryDbPath => Path.Combine(DataDir, "library.db");
 
     private static string ResolveRoot()
     {

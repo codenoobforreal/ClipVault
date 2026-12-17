@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using ClipVault.Config;
+using ClipVault.Library;
 using ClipVault.Media;
 using ClipVault.Playback;
 using ClipVault.ViewModels;
@@ -30,7 +31,15 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm = new();
     private readonly MediaTools _tools;
     private readonly AppConfig _config;
+    private readonly LibraryStore _libraryStore;
     private ProxyService _proxyService;
+    private long? _currentEntryId;
+
+    /// <summary>自测可替换播放器文件选择器来源；生产为空时使用 Avalonia 原生文件选择器。</summary>
+    public Func<Task<string?>>? PlayerFilePickerOverride { get; set; }
+
+    /// <summary>最近一次通过「系统播放器打开」启动的进程（自测观察与清理用）。</summary>
+    public Process? LastSystemPlayerProcess { get; private set; }
 
     private MpvPlayer? _player;
     private string? _originalPath;
@@ -61,6 +70,7 @@ public partial class MainWindow : Window
 
     private string? _startupFile;
     private string? _selfTestVideo;
+    private string? _selfTestLibraryVideo;
     private string? _selfTestReportPath;
     private bool _selfTestProxyFailure;
     private int _selfTestProxyHeight = 720;
@@ -75,6 +85,7 @@ public partial class MainWindow : Window
 
         _tools = AppServices.Tools;
         _config = AppServices.Config;
+        _libraryStore = AppServices.Library;
         _proxyService = new ProxyService(_tools.FfmpegPath);
 
         VideoHost.HwndCreated += OnVideoHostCreated;
@@ -83,12 +94,19 @@ public partial class MainWindow : Window
         Timeline.ScrubPreview += HandleTimelineScrubPreview;
         Timeline.ScrubCompleted += HandleTimelineScrubCompleted;
 
+        LibraryView.BackToPlayerRequested += ShowPlayerView;
+        LibraryView.OpenInPlayerRequested += entry => _ = OpenEntryInPlayerAsync(entry);
+        LibraryView.SystemOpenRequested += OpenEntryWithSystemPlayer;
+        if (AppServices.LibraryError.Length == 0) LibraryView.UseStore(_libraryStore);
+
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, OnDragOverFiles);
         AddHandler(DragDrop.DropEvent, OnDropFiles);
 
         InitQualityOptions();
-        _vm.NoticeText = string.Join("；", _tools.Problems);
+        var problems = new List<string>(_tools.Problems);
+        if (AppServices.LibraryError.Length > 0) problems.Add(AppServices.LibraryError);
+        _vm.NoticeText = string.Join("；", problems);
         _vm.StatusText = "点击「打开视频」或将视频文件拖入窗口";
         ParseCommandLine(App.CommandLineArgs);
     }
@@ -118,6 +136,16 @@ public partial class MainWindow : Window
             if (a == "--selftest-proxy-failure")
             {
                 _selfTestProxyFailure = true;
+                continue;
+            }
+            if (a == "--selftest-library" && i + 1 < args.Length)
+            {
+                _selfTestLibraryVideo = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-library=", StringComparison.Ordinal))
+            {
+                _selfTestLibraryVideo = a["--selftest-library=".Length..];
                 continue;
             }
             if (a == "--selftest-proxy-height" && i + 1 < args.Length && int.TryParse(args[++i], out var proxyHeight))
@@ -152,7 +180,12 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_selfTestVideo != null)
+        if (_selfTestLibraryVideo != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-library-report.json");
+            _ = RunLibrarySelfTestAsync(_selfTestLibraryVideo, reportPath);
+        }
+        else if (_selfTestVideo != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-report.json");
             _ = _selfTestProxyFailure
@@ -162,6 +195,10 @@ public partial class MainWindow : Window
         else if (_startupFile != null)
         {
             _ = OpenWhenReadyAsync(_startupFile);
+        }
+        else
+        {
+            ShowLibraryView();
         }
     }
 
@@ -183,8 +220,63 @@ public partial class MainWindow : Window
 
     private async Task OpenWhenReadyAsync(string path)
     {
+        ShowPlayerView();
         if (await WaitUntilAsync(() => _player is { IsInitialized: true }, 5000))
             await OpenFileAsync(path);
+        else
+            _vm.StatusText = "播放器尚未就绪，请稍后重试";
+    }
+
+    // ---------------------------------------------------------------- 媒体库 / 播放器视图切换
+
+    public void ShowPlayerView()
+    {
+        if (LibraryView.IsVisible) LibraryView.IsVisible = false;
+        if (!PlayerRoot.IsVisible) PlayerRoot.IsVisible = true;
+    }
+
+    public void ShowLibraryView()
+    {
+        if (_player is { IsInitialized: true } && _player.CurrentPath.Length > 0)
+        {
+            try
+            {
+                _player.SetPaused(true);
+                SyncPausedUi(true);
+            }
+            catch
+            {
+                // 忽略
+            }
+        }
+        PlayerRoot.IsVisible = false;
+        LibraryView.IsVisible = true;
+        LibraryView.RefreshFromStore();
+        DiagLog.Write($"library ready: entries={LibraryView.ViewModel.Entries.Count}; root={AppPaths.Root}");
+    }
+
+    private void OnShowLibraryClick(object? sender, RoutedEventArgs e) => ShowLibraryView();
+
+    private async Task OpenEntryInPlayerAsync(LibraryEntry entry)
+    {
+        ShowPlayerView();
+        if (entry.IsOnline || File.Exists(entry.FilePath))
+            await OpenWhenReadyAsync(entry.FilePath);
+        else
+            LibraryView.SetDetailMessage("原片处于丢失状态，无法在应用内播放：" + entry.FilePath);
+    }
+
+    private void OpenEntryWithSystemPlayer(LibraryEntry entry)
+    {
+        LastSystemPlayerProcess = null;
+        var err = SystemPlayer.Open(entry.FilePath, null, p => LastSystemPlayerProcess = p);
+        if (err != null)
+        {
+            LibraryView.SetDetailMessage("系统播放器打开失败：" + err);
+            return;
+        }
+        LibraryView.SetDetailMessage("");
+        LibraryView.SetStatus($"已用系统默认播放器打开：{Path.GetFileName(entry.FilePath)}");
     }
 
     // ---------------------------------------------------------------- 播放器宿主
@@ -225,6 +317,7 @@ public partial class MainWindow : Window
             // 忽略
         }
         _player = null;
+        _vm.HasFile = false;
     }
 
     private void WirePlayerEvents(MpvPlayer p)
@@ -317,28 +410,36 @@ public partial class MainWindow : Window
 
     private async Task PickAndOpenAsync()
     {
-        var top = GetTopLevel(this);
-        if (top?.StorageProvider == null) return;
         try
         {
-            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            string? path;
+            if (PlayerFilePickerOverride != null)
             {
-                Title = "选择视频文件",
-                AllowMultiple = false,
-                FileTypeFilter = new[]
+                path = await PlayerFilePickerOverride();
+            }
+            else
+            {
+                var top = GetTopLevel(this);
+                if (top?.StorageProvider == null) return;
+                var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
                 {
-                    new FilePickerFileType("视频文件")
+                    Title = "选择视频文件",
+                    AllowMultiple = false,
+                    FileTypeFilter = new[]
                     {
-                        Patterns = new[]
+                        new FilePickerFileType("视频文件")
                         {
-                            "*.mp4", "*.mkv", "*.mov", "*.m4v", "*.avi", "*.ts", "*.m2ts", "*.mts",
-                            "*.webm", "*.flv", "*.wmv", "*.mpg", "*.mpeg", "*.vob", "*.3gp",
+                            Patterns = new[]
+                            {
+                                "*.mp4", "*.mkv", "*.mov", "*.m4v", "*.avi", "*.ts", "*.m2ts", "*.mts",
+                                "*.webm", "*.flv", "*.wmv", "*.mpg", "*.mpeg", "*.vob", "*.3gp",
+                            },
                         },
+                        FilePickerFileTypes.All,
                     },
-                    FilePickerFileTypes.All,
-                },
-            });
-            var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+                });
+                path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
+            }
             if (!string.IsNullOrEmpty(path)) await OpenFileAsync(path!);
         }
         catch (Exception ex)
@@ -360,7 +461,7 @@ public partial class MainWindow : Window
         var files = e.Data.GetFiles();
 #pragma warning restore CS0618
         var path = files?.Select(f => f.TryGetLocalPath()).FirstOrDefault(p => !string.IsNullOrEmpty(p));
-        if (!string.IsNullOrEmpty(path)) await OpenFileAsync(path!);
+        if (!string.IsNullOrEmpty(path)) await OpenWhenReadyAsync(path!);
     }
 
     public async Task OpenFileAsync(string path)
@@ -411,6 +512,23 @@ public partial class MainWindow : Window
         {
             DiagLog.Write("fingerprint failed: " + ex.Message);
             fp = $"size{new FileInfo(path).Length:x}";
+        }
+        if (seq != _seq || _closing) return;
+
+        // 打开本地视频即触发入库：新文件创建条目，已在库中则直接复用（按路径或内容指纹匹配）
+        _currentEntryId = null;
+        if (AppServices.LibraryError.Length == 0)
+        {
+            try
+            {
+                var res = await Task.Run(() => _libraryStore.Ingest(path, info, fp));
+                _currentEntryId = res.EntryId;
+                DiagLog.Write($"open ingest {(res.Created ? "created" : "existing")}: id={res.EntryId} path={path}");
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Write("open ingest failed: " + ex.Message);
+            }
         }
         if (seq != _seq || _closing) return;
 
@@ -819,7 +937,7 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
-        if (_player == null || !_vm.HasFile) return;
+        if (!PlayerRoot.IsVisible || _player == null || !_vm.HasFile) return;
         // 画质下拉展开时把按键让给下拉列表；收起时即使 ComboBox 持有焦点，播控快捷键也优先
         if (QualityBox.IsDropDownOpen) return;
         if (FocusManager?.GetFocusedElement() is TextBox) return;

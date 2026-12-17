@@ -1,0 +1,14 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ClipVault.Views.ConfirmDialog"
+        Title="确认" Width="420" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" Background="#141821"
+        FontFamily="Microsoft YaHei UI, Segoe UI">
+  <StackPanel Margin="20,18" Spacing="16">
+    <TextBlock x:Name="MessageText" Foreground="#E6EAF0" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+      <Button x:Name="CancelButton" Content="取消" Padding="16,6" CornerRadius="6" Click="OnCancelClick" />
+      <Button x:Name="ConfirmButton" Classes="accent" Content="确认" Padding="16,6" CornerRadius="6" Click="OnConfirmClick" />
+    </StackPanel>
+  </StackPanel>
+</Window>
