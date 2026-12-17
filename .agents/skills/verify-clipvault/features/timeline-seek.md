@@ -20,16 +20,16 @@ Timeline seek lets a user jump anywhere in the current video: a single click on 
 
 Preconditions:
 
-- `python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor` exits 0 for the chosen target (add `--root <dir>` if isolating).
+- `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor` exits 0 for the chosen target (add `--root <dir>` if isolating).
 - `testdata/clip_4k_h264.mp4` (12 s, keyframes every 2 s at 0/2/4/6/8/10 s) and `testdata/clip_4k_hevc10.mp4` (8 s, keyframes at 0/2/4/6 s) exist; doctor validates their shape.
 - No other `ClipVault.exe` is running.
 
-- **Paused exact seek.** Run `python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name timeline-h264`. Check `暂停态精确 seek` passes: target `5.000s`, landed within 0.35 s, `暂停=True`, `metrics.exact_seek_landed_s` and `metrics.exact_seek_ms` recorded.
+- **Paused exact seek.** Run `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name timeline-h264`. Check `暂停态精确 seek` passes: target `5.000s`, landed within 0.35 s, `暂停=True`, `metrics.exact_seek_landed_s` and `metrics.exact_seek_ms` recorded.
 - **Click seeks and starts playback.** In the same run, check `单击时间轴：精确 seek 并开始播放` passes: the detail reads `暂停状态单击 2.5s → pause=False，位置 <pos>s，开始播放耗时 <ms> ms` with position past `2.65s`; `metrics.click_to_play_ms` is recorded.
 - **Drag preview lands on keyframes.** In the same run, check `拖拽 scrub：关键帧预览 seek 生效` passes: forward preview target ~7.0 s lands at the `6.0s` keyframe, backward preview target ~5.0 s lands at the `4.0s` keyframe; `metrics.scrub_preview_forward_landed_s` / `scrub_preview_back_landed_s` show the landing positions.
 - **Release performs an exact seek.** In the same run, check `拖拽 scrub：松手精确 seek` passes: release target `6.500s` lands within 0.45 s, `metrics.scrub_release_to_exact_ms` recorded.
-- **HEVC clip timeline.** Run `... control_clipvault.py selftest --video testdata/clip_4k_hevc10.mp4 --name timeline-hevc10`. Exit code `0`; the four timeline checks above pass on the 8 s clip as well.
-- **Keyframe ticks are drawn.** Run `... control_clipvault.py capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/timeline-gui/ticks.png --settle 1.0`. The PNG timeline row shows evenly spaced tick marks (every 2 s for the test clip), a blue progress fill ending at the knob, and the time text matching the knob position.
+- **HEVC clip timeline.** Run `... control_clipvault.cs selftest --video testdata/clip_4k_hevc10.mp4 --name timeline-hevc10`. Exit code `0`; the four timeline checks above pass on the 8 s clip as well.
+- **Keyframe ticks are drawn.** Run `... control_clipvault.cs capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/timeline-gui/ticks.png --settle 1.0`. The PNG timeline row shows evenly spaced tick marks (every 2 s for the test clip), a blue progress fill ending at the knob, and the time text matching the knob position.
 - **Unscripted pointer path.** Real mouse press/move/release, pointer capture, and click coordinates are not synthesized by the helper. Selftest calls `HandleTimelineScrubStarted/Preview/Completed` (the handlers `TimelineControl` raises). If the task is specifically about mouse hit-testing or pointer capture, report it as `not verified: no scripted pointer entry point`.
 
 ## Gotchas

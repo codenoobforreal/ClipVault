@@ -24,14 +24,14 @@ This is an internal module checked through the app's selftest entry; users see i
 
 Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c Debug`), test clips exist, no other `ClipVault.exe` running, interactive desktop, FFmpeg/FFprobe resolvable for the three real-adapter checks.
 
-- **Dev media selftest (15 checks):**
+- **Dev media selftest:**
   ```
-  python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name media-process-dev --root .artifacts/verify-clipvault/roots/media-dev --scenario media
+  dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name media-process-dev --root .artifacts/verify-clipvault/roots/media-dev --scenario media
   ```
   Expect `selftest: PASS checks=15/15`; report `Metrics.selftest_mode == "media"`, `real_progress_events > 0`, `real_failure_exit_code != 0`, `real_cancel_ms`, `clip_signature`, `proxy_progress_fractions`, `edit_fake_calls == 2`.
 - **Packaged media selftest:**
   ```
-  python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --target dist --video testdata/clip_4k_h264.mp4 --name media-process-dist --root .artifacts/verify-clipvault/roots/media-dist2 --scenario media
+  dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name media-process-dist --root .artifacts/verify-clipvault/roots/media-dist2 --scenario media
   ```
   Expect `checks=15/15` and report `ffmpeg_path` under `dist/ClipVault/runtime/ffmpeg/` when applicable.
 - **Regressions:** default `--selftest` 20/20, `--scenario proxy-failure` 6/6, `--scenario library` 23/23, `--scenario m2` 22/22, `--scenario m3` 11/11, `--scenario m4` 18/18, `--scenario m5` 11/11 (dev and dist).

@@ -1,0 +1,283 @@
+#!/usr/bin/env dotnet
+// ClipVault 静态门禁：把 Rust 的 cargo check / clippy / cargo fmt --check 三件套
+// 收敛成一条命令。只依赖 .NET SDK。
+//
+//   dotnet run scripts/gate.cs -- --fast   规则检查 + 严格构建 + 格式校验（每次改动后跑）
+//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 单元测试 + 依赖漏洞审计 + 锁文件检查 + 性能阈值（提交/打包前跑）
+//
+// 严格档来源：src/ClipVault/ClipVault.csproj 的 AnalysisMode=Recommended +
+// TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
+// 依赖漏洞由 NuGetAudit（NuGetAuditMode=all）在还原/构建期报出，同样升级为错误。
+// 本脚本只做编排与汇总，不改任何文件。
+
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
+
+string root = FindRepoRoot(Environment.CurrentDirectory);
+string csproj = Path.Combine(root, "src", "ClipVault", "ClipVault.csproj");
+string testProj = Path.Combine(root, "tests", "ClipVault.Tests", "ClipVault.Tests.csproj");
+string controlHelper = Path.Combine(root, ".agents", "skills", "verify-clipvault", "scripts", "control_clipvault.cs");
+string lockFile = Path.Combine(root, "src", "ClipVault", "packages.lock.json");
+
+// 性能阈值（冷启动中位数与工作集）：回归护栏，不是微基准。
+// 基线实测（dev、library 模式、单次冷启动）：ready≈958 ms、ws≈202 MiB、priv≈159 MiB。
+const double MaxReadyMs = 4000;
+const double MaxWorkingSetMib = 700;
+const double MaxPrivateMib = 500;
+
+bool full = false;
+foreach (var arg in args)
+{
+    switch (arg)
+    {
+        case "-h" or "--help":
+            Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--full]（默认 --fast）");
+            Console.WriteLine("  --fast  规则检查 + 严格构建 + 格式校验");
+            Console.WriteLine("  --full  再叠加裁剪分析、单元测试、依赖漏洞审计、锁文件检查与性能阈值（需要桌面会话：会冷启动一次应用）");
+            return 0;
+        case "--full":
+            full = true;
+            break;
+        case "--fast":
+            full = false;
+            break;
+        default:
+            Console.Error.WriteLine($"[gate] 错误：未知参数 {arg}（--help 查看用法）");
+            return 2;
+    }
+}
+
+var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
+{
+    ("规则", () => RunStep("dotnet", root, ["run", Path.Combine(root, "scripts", "check-repeated-mistakes.cs")])),
+    ("构建", () => RunStep("dotnet", root, ["build", csproj, "-c", "Debug", "-v", "minimal"])),
+    // 格式放进 fast 档：格式问题在改动当场暴露，比拖到提交时便宜（约 11 s）。
+    ("格式", () => RunStep("dotnet", root,
+        ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
+        "运行 dotnet format src/ClipVault/ClipVault.csproj whitespace 修复后重跑")),
+};
+if (full)
+{
+    // 打包用 PublishTrimmed=true；构建期开裁剪分析，让 IL2xxx 在 gate 阶段就以错误暴露，
+    // 而不是等到 pack 才发现（Avalonia + 裁剪对反射路径最敏感）。
+    steps.Add(("裁剪分析", () => RunStep("dotnet", root,
+        ["build", csproj, "-c", "Debug", "-p:EnableTrimAnalyzer=true", "-v", "minimal"])));
+    steps.Add(("单元测试", () => RunStep("dotnet", root,
+        ["test", testProj, "-c", "Debug", "-v", "minimal"])));
+    steps.Add(("依赖审计", AuditDependencies));
+    steps.Add(("锁文件", LockFileStep));
+    steps.Add(("性能阈值", PerfThresholdStep));
+}
+
+Console.WriteLine($"[gate] {root}");
+Console.WriteLine($"[gate] 档位: {(full ? "full（规则 + 构建 + 格式 + 裁剪分析 + 单元测试 + 审计 + 锁文件 + 性能阈值）" : "fast（规则 + 构建 + 格式）")}");
+
+var watch = Stopwatch.StartNew();
+bool allOk = true;
+int index = 0;
+foreach (var (name, run) in steps)
+{
+    index++;
+    Console.WriteLine();
+    Console.WriteLine($"[gate] ({index}/{steps.Count}) {name}");
+    var stepWatch = Stopwatch.StartNew();
+    bool ok;
+    string detail;
+    try
+    {
+        (ok, detail) = run();
+    }
+    catch (Exception ex)
+    {
+        (ok, detail) = (false, ex.Message);
+    }
+    stepWatch.Stop();
+    allOk &= ok;
+    Console.WriteLine($"[gate] ({index}/{steps.Count}) {name}: {(ok ? "PASS" : "FAIL")} ({stepWatch.Elapsed.TotalSeconds:0.0}s)"
+                      + (detail.Length > 0 ? $" — {detail}" : ""));
+}
+watch.Stop();
+
+Console.WriteLine();
+Console.WriteLine($"[gate] {(allOk ? "PASS" : "FAIL")} wall={watch.Elapsed.TotalSeconds:0.0}s");
+if (!allOk)
+{
+    Console.WriteLine("[gate] 修正上面的 FAIL 步骤后重跑；规则失败时按错误信息里的文件/行号与改法处理。");
+}
+return allOk ? 0 : 1;
+
+// --------------------------------------------------------------------------- steps
+
+(bool Ok, string Detail) RunStep(string exe, string workdir, string[] stepArgs, string fixHint = "")
+{
+    var psi = new ProcessStartInfo(exe)
+    {
+        WorkingDirectory = workdir,
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var a in stepArgs)
+    {
+        psi.ArgumentList.Add(a);
+    }
+
+    // MSBuild 会把同一条诊断输出两次（编译期 + 汇总），逐行数会翻倍。
+    // 门禁是诊断数的唯一口径：这里按整行去重后报数，避免人手数错。
+    var diagnostics = new HashSet<string>(StringComparer.Ordinal);
+    void Consume(string? line)
+    {
+        if (line is null)
+        {
+            return;
+        }
+        Console.WriteLine("    " + line);
+        if (line.Contains(": error ", StringComparison.Ordinal) || line.Contains(": warning ", StringComparison.Ordinal))
+        {
+            diagnostics.Add(line.Trim());
+        }
+    }
+
+    using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"无法启动 {exe}");
+    var outTask = Task.Run(() =>
+    {
+        string? line;
+        while ((line = proc.StandardOutput.ReadLine()) is not null)
+        {
+            Consume(line);
+        }
+    });
+    var errTask = Task.Run(() =>
+    {
+        string? line;
+        while ((line = proc.StandardError.ReadLine()) is not null)
+        {
+            Consume(line);
+        }
+    });
+    proc.WaitForExit();
+    Task.WaitAll(outTask, errTask);
+
+    int errors = diagnostics.Count(d => d.Contains(": error ", StringComparison.Ordinal));
+    int warnings = diagnostics.Count - errors;
+    string counts = diagnostics.Count == 0 ? "无诊断" : $"去重后 {errors} 错误 / {warnings} 警告";
+    if (proc.ExitCode == 0)
+    {
+        return (true, counts);
+    }
+    string detail = $"exit {proc.ExitCode}（{counts}）";
+    return (false, fixHint.Length > 0 ? detail + "；" + fixHint : detail);
+}
+
+(bool Ok, string Detail) AuditDependencies()
+{
+    // 真正的门禁在构建期（NuGetAuditMode=all + TreatWarningsAsErrors），这里只把清单打给人看；
+    // 输出语言随系统变化，所以不解析文本、不据此判失败，失败仍由构建步骤兜底。
+    string output = RunCapture("dotnet", root,
+        ["list", csproj, "package", "--vulnerable", "--include-transitive", "--no-restore"]);
+    string[] lines = output.Replace("\r\n", "\n").Split('\n')
+        .Where(l => l.Trim().Length > 0)
+        .TakeLast(4)
+        .ToArray();
+    foreach (var line in lines)
+    {
+        Console.WriteLine("    " + line.Trim());
+    }
+    return (true, lines.Length > 0 ? "" : "（无输出）");
+}
+
+(bool Ok, string Detail) LockFileStep()
+{
+    if (!File.Exists(lockFile))
+    {
+        return (false, $"缺少 {Path.GetRelativePath(root, lockFile)}；运行 dotnet restore src/ClipVault/ClipVault.csproj 生成并入库");
+    }
+    var info = new FileInfo(lockFile);
+    return (true, $"{Path.GetRelativePath(root, lockFile)}（{info.Length / 1024} KB）");
+}
+
+(bool Ok, string Detail) PerfThresholdStep()
+{
+    string outPath = Path.Combine(Path.GetTempPath(), $"clipvault-bench-{Guid.NewGuid():N}.json");
+    try
+    {
+        var (benchOk, _) = RunStep("dotnet", root,
+            ["run", controlHelper, "--", "bench", "--target", "dev", "--runs", "1", "--out", outPath]);
+        if (!benchOk || !File.Exists(outPath))
+        {
+            return (false, "bench 未能完成（需要桌面会话启动一次应用，见 data/clipvault.log）");
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(outPath));
+        if (!doc.RootElement.TryGetProperty("summary", out var summary) ||
+            !summary.TryGetProperty("library", out var library))
+        {
+            return (false, "bench 证据里没有 library 模式的中位数");
+        }
+        double readyMs = library.GetProperty("median_ready_ms").GetDouble();
+        double wsMib = library.GetProperty("median_ws_mib").GetDouble();
+        double privMib = library.GetProperty("median_priv_mib").GetDouble();
+        string measured = $"ready={readyMs:0} ms / ws={wsMib:0.0} MiB / priv={privMib:0.0} MiB";
+        bool withinBudget = readyMs <= MaxReadyMs && wsMib <= MaxWorkingSetMib && privMib <= MaxPrivateMib;
+        return (withinBudget, withinBudget
+            ? measured
+            : $"{measured} 超过阈值 ready<={MaxReadyMs:0} ms / ws<={MaxWorkingSetMib:0} MiB / priv<={MaxPrivateMib:0} MiB");
+    }
+    finally
+    {
+        try
+        {
+            File.Delete(outPath);
+        }
+        catch (IOException)
+        {
+            // 临时证据清理失败不影响结论
+        }
+    }
+}
+
+static string RunCapture(string exe, string workdir, string[] exeArgs)
+{
+    var psi = new ProcessStartInfo(exe)
+    {
+        WorkingDirectory = workdir,
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var a in exeArgs)
+    {
+        psi.ArgumentList.Add(a);
+    }
+    using var proc = Process.Start(psi);
+    if (proc is null)
+    {
+        return "";
+    }
+    var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+    var stderrTask = proc.StandardError.ReadToEndAsync();
+    proc.WaitForExit();
+    return stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
+}
+
+static string FindRepoRoot(string start)
+{
+    var dir = new DirectoryInfo(Path.GetFullPath(start));
+    while (dir is not null)
+    {
+        if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) &&
+            File.Exists(Path.Combine(dir.FullName, "src", "ClipVault", "ClipVault.csproj")))
+        {
+            return dir.FullName;
+        }
+        dir = dir.Parent;
+    }
+    throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault/ClipVault.csproj）");
+}

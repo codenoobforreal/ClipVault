@@ -22,8 +22,8 @@ public static class EditService
         IReadOnlyList<ClipSegment> segments,
         string outputPath,
         IProgress<EditProgress>? progress = null,
-        CancellationToken ct = default,
-        IMediaProcess? process = null)
+        IMediaProcess? process = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(ffmpegPath) || !File.Exists(ffmpegPath))
             throw new InvalidOperationException("未找到 ffmpeg.exe，无法导出");
@@ -77,7 +77,7 @@ public static class EditService
                     }), ct).ConfigureAwait(false);
 
                 outputTemp.Commit();
-                var tech = await ClipProbe.ProbeAsync(ffprobePath, outputPath, ct, runner).ConfigureAwait(false);
+                var tech = await ClipProbe.ProbeAsync(ffprobePath, outputPath, runner, ct).ConfigureAwait(false);
                 totalSw.Stop();
                 progress?.Report(new EditProgress { Fraction = 1, OutSeconds = tech.DurationSeconds, Phase = "裁剪", SegmentIndex = 1, SegmentCount = 1 });
 
@@ -141,7 +141,7 @@ public static class EditService
             // ---------- 探测裁剪后的片段参数 ----------
             var techs = new List<ClipTechInfo>();
             foreach (var p in cutPaths)
-                techs.Add(await ClipProbe.ProbeAsync(ffprobePath, p, ct, runner).ConfigureAwait(false));
+                techs.Add(await ClipProbe.ProbeAsync(ffprobePath, p, runner, ct).ConfigureAwait(false));
 
             var first = techs[0];
             bool allSame = techs.Skip(1).All(t => string.Equals(t.Signature, first.Signature, StringComparison.Ordinal));
@@ -186,7 +186,7 @@ public static class EditService
                 throw new InvalidOperationException("无损合并未生成有效输出文件");
 
             outputTemp.Commit();
-            var outTech = await ClipProbe.ProbeAsync(ffprobePath, outputPath, ct, runner).ConfigureAwait(false);
+            var outTech = await ClipProbe.ProbeAsync(ffprobePath, outputPath, runner, ct).ConfigureAwait(false);
             totalSw.Stop();
             progress?.Report(new EditProgress
             {

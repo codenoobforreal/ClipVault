@@ -17,6 +17,10 @@ namespace ClipVault.Verification;
 /// </summary>
 internal sealed class ImportBenchmarkVerification
 {
+    // 断言期望值：同一份只读数组在本次 selftest 内复用（CA1861）。
+    private static readonly string[] MetaActors = ["压力演员A"];
+    private static readonly string[] MetaCategories = ["压测", "4k"];
+
     private readonly MediaTools _tools;
     private readonly int _syntheticCount;
     public ImportBenchmarkVerification(MediaTools tools, int syntheticCount)
@@ -173,8 +177,8 @@ internal sealed class ImportBenchmarkVerification
             swMeta.Stop();
             var metaEntry = store.GetById(metaIds[0]);
             bool metaOk = metaEntry != null && metaEntry.Code == "M5-0000"
-                && metaEntry.Actors.SequenceEqual(new[] { "压力演员A" })
-                && metaEntry.Categories.SequenceEqual(new[] { "压测", "4k" })
+                && metaEntry.Actors.SequenceEqual(MetaActors)
+                && metaEntry.Categories.SequenceEqual(MetaCategories)
                 && store.Search(new EntryQuery { Keyword = "Alpha" }).TotalCount == metaCount / 2
                 && store.Search(new EntryQuery { Keyword = "压测" }).TotalCount == metaCount
                 && swMeta.ElapsedMilliseconds <= 10_000;
@@ -263,7 +267,7 @@ internal sealed class ImportBenchmarkVerification
                 && rebuilt.CountEntries() == syntheticCount
                 && rebuilt.CountMissing() == 1
                 && rebuiltMeta != null && rebuiltMeta.Code == "M5-0000"
-                && rebuiltMeta.Categories.SequenceEqual(new[] { "压测", "4k" })
+                && rebuiltMeta.Categories.SequenceEqual(MetaCategories)
                 && rebuilt.Search(new EntryQuery { Keyword = "Alpha" }).TotalCount == metaCount / 2
                 && swExport.ElapsedMilliseconds <= 10_000
                 && swImport.ElapsedMilliseconds <= 30_000;

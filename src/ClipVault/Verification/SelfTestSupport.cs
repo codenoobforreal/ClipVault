@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using ClipVault.Media;
@@ -81,7 +82,7 @@ internal static class SelfTestSupport
         conn.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
-        return Convert.ToInt64(cmd.ExecuteScalar());
+        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
     public static async Task RunFfmpegFixtureAsync(string ffmpegPath, string[] args)

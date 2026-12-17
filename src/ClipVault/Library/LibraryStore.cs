@@ -655,7 +655,7 @@ public sealed partial class LibraryStore
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT COUNT(*) FROM entries WHERE file_status='missing'";
-        return Convert.ToInt32(cmd.ExecuteScalar());
+        return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
     /// <summary>媒体库中所有条目原片路径所在目录（去重，含已丢失条目的历史目录）。</summary>
@@ -901,7 +901,7 @@ public sealed partial class LibraryStore
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = sql;
-        return Convert.ToInt32(cmd.ExecuteScalar());
+        return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 
     private static (string Code, string Title, List<string> Actors, List<string> Directors, List<string> Categories)
@@ -1179,11 +1179,14 @@ public sealed partial class LibraryStore
         return result;
     }
 
+    /// <summary>名称列表分隔符（只读复用，避免每次解析重新分配数组）。</summary>
+    private static readonly char[] NameSeparators = [',', '，', '、', ';', '；', '\n', '\r'];
+
     /// <summary>把界面输入的逗号/顿号/分号/换行分隔文本拆成名称列表。</summary>
     internal static List<string> ParseNameList(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return new List<string>();
-        var parts = text.Split(new[] { ',', '，', '、', ';', '；', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+        var parts = text.Split(NameSeparators, StringSplitOptions.RemoveEmptyEntries);
         return NormalizeNames(parts);
     }
 

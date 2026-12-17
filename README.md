@@ -27,12 +27,11 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 - FFmpeg 7.1 full shared 构建（GPLv3，含 `libx264`、AAC 与常用解封装/解码器，随包文件位于 `runtime/ffmpeg/`：`ffmpeg.exe`、`ffprobe.exe` 及 `av*/sw*/postproc` 运行时 DLL）。开发运行时依次从 `config.json`、`runtime/ffmpeg/`、`PATH` 查找；打包时优先复制仓库 `runtime/ffmpeg/` 或 `FFMPEG_DIR` 指定目录。
 - libmpv 2.x 的 `libmpv-2.dll`，放在 `runtime/libmpv/win-x64/libmpv-2.dll`。该文件不入库，获取方式见 [runtime/libmpv/README.md](runtime/libmpv/README.md)。
 - 4K 原片的应用内播放依赖 GPU 硬件解码。验证环境使用 AMD Radeon RX 6500 XT，解码后端为 D3D11VA。
-- Python 3.9 或更高版本，仅验证脚本需要。
-- Git Bash，用于执行 `scripts/` 下的脚本。
+- 辅助脚本零额外前置：`scripts/` 与 `.agents/` 下全部脚本都是 C# file-based app（`dotnet run <脚本>.cs -- <参数>`），只依赖上面的 .NET SDK，不需要 Python、Git Bash 或 PowerShell 脚本运行时。
 
 ## 快速开始
 
-1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `powershell -ExecutionPolicy Bypass -File scripts/fetch-runtime.ps1`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
+1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `dotnet run scripts/fetch-runtime.cs`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
 2. 构建 Debug 版本。
 
    ```bash
@@ -42,7 +41,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 3. 生成测试视频。脚本需要带 libx264 和 libx265 的 FFmpeg。`testdata/*.mp4` 不入库。
 
    ```bash
-   bash scripts/make-testdata.sh
+   dotnet run scripts/make-testdata.cs
    ```
 
    脚本生成两个 4K 测试片：`testdata/clip_4k_h264.mp4`（12 秒，H.264 High，AAC）和 `testdata/clip_4k_hevc10.mp4`（8 秒，HEVC Main10，无音频）。
@@ -77,35 +76,39 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    | 参数 | 作用 |
    |---|---|
-   | `--selftest <视频>` | 播放链路自测（20 项：加载、硬解、时间轴、快捷键、代理与回退） |
-   | `--selftest-library <视频>` | 媒体库自测（23 项：建表、WAL/FTS5、入库回填、元数据增删改查、编号唯一、文件状态、界面绑定与播放器衔接、文件选择器入口、窗口拖放、删除确认对话框、入库模块（探测失败仍入库、指纹失败报错、重复入库复用）、系统默认播放器边界与真实外部播放器进程） |
-   | `--selftest-m2 <视频>` | M2 自测（22 项：多条件搜索筛选、分页、界面筛选栏、文件追踪标记、历史/指定目录重定位、指纹防误配、界面重定位入口） |
-   | `--selftest-m3 <视频>` | M3 自测（11 项：`.mblib` 导出结构与空库导出、重建/合并导入、去重与元数据并集、坏包校验、缺失标记、导入时目录自动重绑定、界面导出/导入/确认对话框） |
-   | `--selftest-m4 <视频>` | M4 自测（18 项：剪辑台、关键帧吸附与校验、缩略图条缓存、片段增删、剪辑中 720p 代理预览、单段无损裁剪、参数一致无损合并、参数不一致拒绝合并并反馈差异、导出取消、剪辑规划导出前置校验、真实外部播放器进程、退出剪辑台、系统播放器自动兜底） |
-   | `--selftest-m5 <视频>` | M5 压测自测（11 项：1000 条合成批量入库/去重、元数据与 FTS、搜索与分页、状态刷新、备份导出/重建导入、20 个真实小视频界面批量入库） |
+   | `--selftest <视频>` | 播放链路自测（加载、硬解、时间轴、快捷键、代理与回退） |
+   | `--selftest-library <视频>` | 媒体库自测（建表、WAL/FTS5、入库回填、元数据增删改查、编号唯一、文件状态、界面绑定与播放器衔接、文件选择器入口、窗口拖放、删除确认对话框、入库模块（探测失败仍入库、指纹失败报错、重复入库复用）、系统默认播放器边界与真实外部播放器进程） |
+   | `--selftest-m2 <视频>` | M2 自测（多条件搜索筛选、分页、界面筛选栏、文件追踪标记、历史/指定目录重定位、指纹防误配、界面重定位入口） |
+   | `--selftest-m3 <视频>` | M3 自测（`.mblib` 导出结构与空库导出、重建/合并导入、去重与元数据并集、坏包校验、缺失标记、导入时目录自动重绑定、界面导出/导入/确认对话框） |
+   | `--selftest-m4 <视频>` | M4 自测（剪辑台、关键帧吸附与校验、缩略图条缓存、片段增删、剪辑中 720p 代理预览、单段无损裁剪、参数一致无损合并、参数不一致拒绝合并并反馈差异、导出取消、剪辑规划导出前置校验、真实外部播放器进程、退出剪辑台、系统播放器自动兜底） |
+   | `--selftest-m5 <视频>` | M5 压测自测（1000 条合成批量入库/去重、元数据与 FTS、搜索与分页、状态刷新、备份导出/重建导入、20 个真实小视频界面批量入库） |
    | `--selftest-m5-count <N>` | 调整 M5 压测合成条目数（默认 1000，允许 100–20000） |
-   | `--selftest-media <视频>` | 媒体进程 module 自测（15 项：真实 ffmpeg 进度解析/非零退出/取消杀进程树；fake adapter 驱动探测、关键帧、代理、缩略图、剪辑单段裁剪；统一 ffprobe 解析投影 MediaInfo/ClipTechInfo；MediaTempFile 原子提交与清理；播放源状态机假 player / 假 proxy 生成切换、回退与恢复） |
-   | `--selftest-eof <视频>` | 片尾状态与重播自测（6 项：片尾停在末帧并显示「重播 / 已播放完毕」、进度 12.00/12.00、片尾按空格重播、片尾点击播放按钮重播、mpv 日志无错误） |
+   | `--selftest-media <视频>` | 媒体进程 module 自测（真实 ffmpeg 进度解析/非零退出/取消杀进程树；fake adapter 驱动探测、关键帧、代理、缩略图、剪辑单段裁剪；统一 ffprobe 解析投影 MediaInfo/ClipTechInfo；MediaTempFile 原子提交与清理；播放源状态机假 player / 假 proxy 生成切换、回退与恢复） |
+   | `--selftest-eof <视频>` | 片尾状态与重播自测（片尾停在末帧并显示「重播 / 已播放完毕」、进度 12.00/12.00、片尾按空格重播、片尾点击播放按钮重播、mpv 日志无错误） |
    | `--start-edit` | 与启动视频参数一起使用：打开视频并自动进入剪辑台（GUI 截图用） |
    | `--selftest-proxy-height <高度>` | 指定自测的代理档位，取值为 480、720 或 1080，默认 720 |
-   | `--selftest-proxy-failure` | 运行 6 项失败回退检查：代理生成失败后回到原片并保持播放 |
+   | `--selftest-proxy-failure` | 运行失败回退检查：代理生成失败后回到原片并保持播放 |
    | `CLIPVAULT_ROOT=<目录>` | 把 `config.json`、`data/clipvault.log`、`data/library.db`、`proxies/`、`thumbs/` 等写到指定目录。工具仍从捆绑目录、配置覆盖或 PATH 查找 |
 
 6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本优先从仓库 `runtime/ffmpeg/`（其次 `FFMPEG_DIR` 或 `PATH`）复制 `ffmpeg.exe`、`ffprobe.exe` 及 shared 构建的运行时 DLL，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 复制 libmpv；应用本身以自包含、裁剪、ReadyToRun、单文件压缩方式发布。打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，产物约 295 MB。
 
    ```bash
-   bash scripts/pack.sh
+   dotnet run scripts/pack.cs
    dist/ClipVault/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-packaged.json
    ```
 
 ## 验证脚本
 
+静态门禁一条命令：`dotnet run scripts/gate.cs -- --fast`（12 条防复发规则 + 严格构建 `AnalysisMode=Recommended`、警告即错误 + `dotnet format --verify-no-changes` 格式校验）；提交或打包前用 `-- --full` 追加裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、单元测试、依赖漏洞审计、`packages.lock.json` 锁文件检查与性能阈值（冷启动中位数 / 工作集，需桌面会话）。
+
+单元测试在 `tests/ClipVault.Tests/`（MSTest 4，纯逻辑：ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件），与主工程同一严格档；端到端行为仍由下方 `--selftest` 场景证明。
+
 `.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：
 
 ```bash
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py selftest --video testdata/clip_4k_h264.mp4 --name h264
-python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/demo/opened.png
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name h264
+dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/demo/opened.png
 ```
 
 证据写到 `.artifacts/verify-clipvault/`，该目录已被 git 忽略。完整命令表、证据格式和每个功能的操作步骤见 [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md) 和 [.agents/skills/verify-clipvault/features/README.md](.agents/skills/verify-clipvault/features/README.md)。
@@ -156,7 +159,8 @@ ClipVault/
 | `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |
 | `src/ClipVault/Views/` | 主窗口、媒体库视图、剪辑台与各里程碑 `--selftest*` 自测 |
 | `src/ClipVault/Config/` | `config.json` 读写 |
-| `scripts/` | 测试视频生成脚本和绿色打包脚本 |
+| `scripts/` | 测试视频生成、绿色打包、取运行时、静态门禁与防复发规则脚本（均为 C# file-based app） |
+| `tests/` | MSTest 单元测试工程（纯逻辑；严格档与主工程一致） |
 | `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |

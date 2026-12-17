@@ -13,7 +13,7 @@ using ClipVault.ViewModels;
 
 namespace ClipVault.Views;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Window, IDisposable
 {
     private readonly MainViewModel _vm = new();
     private readonly MediaTools _tools;
@@ -281,11 +281,23 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>释放窗口持有的可释放资源（剪辑台缩略图取消源）；窗口关闭与显式释放共用，幂等。</summary>
+    public void Dispose()
+    {
+        var cts = _thumbCts;
+        _thumbCts = null;
+        if (cts is null) return;
+        try { cts.Cancel(); } catch { /* 已取消或已释放 */ }
+        cts.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         _closing = true;
         _source.CancelProxyJob();
         try { ExitEditMode(); } catch { /* 忽略 */ }
+        Dispose();
         try
         {
             _player?.Dispose();
@@ -541,11 +553,7 @@ public partial class MainWindow : Window
                     {
                         new FilePickerFileType("视频文件")
                         {
-                            Patterns = new[]
-                            {
-                                "*.mp4", "*.mkv", "*.mov", "*.m4v", "*.avi", "*.ts", "*.m2ts", "*.mts",
-                                "*.webm", "*.flv", "*.wmv", "*.mpg", "*.mpeg", "*.vob", "*.3gp",
-                            },
+                            Patterns = LibraryView.VideoPatterns,
                         },
                         FilePickerFileTypes.All,
                     },

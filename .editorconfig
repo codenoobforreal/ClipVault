@@ -1,0 +1,28 @@
+# ClipVault 格式基线（Phase 1：只固定格式，不启用样式/分析器强制）
+#
+# - 应用代码（src/）沿用现状：CRLF、UTF-8 无 BOM、4 空格缩进
+# - file-based app 脚本（scripts/、.agents/）保留 LF：首行 shebang 要求 LF
+# - 样式规则（IDE*/csharp_style_*）与分析器档位（AnalysisMode）在 Phase 2 一起加，
+#   避免一次性把“格式改写”和“语义规则改写”混在同一个 diff 里
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{csproj,props,targets,json,jsonc,yml,yaml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# file-based app 脚本：shebang 行必须是 LF（见各脚本头部注释）
+[scripts/**.cs]
+end_of_line = lf
+
+[.agents/**.cs]
+end_of_line = lf

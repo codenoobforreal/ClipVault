@@ -74,9 +74,9 @@ public sealed class MediaInfo
 public static class MediaProbe
 {
     public static async Task<MediaInfo> ProbeAsync(
-        string ffprobePath, string file, CancellationToken ct = default, IMediaProcess? process = null)
+        string ffprobePath, string file, IMediaProcess? process = null, CancellationToken ct = default)
     {
-        var snapshot = await FfprobeProbe.ProbeAsync(ffprobePath, file, ct, process).ConfigureAwait(false);
+        var snapshot = await FfprobeProbe.ProbeAsync(ffprobePath, file, process, ct).ConfigureAwait(false);
         return snapshot.ToMediaInfo();
     }
 

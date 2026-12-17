@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using ClipVault.Library;
 using ClipVault.Media;
@@ -13,6 +14,14 @@ namespace ClipVault.Verification;
 /// </summary>
 internal sealed class LibraryCoreVerification
 {
+    // 录入输入与规范化后的期望值：同一份只读数组在本次 selftest 内复用（CA1861）。
+    private static readonly string[] InputActorsWithDuplicate = ["演员甲", "演员乙", "演员甲", " "];
+    private static readonly string[] InputDirectors = ["导演甲"];
+    private static readonly string[] InputCategoriesWithDuplicate = ["评测", "自测", "评测"];
+    private static readonly string[] ExpectedNormalizedActors = ["演员甲", "演员乙"];
+    private static readonly string[] ExpectedNormalizedDirectors = ["导演甲"];
+    private static readonly string[] ExpectedNormalizedCategories = ["评测", "自测"];
+
     private readonly MediaTools _tools;
     public LibraryCoreVerification(MediaTools tools) => _tools = tools;
 
@@ -48,12 +57,12 @@ internal sealed class LibraryCoreVerification
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = "PRAGMA user_version";
-                    userVersion = Convert.ToInt64(cmd.ExecuteScalar());
+                    userVersion = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = "PRAGMA journal_mode";
-                    journalMode = Convert.ToString(cmd.ExecuteScalar()) ?? "";
+                    journalMode = Convert.ToString(cmd.ExecuteScalar(), CultureInfo.InvariantCulture) ?? "";
                 }
             }
             string[] expectedTables = { "entries", "people", "categories", "entry_people", "entry_categories", "entries_fts" };
@@ -112,9 +121,9 @@ internal sealed class LibraryCoreVerification
 
             // ---------- 5. 元数据更新 + 关联 + FTS ----------
             testStore.UpdateMetadata(ingest.EntryId, "M1-UT-001", "ClipVault M1 元数据测试",
-                new[] { "演员甲", "演员乙", "演员甲", " " },
-                new[] { "导演甲" },
-                new[] { "评测", "自测", "评测" });
+                InputActorsWithDuplicate,
+                InputDirectors,
+                InputCategoriesWithDuplicate);
             var updated = testStore.GetById(ingest.EntryId)!;
             string ftsText = "";
             long ftsMatchCount = 0;
@@ -126,34 +135,34 @@ internal sealed class LibraryCoreVerification
                 {
                     cmd.CommandText = "SELECT code || ' | ' || title || ' | ' || people || ' | ' || categories FROM entries_fts WHERE rowid=$id";
                     cmd.Parameters.AddWithValue("$id", ingest.EntryId);
-                    ftsText = Convert.ToString(cmd.ExecuteScalar()) ?? "";
+                    ftsText = Convert.ToString(cmd.ExecuteScalar(), CultureInfo.InvariantCulture) ?? "";
                 }
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = "SELECT COUNT(*) FROM entries_fts WHERE entries_fts MATCH 'ClipVault'";
-                    ftsMatchCount = Convert.ToInt64(cmd.ExecuteScalar());
+                    ftsMatchCount = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = "SELECT COUNT(*) FROM people WHERE role='actor'";
-                    actorRows = Convert.ToInt64(cmd.ExecuteScalar());
+                    actorRows = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = "SELECT COUNT(*) FROM people WHERE role='director'";
-                    directorRows = Convert.ToInt64(cmd.ExecuteScalar());
+                    directorRows = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
                 using (var cmd = conn.CreateCommand())
                 {
                     cmd.CommandText = "SELECT COUNT(*) FROM categories";
-                    categoryRows = Convert.ToInt64(cmd.ExecuteScalar());
+                    categoryRows = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
             }
             bool metadataOk = updated.Code == "M1-UT-001"
                 && updated.Title == "ClipVault M1 元数据测试"
-                && updated.Actors.SequenceEqual(new[] { "演员甲", "演员乙" })
-                && updated.Directors.SequenceEqual(new[] { "导演甲" })
-                && updated.Categories.SequenceEqual(new[] { "评测", "自测" })
+                && updated.Actors.SequenceEqual(ExpectedNormalizedActors)
+                && updated.Directors.SequenceEqual(ExpectedNormalizedDirectors)
+                && updated.Categories.SequenceEqual(ExpectedNormalizedCategories)
                 && actorRows == 2 && directorRows == 1 && categoryRows == 2
                 && ftsText.Contains("M1-UT-001") && ftsText.Contains("ClipVault M1 元数据测试")
                 && ftsText.Contains("演员甲") && ftsText.Contains("自测")

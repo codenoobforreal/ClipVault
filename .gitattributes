@@ -1,0 +1,6 @@
+# 行尾统一（配合 .editorconfig）：仓库内文本按 CRLF 入库，
+# file-based app 脚本保持 LF，因为首行 shebang 要求 LF。
+* text=auto eol=crlf
+
+scripts/*.cs text eol=lf
+.agents/**/*.cs text eol=lf

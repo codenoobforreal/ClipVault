@@ -35,8 +35,8 @@ public static class ThumbnailService
         string sourcePath,
         string fingerprint,
         double durationSeconds,
-        CancellationToken ct = default,
-        IMediaProcess? process = null)
+        IMediaProcess? process = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(fingerprint))
             throw new InvalidOperationException("缺少内容指纹，无法生成缩略图条");

@@ -292,7 +292,7 @@ public sealed class EditWorkspace
 
         try
         {
-            var result = await _plan.ExportAsync(_ffmpegPath, _ffprobePath, outputPath, progress, cts.Token, process);
+            var result = await _plan.ExportAsync(_ffmpegPath, _ffprobePath, outputPath, progress, process, cts.Token);
             LastMergeResult = result;
             _vm.ExportProgress = 1;
             string modeLabel = result.Mode == "single-cut" ? "无损裁剪" : "无损合并";

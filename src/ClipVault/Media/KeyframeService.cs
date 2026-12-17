@@ -6,7 +6,7 @@ namespace ClipVault.Media;
 public static class KeyframeService
 {
     public static async Task<IReadOnlyList<double>> GetKeyframesAsync(
-        string ffprobePath, string file, CancellationToken ct = default, IMediaProcess? process = null)
+        string ffprobePath, string file, IMediaProcess? process = null, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(ffprobePath) || !File.Exists(ffprobePath) || !File.Exists(file))
             return new List<double>();

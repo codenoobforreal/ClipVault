@@ -1,0 +1,834 @@
+#!/usr/bin/env dotnet
+// Guard rails for mistakes this repo has already made twice.
+//
+// Checks (each error names the fix to use):
+//   1. FFmpeg/FFprobe process plumbing lives only in Media/MediaProcess.cs. The only other
+//      allowed Process.Start is the shell association in Library/SystemPlayer.cs.
+//   2. Playback UI state has one owner: MainViewModel.ApplyPlaybackState. PlayPauseLabel is
+//      computed, and no other file writes PlayPauseLabel / IsPaused / IsEnded directly.
+//   3. No hardcoded target-framework literal (net<NN>.<M>, e.g. the TFM spelled out) outside
+//      the csproj in live surfaces (README/AGENTS/GLOSSARY, scripts/, .agents/). A TFM bump
+//      breaks every such path; derive from src/ClipVault/ClipVault.csproj instead.
+//      Historical reports in docs/ are exempt.
+//   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 version strings in
+//      scripts/. scripts/pack.cs derives them from the csproj and obj/project.assets.json.
+//   5. Commit subjects on the current branch are Chinese; Conventional Commits prefixes stay
+//      untranslated. Scans the last 20 subjects of HEAD.
+//   6. Hex color literals live only in Theme/Tokens.axaml. Views reference alias tokens
+//      ({StaticResource}/{DynamicResource}); C# custom-drawn controls resolve via
+//      Application.Current.TryGetResource — no second palette in code.
+//   7. No StaticResource in App.axaml: Application.Styles is parsed before
+//      Application.Resources, so StaticResource there throws KeyNotFoundException at startup
+//      while the build still passes. Use DynamicResource.
+//   8. FFmpeg shared runtime in runtime/ffmpeg/ is replaced as a set. If any avcodec-*.dll
+//      is present, ffmpeg.exe/ffprobe.exe must import exactly the av*/sw*/postproc DLL set
+//      that exists in the directory — no missing DLL, no stray DLL from another library
+//      series. A partially replaced directory (e.g. 6.x DLLs next to an 8.x exe) breaks the
+//      dev build and scripts/pack.cs while git stays green, because these binaries are not
+//      tracked.
+//   9. No #pragma warning disable in src/: TreatWarningsAsErrors is on in ClipVault.csproj,
+//      so a suppressed warning is a missed migration. Migrate the obsolete API instead.
+//  10. Helper scripts are C# file-based apps (`dotnet run <script>.cs`) and nothing else: the
+//      repo's only guaranteed toolchain is the .NET SDK. A .py/.sh/.ps1 script silently adds a
+//      Python / Git Bash / PowerShell prerequisite that a fresh machine usually does not have
+//      (checked on the working tree; historical trees keep the scripts they shipped with).
+//  11. The strict build gate cannot be quietly weakened: ClipVault.csproj must keep
+//      AnalysisMode=Recommended|All and TreatWarningsAsErrors=true, the repo root must keep
+//      .editorconfig, and neither may neutralise analyzer rules (NoWarn with CA/IDE ids, or
+//      dotnet_diagnostic.<ID>.severity = none|silent|suggestion). Lowering the gate is a
+//      deliberate review decision, never a side effect of fixing one warning.
+//      (checked on the working tree)
+//  12. Every other project in the repo (currently the MSTest project) builds under the same
+//      rules as the app: identical TargetFramework, TreatWarningsAsErrors=true and
+//      AnalysisMode=Recommended|All. The app csproj stays the single source of truth for the
+//      TFM, so a TFM bump that forgets the test project or the analyzer level is caught here.
+//      (checked on the working tree)
+//  13. Every script path mentioned in a live surface (README/AGENTS/.agents) exists. Scripts get
+//      renamed and re-languaged; docs that still point at the old file teach the next agent a
+//      command that cannot run. The error names the missing path, so the fix is mechanical.
+//  14. No probe files left behind (`__*probe*`). Proving a rule catches a mistake must use
+//      `--ref <commit>` on this script; injecting temporary files into the working tree and
+//      forgetting them is how a "proof" turns into a broken checkout.
+//      (rules 13 and 14 are checked on the working tree)
+//
+// Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
+//   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
+//   dotnet run scripts/check-repeated-mistakes.cs -- --ref <git-ref>  # historical tree (proof of regression)
+
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+
+const string Src = "src/ClipVault";
+const string Csproj = Src + "/ClipVault.csproj";
+const string StateOwner = Src + "/ViewModels/MainViewModel.cs";
+const string TokensFile = Src + "/Theme/Tokens.axaml";
+const string AppAxaml = Src + "/App.axaml";
+const string FfmpegRuntimeDir = "runtime/ffmpeg";
+
+const int CommitCount = 20;
+
+Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
+
+string? gitRef = null;
+for (int i = 0; i < args.Length; i++)
+{
+    if (args[i] is "-h" or "--help")
+    {
+        Console.WriteLine("Repeated-mistake guard rails (9 rules; see the header of scripts/check-repeated-mistakes.cs).");
+        Console.WriteLine("  --ref <git-ref>  scan that commit's tree instead of the working tree");
+        return 0;
+    }
+    if (args[i] == "--ref")
+    {
+        if (i + 1 >= args.Length)
+        {
+            Console.Error.WriteLine("--ref needs a git ref (commit, tag or branch)");
+            return 2;
+        }
+        gitRef = args[++i];
+        continue;
+    }
+    Console.Error.WriteLine($"unknown argument '{args[i]}' (try --help)");
+    return 2;
+}
+
+var errors = new List<string>();
+string root;
+try
+{
+    root = FindRepoRoot(Environment.CurrentDirectory);
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"FAIL: {ex.Message}");
+    return 2;
+}
+
+try
+{
+    errors.AddRange(CheckSource(root, gitRef));
+    errors.AddRange(CheckVersions(root, gitRef));
+    errors.AddRange(CheckCommits(root));
+    errors.AddRange(CheckColors(root, gitRef));
+    errors.AddRange(CheckAppResources(root, gitRef));
+    errors.AddRange(CheckWarningPragmas(root, gitRef));
+    if (gitRef is null)
+    {
+        errors.AddRange(CheckFfmpegRuntime(root));
+        errors.AddRange(CheckScriptLanguage(root));
+        errors.AddRange(CheckStrictGate(root));
+        errors.AddRange(CheckProjectConsistency(root));
+        errors.AddRange(CheckScriptReferences(root));
+        errors.AddRange(CheckProbeLeftovers(root));
+    }
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"FAIL: checker error: {ex.Message}");
+    return 2;
+}
+
+string where = gitRef is null ? "working tree" : $"ref {gitRef}";
+if (errors.Count > 0)
+{
+    Console.WriteLine($"FAIL [{where}] {errors.Count} repeated-mistake violation(s):");
+    foreach (var err in errors.Take(60))
+    {
+        Console.WriteLine("  " + err);
+    }
+    if (errors.Count > 60)
+    {
+        Console.WriteLine($"  ... and {errors.Count - 60} more");
+    }
+    return 1;
+}
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, and ffmpeg-runtime rules intact");
+return 0;
+
+// --------------------------------------------------------------------------- rules 1+2
+
+static string CodeOnly(string line) => new Regex(@"\$?""(?:[^""\\]|\\.)*""").Replace(line, "\"\"");
+
+static List<string> CheckSource(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var processRe = new Regex(@"\bnew\s+ProcessStartInfo\b|\bProcess\.Start\s*\(");
+    var stateWriteRe = new Regex(@"\.(PlayPauseLabel|IsPaused|IsEnded)\s*=(?!=)");
+    string[] processAllowed = [$"{Src}/Media/MediaProcess.cs", $"{Src}/Library/SystemPlayer.cs"];
+    bool ownerSeen = false;
+
+    foreach (var (rel, text) in SourceFiles(root, gitRef))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            var code = CodeOnly(line);
+            if (processRe.IsMatch(code) && !processAllowed.Contains(rel))
+            {
+                errors.Add($"{rel}:{lineno}: FFmpeg/FFprobe process plumbing here; " +
+                           "use Media/MediaProcess.cs (shell association belongs in Library/SystemPlayer.cs)");
+            }
+            if (code.Contains("SyncPausedUi(", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}:{lineno}: SyncPausedUi is gone; call ApplyPlaybackUi(paused, ended) " +
+                           "so MainViewModel.ApplyPlaybackState owns the transition");
+            }
+            var stateMatch = stateWriteRe.Match(code);
+            if (rel != StateOwner && stateMatch.Success)
+            {
+                errors.Add($"{rel}:{lineno}: direct write to {stateMatch.Groups[1].Value}; " +
+                           "call MainViewModel.ApplyPlaybackState via MainWindow.ApplyPlaybackUi");
+            }
+        }
+        if (rel == StateOwner)
+        {
+            ownerSeen = true;
+            if (text.Contains("_playPauseLabel", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}: PlayPauseLabel is still a stored field; make it computed from " +
+                           "IsPaused/IsEnded so it cannot drift");
+            }
+            if (!text.Contains("ApplyPlaybackState", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}: missing ApplyPlaybackState; playback state needs a single owner");
+            }
+        }
+    }
+    if (!ownerSeen)
+    {
+        errors.Add($"missing {StateOwner}");
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rules 3+4
+
+static List<string> CheckVersions(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var tfmRe = new Regex(@"\bnet\d+\.\d+\b");
+    var pkgVerRe = new Regex(@"\b(Microsoft\.Data\.Sqlite|SQLitePCLRaw\.bundle_e_sqlite3)\s+\d+\.\d+\.\d+");
+
+    foreach (var (rel, text) in LiveSurfaceFiles(root, gitRef))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            var tfm = tfmRe.Match(line);
+            if (tfm.Success)
+            {
+                errors.Add($"{rel}:{lineno}: hardcoded target-framework literal '{tfm.Value}'; " +
+                           $"derive from {Csproj} (single source of truth) or write " +
+                           "bin/Debug/<TargetFramework> -- it breaks on every TFM bump");
+            }
+            var pkg = pkgVerRe.Match(line);
+            if (pkg.Success)
+            {
+                errors.Add($"{rel}:{lineno}: hardcoded package version '{pkg.Value}'; " +
+                           "derive from " + Csproj + " / obj/project.assets.json like scripts/pack.cs does");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 5
+
+static List<string> CheckCommits(string root)
+{
+    var errors = new List<string>();
+    var conventionalPrefixRe = new Regex("^(?:merge: )?[a-z]+(?:\\([a-z0-9._-]+\\))?: ");
+    var cjkRe = new Regex(@"[\u4e00-\u9fff]");
+    var subjects = RunGit(root, ["log", $"-{CommitCount}", "--format=%s"]);
+    foreach (var subject in SplitLines(subjects))
+    {
+        if (subject.Length == 0)
+        {
+            continue;
+        }
+        var core = conventionalPrefixRe.Replace(subject, "");
+        if (cjkRe.IsMatch(core))
+        {
+            continue;
+        }
+        errors.Add($"commit subject is not Chinese: '{subject}'; rewrite with " +
+                   "git commit --amend / rebase keeping the Conventional Commits prefix, and " +
+                   "export a bundle backup before rewriting history");
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 6
+
+static List<string> CheckColors(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var hexRe = new Regex("#[0-9A-Fa-f]{6}\\b");
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.axaml", "*.cs"]))
+    {
+        if (rel == TokensFile)
+        {
+            continue;
+        }
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            var m = hexRe.Match(line);
+            if (m.Success)
+            {
+                errors.Add($"{rel}:{lineno}: hardcoded color literal '{m.Value}'; " +
+                           $"add an alias token in {TokensFile} and reference it with " +
+                           "{DynamicResource Key} (styles) / {StaticResource Key} (views) / " +
+                           "Application.Current.TryGetResource (C#)");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 7
+
+static List<string> CheckAppResources(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var appStaticResRe = new Regex(@"\{StaticResource\s");
+    string text;
+    if (gitRef is not null)
+    {
+        text = RunGit(root, ["show", $"{gitRef}:{AppAxaml}"], throwOnError: false);
+    }
+    else
+    {
+        var path = Path.Combine(root, AppAxaml);
+        if (!File.Exists(path))
+        {
+            return errors;
+        }
+        text = File.ReadAllText(path);
+    }
+    int lineno = 0;
+    foreach (var line in SplitLines(text))
+    {
+        lineno++;
+        if (appStaticResRe.IsMatch(line))
+        {
+            errors.Add($"{AppAxaml}:{lineno}: StaticResource in App.axaml; " +
+                       "Application.Styles loads before Application.Resources, use {DynamicResource} " +
+                       "(views may keep StaticResource — only App.axaml crashes at startup)");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 9
+
+static List<string> CheckWarningPragmas(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var pragmaRe = new Regex(@"#pragma\s+warning\s+(?:disable|restore)\b");
+    foreach (var (rel, text) in SourceFiles(root, gitRef))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            var m = pragmaRe.Match(line);
+            if (m.Success)
+            {
+                errors.Add($"{rel}:{lineno}: '{m.Value}' suppresses a warning; " +
+                           $"TreatWarningsAsErrors is on in {Csproj} — migrate the obsolete API instead " +
+                           "(e.g. e.Data->e.DataTransfer, Watermark->PlaceholderText), " +
+                           "never #pragma warning disable");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 8
+
+static List<string> CheckFfmpegRuntime(string root)
+{
+    var errors = new List<string>();
+    var ffmpegDllRe = new Regex(@"^(avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)-\d+\.dll$");
+    var runtime = Path.Combine(root, FfmpegRuntimeDir);
+    if (!Directory.Exists(runtime))
+    {
+        return errors;
+    }
+    var dlls = Directory.EnumerateFiles(runtime)
+        .Select(p => Path.GetFileName(p).ToLowerInvariant())
+        .Where(n => ffmpegDllRe.IsMatch(n))
+        .ToHashSet();
+    string[] exes = ["ffmpeg.exe", "ffprobe.exe"];
+    if (dlls.Count == 0 && !exes.Any(e => File.Exists(Path.Combine(runtime, e))))
+    {
+        return errors; // static-build layout or empty dir: nothing to cross-check
+    }
+    foreach (var exeName in exes)
+    {
+        var exePath = Path.Combine(runtime, exeName);
+        if (!File.Exists(exePath))
+        {
+            errors.Add($"{FfmpegRuntimeDir}/{exeName}: missing while shared runtime DLLs are present; " +
+                       "replace the FFmpeg shared runtime as a whole set (exe + all av*/sw*/postproc DLLs), " +
+                       "not file by file");
+            continue;
+        }
+        var needed = PeDllImports(exePath).Where(n => ffmpegDllRe.IsMatch(n)).ToHashSet();
+        foreach (var missing in needed.Except(dlls).Order(StringComparer.Ordinal))
+        {
+            errors.Add($"{FfmpegRuntimeDir}/{exeName}: imports {missing} which are absent from " +
+                       $"{FfmpegRuntimeDir}/; the shared runtime was partially replaced — copy the whole " +
+                       "set (exe + all av*/sw*/postproc DLLs) from one build, then run doctor");
+        }
+        foreach (var extra in dlls.Except(needed).Order(StringComparer.Ordinal))
+        {
+            errors.Add($"{FfmpegRuntimeDir}: stray DLL(s) {extra} not imported by {exeName}; " +
+                       "delete the leftovers from the previous build so the runtime stays one consistent set");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 10
+
+static List<string> CheckScriptLanguage(string root)
+{
+    var errors = new List<string>();
+    string[] foreign = [".py", ".sh", ".ps1", ".bat", ".cmd"];
+    foreach (var dir in new[] { "scripts", ".agents" })
+    {
+        var baseDir = Path.Combine(root, dir);
+        if (!Directory.Exists(baseDir))
+        {
+            continue;
+        }
+        foreach (var path in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            if (!foreign.Contains(Path.GetExtension(path).ToLowerInvariant()))
+            {
+                continue;
+            }
+            var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+            if (rel.Contains("/obj/") || rel.Contains("/bin/"))
+            {
+                continue;
+            }
+            errors.Add($"{rel}: helper scripts are C# file-based apps; port it to .cs and run it with " +
+                       "`dotnet run <script>.cs -- <args>` — the .NET SDK is the only toolchain a fresh " +
+                       "machine is guaranteed to have (no Python / Git Bash / PowerShell prerequisite)");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 11
+
+static List<string> CheckStrictGate(string root)
+{
+    var errors = new List<string>();
+    var csprojPath = Path.Combine(root, Csproj);
+    string csproj = File.Exists(csprojPath) ? File.ReadAllText(csprojPath) : "";
+
+    var analysisMode = new Regex(@"<AnalysisMode>\s*([A-Za-z]+)\s*</AnalysisMode>").Match(csproj);
+    if (!analysisMode.Success)
+    {
+        errors.Add($"{Csproj}: missing <AnalysisMode>; keep it at Recommended (all recommended rules " +
+                   "as warnings) — the strict build gate is what makes clippy-equivalent checks fail the build");
+    }
+    else if (analysisMode.Groups[1].Value is not ("Recommended" or "All"))
+    {
+        errors.Add($"{Csproj}: <AnalysisMode>{analysisMode.Groups[1].Value}</AnalysisMode> weakens the gate; " +
+                   "keep Recommended or All (lowering it is a review decision, not a fix)");
+    }
+
+    if (!new Regex(@"<TreatWarningsAsErrors>\s*true\s*</TreatWarningsAsErrors>").IsMatch(csproj))
+    {
+        errors.Add($"{Csproj}: <TreatWarningsAsErrors>true</TreatWarningsAsErrors> is required; without it " +
+                   "analyzer warnings never fail the build and the gate is decorative");
+    }
+
+    var noWarn = new Regex(@"<NoWarn>\s*([^<]*)</NoWarn>").Match(csproj);
+    if (noWarn.Success && new Regex(@"(CA|IDE|CS)\d{3,4}").IsMatch(noWarn.Groups[1].Value))
+    {
+        errors.Add($"{Csproj}: <NoWarn>{noWarn.Groups[1].Value.Trim()}</NoWarn> switches analyzer rules off; " +
+                   "fix the diagnostic (or open a review decision to change AnalysisMode) instead of muting ids");
+    }
+
+    var editorconfigPath = Path.Combine(root, ".editorconfig");
+    if (!File.Exists(editorconfigPath))
+    {
+        errors.Add(".editorconfig: missing at repo root; the format/style baseline lives there " +
+                   "(see scripts/gate.cs --full, which verifies it via dotnet format --verify-no-changes)");
+    }
+    else
+    {
+        var mute = new Regex(@"dotnet_diagnostic\.([A-Za-z]+\d+)\.severity\s*=\s*(none|silent|suggestion)", RegexOptions.IgnoreCase);
+        var lines = SplitLines(File.ReadAllText(editorconfigPath));
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var m = mute.Match(lines[i]);
+            if (m.Success)
+            {
+                errors.Add($".editorconfig:{i + 1}: {m.Groups[1].Value} is set to '{m.Groups[2].Value}'; " +
+                           "neutralised rules are not a gate — fix the diagnostic, or change AnalysisMode in a review");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 12
+
+static List<string> CheckProjectConsistency(string root)
+{
+    var errors = new List<string>();
+    var appPath = Path.Combine(root, Csproj);
+    if (!File.Exists(appPath))
+    {
+        return errors;
+    }
+    var appTfmMatch = new Regex(@"<TargetFramework>\s*([^<]+?)\s*</TargetFramework>").Match(File.ReadAllText(appPath));
+    if (!appTfmMatch.Success)
+    {
+        return errors;
+    }
+    string appTfm = appTfmMatch.Groups[1].Value;
+
+    foreach (var path in Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+    {
+        if (path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") ||
+            path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+        {
+            continue;
+        }
+        var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+        if (rel == Csproj)
+        {
+            continue;
+        }
+        string text = File.ReadAllText(path);
+        var tfm = new Regex(@"<TargetFramework>\s*([^<]+?)\s*</TargetFramework>").Match(text);
+        if (!tfm.Success)
+        {
+            errors.Add($"{rel}: missing <TargetFramework>; keep it identical to {Csproj} ({appTfm})");
+        }
+        else if (tfm.Groups[1].Value != appTfm)
+        {
+            errors.Add($"{rel}: <TargetFramework>{tfm.Groups[1].Value}</TargetFramework> differs from " +
+                       $"{Csproj} ({appTfm}); the app csproj is the single source of truth, change both together");
+        }
+        if (!new Regex(@"<TreatWarningsAsErrors>\s*true\s*</TreatWarningsAsErrors>").IsMatch(text))
+        {
+            errors.Add($"{rel}: missing <TreatWarningsAsErrors>true</TreatWarningsAsErrors>; " +
+                       "every project builds under the same strict gate (scripts/gate.cs)");
+        }
+        var mode = new Regex(@"<AnalysisMode>\s*([A-Za-z]+)\s*</AnalysisMode>").Match(text);
+        if (!mode.Success || mode.Groups[1].Value is not ("Recommended" or "All"))
+        {
+            errors.Add($"{rel}: AnalysisMode must be Recommended or All, same as {Csproj}");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 13
+
+static List<string> CheckScriptReferences(string root)
+{
+    var errors = new List<string>();
+    var referenceRe = new Regex(@"((?:\.agents/skills/verify-clipvault/)?scripts/[A-Za-z0-9_.-]+\.(?:cs|py|sh|ps1))");
+    foreach (var (rel, text) in LiveSurfaceFiles(root, null))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            foreach (Match match in referenceRe.Matches(line))
+            {
+                string referenced = match.Groups[1].Value;
+                if (File.Exists(Path.Combine(root, referenced)))
+                {
+                    continue;
+                }
+                errors.Add($"{rel}:{lineno}: 引用了不存在的脚本 {referenced}；脚本已全部是 C# file-based app，" +
+                           "改成真实文件名（或删掉这条过时引用），文档与脚本必须同名同语言");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 14
+
+static List<string> CheckProbeLeftovers(string root)
+{
+    var errors = new List<string>();
+    var probeRe = new Regex(@"^__.*probe.*$", RegexOptions.IgnoreCase);
+    string[] skipped = [".git", "obj", "bin", ".artifacts", "dist"];
+    var pending = new Stack<string>();
+    pending.Push(root);
+    while (pending.Count > 0)
+    {
+        string dir = pending.Pop();
+        foreach (var sub in Directory.EnumerateDirectories(dir))
+        {
+            if (!skipped.Contains(Path.GetFileName(sub)))
+            {
+                pending.Push(sub);
+            }
+        }
+        foreach (var file in Directory.EnumerateFiles(dir))
+        {
+            var name = Path.GetFileName(file);
+            if (!probeRe.IsMatch(name))
+            {
+                continue;
+            }
+            var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+            errors.Add($"{rel}: 探针文件残留；证明某条规则能拦住错误请用 " +
+                       "dotnet run scripts/check-repeated-mistakes.cs -- --ref <提交>，" +
+                       "不要往工作区注入临时文件（用完必须删掉）");
+        }
+    }
+    return errors;
+}
+
+static List<string> PeDllImports(string path)
+{
+    var names = new List<string>();
+    var data = File.ReadAllBytes(path);
+    if (data.Length < 0x40)
+    {
+        return names;
+    }
+    int eLfanew = BitConverter.ToInt32(data, 0x3C);
+    if (eLfanew < 0 || eLfanew + 24 > data.Length || !data.AsSpan(eLfanew, 4).SequenceEqual("PE\0\0"u8))
+    {
+        return names;
+    }
+    int nSections = BitConverter.ToUInt16(data, eLfanew + 6);
+    int optSize = BitConverter.ToUInt16(data, eLfanew + 20);
+    int opt = eLfanew + 24;
+    ushort magic = BitConverter.ToUInt16(data, opt);
+    int ddOff = opt + (magic == 0x20B ? 112 : 96);
+    if (ddOff + 16 > data.Length)
+    {
+        return names;
+    }
+    uint importRva = BitConverter.ToUInt32(data, ddOff + 8);
+    int secOff = opt + optSize;
+    var sections = new List<(uint VSize, uint VAddr, uint RawSize, uint RawPtr)>();
+    for (int i = 0; i < nSections; i++)
+    {
+        int at = secOff + i * 40;
+        if (at + 24 > data.Length)
+        {
+            return names;
+        }
+        sections.Add((BitConverter.ToUInt32(data, at + 8), BitConverter.ToUInt32(data, at + 12),
+                      BitConverter.ToUInt32(data, at + 16), BitConverter.ToUInt32(data, at + 20)));
+    }
+    long RvaToOff(uint rva)
+    {
+        foreach (var s in sections)
+        {
+            if (s.VAddr <= rva && rva < s.VAddr + Math.Max(s.VSize, s.RawSize))
+            {
+                return s.RawPtr + (rva - s.VAddr);
+            }
+        }
+        return -1;
+    }
+    long off = RvaToOff(importRva);
+    if (off < 0)
+    {
+        return names;
+    }
+    while (off + 20 <= data.Length)
+    {
+        uint nameRva = BitConverter.ToUInt32(data, (int)off + 12);
+        if (nameRva == 0)
+        {
+            break;
+        }
+        long nameOff = RvaToOff(nameRva);
+        if (nameOff < 0 || nameOff >= data.Length)
+        {
+            break;
+        }
+        int end = Array.IndexOf(data, (byte)0, (int)nameOff);
+        if (end < 0)
+        {
+            break;
+        }
+        names.Add(Encoding.ASCII.GetString(data, (int)nameOff, end - (int)nameOff).ToLowerInvariant());
+        off += 20;
+    }
+    return names;
+}
+
+// --------------------------------------------------------------------------- inputs
+
+static IEnumerable<(string Rel, string Text)> SourceFiles(string root, string? gitRef, string[]? patterns = null)
+{
+    patterns ??= ["*.cs"];
+    if (gitRef is not null)
+    {
+        foreach (var rel in GitTree(root, gitRef, Src))
+        {
+            bool wanted = patterns.Any(p => p == "*.cs"
+                ? rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                : rel.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase));
+            if (!wanted || rel.Contains("/obj/") || rel.Contains("/bin/"))
+            {
+                continue;
+            }
+            yield return (rel, RunGit(root, ["show", $"{gitRef}:{rel}"]));
+        }
+        yield break;
+    }
+    var baseDir = Path.Combine(root, Src);
+    if (!Directory.Exists(baseDir))
+    {
+        yield break;
+    }
+    var files = new List<string>();
+    foreach (var pattern in patterns)
+    {
+        files.AddRange(Directory.EnumerateFiles(baseDir, pattern, SearchOption.AllDirectories));
+    }
+    foreach (var path in files.Distinct().Order(StringComparer.Ordinal))
+    {
+        var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+        if (rel.Contains("/obj/") || rel.Contains("/bin/"))
+        {
+            continue;
+        }
+        yield return (rel, File.ReadAllText(path));
+    }
+}
+
+static IEnumerable<(string Rel, string Text)> LiveSurfaceFiles(string root, string? gitRef)
+{
+    string[] surfaceDirs = ["scripts", ".agents"];
+    string[] surfaceFiles = ["README.md", "AGENTS.md", "GLOSSARY.md"];
+    string[] suffixes = [".cs", ".py", ".sh", ".md"];
+
+    bool Wanted(string rel)
+    {
+        var parts = rel.Split('/');
+        if (parts[0] == "docs")
+        {
+            return false; // historical reports keep the versions they shipped with
+        }
+        return surfaceFiles.Contains(rel) || (parts.Length > 1 && surfaceDirs.Contains(parts[0]));
+    }
+
+    if (gitRef is not null)
+    {
+        foreach (var rel in GitTree(root, gitRef, null))
+        {
+            if (!suffixes.Contains(Path.GetExtension(rel).ToLowerInvariant()) || !Wanted(rel))
+            {
+                continue;
+            }
+            yield return (rel, RunGit(root, ["show", $"{gitRef}:{rel}"]));
+        }
+        yield break;
+    }
+    var candidates = new List<string>();
+    foreach (var f in surfaceFiles)
+    {
+        var p = Path.Combine(root, f);
+        if (File.Exists(p))
+        {
+            candidates.Add(p);
+        }
+    }
+    foreach (var d in surfaceDirs)
+    {
+        var baseDir = Path.Combine(root, d);
+        if (Directory.Exists(baseDir))
+        {
+            candidates.AddRange(Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories));
+        }
+    }
+    foreach (var path in candidates.Order(StringComparer.Ordinal))
+    {
+        var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+        if (!suffixes.Contains(Path.GetExtension(rel).ToLowerInvariant()) || !Wanted(rel))
+        {
+            continue;
+        }
+        if (rel.Contains("/obj/") || rel.Contains("/bin/"))
+        {
+            continue;
+        }
+        yield return (rel, File.ReadAllText(path));
+    }
+}
+
+static IEnumerable<string> GitTree(string root, string gitRef, string? path)
+{
+    var args = path is null
+        ? new[] { "ls-tree", "-r", "--name-only", gitRef }
+        : ["ls-tree", "-r", "--name-only", gitRef, "--", path];
+    foreach (var line in SplitLines(RunGit(root, args)))
+    {
+        if (line.Length > 0)
+        {
+            yield return line;
+        }
+    }
+}
+
+// --------------------------------------------------------------------------- plumbing
+
+static string[] SplitLines(string text) => text.Replace("\r\n", "\n").Split('\n');
+
+static string FindRepoRoot(string start)
+{
+    var dir = new DirectoryInfo(Path.GetFullPath(start));
+    while (dir is not null)
+    {
+        if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) &&
+            File.Exists(Path.Combine(dir.FullName, Csproj)))
+        {
+            return dir.FullName;
+        }
+        dir = dir.Parent;
+    }
+    throw new InvalidOperationException($"not inside the ClipVault repository (no AGENTS.md + {Csproj} above {start}); run from the repo root");
+}
+
+static string RunGit(string root, string[] gitArgs, bool throwOnError = true)
+{
+    var psi = new ProcessStartInfo("git")
+    {
+        WorkingDirectory = root,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        UseShellExecute = false,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var a in gitArgs)
+    {
+        psi.ArgumentList.Add(a);
+    }
+    using var proc = Process.Start(psi) ?? throw new InvalidOperationException("git could not be started");
+    var stdout = proc.StandardOutput.ReadToEnd();
+    var stderr = proc.StandardError.ReadToEnd();
+    proc.WaitForExit();
+    if (proc.ExitCode != 0 && throwOnError)
+    {
+        throw new InvalidOperationException($"git {string.Join(' ', gitArgs)} failed ({proc.ExitCode}): {stderr.Trim()}");
+    }
+    return stdout;
+}

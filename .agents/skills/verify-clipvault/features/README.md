@@ -5,11 +5,11 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Baseline preconditions
 
 - Run every command from the repository root `C:/project/clipvault` (Git Bash on Windows).
-- Helper invocation: `python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command>`.
+- Helper invocation: `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- <command>`.
 - Choose one target: dev (`src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe`, bundle root = repo root) or dist (`dist/ClipVault/ClipVault.exe`, bundle root = `dist/ClipVault`). Default is dev; pass `--target dist` for the green package.
 - Optional isolated writable root: pass `--root .artifacts/verify-clipvault/roots/<label>` to `doctor`/`selftest`/`capture`/`launch`. The helper sets `CLIPVAULT_ROOT` so the app writes `config.json`, `data/clipvault.log`, and `proxies/` only under that dir, while tools still come from the target's bundle root. This is the recommended baseline for fresh-profile proofs and leaves the repo's `data/`/`proxies/` untouched.
-- Build the dev target before verifying code changes: `dotnet build src/ClipVault/ClipVault.csproj -c Debug`. Rebuild the package with `bash scripts/pack.sh` or `... control_clipvault.py pack` if `dist/` is stale.
-- Seed media: `testdata/clip_4k_h264.mp4` (3840×2160, 30 fps, H.264 High, 12.00 s, AAC) and `testdata/clip_4k_hevc10.mp4` (3840×2160, HEVC Main10, 8.00 s). Regenerate with `bash scripts/make-testdata.sh` if missing; doctor validates their shape.
+- Build the dev target before verifying code changes: `dotnet build src/ClipVault/ClipVault.csproj -c Debug`. Rebuild the package with `dotnet run scripts/pack.cs` or `... control_clipvault.cs pack` if `dist/` is stale.
+- Seed media: `testdata/clip_4k_h264.mp4` (3840×2160, 30 fps, H.264 High, 12.00 s, AAC) and `testdata/clip_4k_hevc10.mp4` (3840×2160, HEVC Main10, 8.00 s). Regenerate with `dotnet run scripts/make-testdata.cs` if missing; doctor validates their shape.
 - `config.json` in the app root must have `"defaultQuality": "source"` (if the root is fresh, the app creates the defaults on launch).
 - Run `doctor` (with the target and optional root flag) and require exit 0 before driving. Fix every `FAIL` line first.
 - No other `ClipVault.exe` may be running. The helper refuses to launch or selftest when a foreign instance exists; never drive an instance started outside this verification run.
@@ -19,7 +19,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Driving conventions
 
 - Start every recipe from the baseline state above unless its preconditions say otherwise.
-- Use the helper for all scripted behavior. `selftest` drives the app's built-in `--selftest` entry (default 20 checks, `--scenario proxy-failure` 6 checks, `--proxy-height` 480, 720, or 1080 for the tier run). `capture` opens the GUI with an optional startup video and captures the whole window with `PrintWindow`. Neither moves the cursor, steals focus, or sends OS-level synthetic keyboard or mouse input.
+- Use the helper for all scripted behavior. `selftest` drives the app's built-in `--selftest` entry (`--proxy-height` 480, 720, or 1080 selects the tier run; scenario check counts are in `../SKILL.md`). `capture` opens the GUI with an optional startup video and captures the whole window with `PrintWindow`. Neither moves the cursor, steals focus, or sends OS-level synthetic keyboard or mouse input.
 - Type every command literally, with the exact clip paths, names, and flags shown in the recipe.
 - A `selftest` proof requires exit code 0 **and** `report.json` with `Passed: true`. The helper prints each check as `[PASS]`/`[FAIL]` and forces a non-zero exit if either is missing.
 - For GUI proofs, use `capture ... --out <png>` (one-shot) or `launch` + `screenshot --out <png>` + `stop`. Name the PNG after the feature and state being proven.

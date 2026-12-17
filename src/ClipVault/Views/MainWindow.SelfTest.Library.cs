@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Avalonia;
@@ -21,6 +22,12 @@ namespace ClipVault.Views;
 /// </summary>
 public partial class MainWindow
 {
+    // 录入输入与界面保存后的期望值：同一份只读数组在本次 selftest 内复用（CA1861）。
+    private static readonly string[] LibraryInputActors = ["演员甲", "演员乙", "演员甲", " "];
+    private static readonly string[] LibraryInputDirectors = ["导演甲"];
+    private static readonly string[] LibraryInputCategories = ["评测", "自测", "评测"];
+    private static readonly string[] LibrarySavedActors = ["演员甲", "演员丙", "演员乙"];
+
     private async Task RunLibrarySelfTestAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
@@ -55,9 +62,9 @@ public partial class MainWindow
             string fp = await Task.Run(() => Fingerprint.ComputeQuick(videoPath));
             var ingest = await Task.Run(() => testStore.Ingest(videoPath, probe, fp));
             testStore.UpdateMetadata(ingest.EntryId, "M1-UT-001", "ClipVault M1 元数据测试",
-                new[] { "演员甲", "演员乙", "演员甲", " " },
-                new[] { "导演甲" },
-                new[] { "评测", "自测", "评测" });
+                LibraryInputActors,
+                LibraryInputDirectors,
+                LibraryInputCategories);
 
             string smallA = Path.Combine(tempDir, "rename-a.mp4");
             string smallB = Path.Combine(tempDir, "rename-b.mp4");
@@ -108,7 +115,7 @@ public partial class MainWindow
             bool savedUi = LibraryView.Workspace.SaveSelectedMetadata();
             var afterUiSave = reopened.GetById(ingest.EntryId)!;
             bool uiSaveOk = savedUi && afterUiSave.Title == "界面保存的新标题"
-                && afterUiSave.Actors.SequenceEqual(new[] { "演员甲", "演员丙", "演员乙" })
+                && afterUiSave.Actors.SequenceEqual(LibrarySavedActors)
                 && vm.SelectedEntry?.Title == "界面保存的新标题"
                 && vm.StatusText.Contains("已保存");
             report.AddCheck("界面编辑并保存元数据", uiSaveOk,
@@ -343,6 +350,6 @@ public partial class MainWindow
         conn.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
-        return Convert.ToInt64(cmd.ExecuteScalar());
+        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
     }
 }

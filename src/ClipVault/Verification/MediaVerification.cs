@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using ClipVault.Editing;
 using ClipVault.Media;
@@ -171,10 +172,12 @@ internal sealed class MediaVerification
             {
                 Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
                 {
-                    ToolName = "ffprobe", ExitCode = 0, Stdout = probeJson,
+                    ToolName = "ffprobe",
+                    ExitCode = 0,
+                    Stdout = probeJson,
                 }),
             };
-            var mediaInfo = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath, default, probeFake);
+            var mediaInfo = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath, probeFake, default);
             bool probeSuccess = probeFake.Calls.Count == 1
                 && probeFake.Calls[0].Args.Contains("-show_format")
                 && probeFake.Calls[0].Args.Contains("-show_streams")
@@ -186,10 +189,12 @@ internal sealed class MediaVerification
                 && Math.Abs(mediaInfo.Duration - 12.5) < 0.001;
             probeFake.Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
             {
-                ToolName = "ffprobe", ExitCode = 2, Stderr = "probe-broken",
+                ToolName = "ffprobe",
+                ExitCode = 2,
+                Stderr = "probe-broken",
             });
             string probeErrorMessage = "";
-            try { await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath, default, probeFake); }
+            try { await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath, probeFake, default); }
             catch (InvalidOperationException ex) { probeErrorMessage = ex.Message; }
             bool probeErrorOk = probeErrorMessage.Contains("ffprobe 失败（退出码 2）", StringComparison.Ordinal)
                 && probeErrorMessage.Contains("probe-broken", StringComparison.Ordinal);
@@ -209,10 +214,12 @@ internal sealed class MediaVerification
             {
                 Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
                 {
-                    ToolName = "ffprobe", ExitCode = 0, Stdout = clipJson,
+                    ToolName = "ffprobe",
+                    ExitCode = 0,
+                    Stdout = clipJson,
                 }),
             };
-            var clipInfo = await ClipProbe.ProbeAsync(_tools.FfprobePath, videoPath, default, clipFake);
+            var clipInfo = await ClipProbe.ProbeAsync(_tools.FfprobePath, videoPath, clipFake, default);
             bool clipSuccess = clipFake.Calls.Count == 1
                 && clipFake.Calls[0].Args.Contains("-show_streams")
                 && clipInfo.Signature == "h264|high|1920|1080|yuv420p|24/1|1/12288|1:1|a|aac|lc|48000|2|stereo"
@@ -220,10 +227,12 @@ internal sealed class MediaVerification
                 && clipInfo.HasAudio && clipInfo.AudioChannels == 2;
             clipFake.Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
             {
-                ToolName = "ffprobe", ExitCode = 3, Stderr = "clip-probe-broken",
+                ToolName = "ffprobe",
+                ExitCode = 3,
+                Stderr = "clip-probe-broken",
             });
             string clipErrorMessage = "";
-            try { await ClipProbe.ProbeAsync(_tools.FfprobePath, videoPath, default, clipFake); }
+            try { await ClipProbe.ProbeAsync(_tools.FfprobePath, videoPath, clipFake, default); }
             catch (InvalidOperationException ex) { clipErrorMessage = ex.Message; }
             bool clipErrorOk = clipErrorMessage.Contains("ffprobe 失败（退出码 3）", StringComparison.Ordinal);
             report.Metrics["clip_signature"] = clipInfo.Signature;
@@ -258,10 +267,12 @@ internal sealed class MediaVerification
             {
                 Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
                 {
-                    ToolName = "ffprobe", ExitCode = 0, Stdout = "0.000000\n\n2.000000,\nN/A\n2.000000\n4.000000\n1.000000\n",
+                    ToolName = "ffprobe",
+                    ExitCode = 0,
+                    Stdout = "0.000000\n\n2.000000,\nN/A\n2.000000\n4.000000\n1.000000\n",
                 }),
             };
-            var keyframes = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, videoPath, default, keyFake);
+            var keyframes = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, videoPath, keyFake, default);
             bool keySuccess = keyFake.Calls.Count == 1
                 && keyFake.Calls[0].Args.Contains("-skip_frame")
                 && keyFake.Calls[0].Args.Contains("nokey")
@@ -270,9 +281,11 @@ internal sealed class MediaVerification
             var pureKeys = KeyframeService.Parse("0.5\n1.5\n1.5000001\n");
             keyFake.Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
             {
-                ToolName = "ffprobe", ExitCode = 1, Stderr = "keyframes-failed",
+                ToolName = "ffprobe",
+                ExitCode = 1,
+                Stderr = "keyframes-failed",
             });
-            var failedKeys = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, videoPath, default, keyFake);
+            var failedKeys = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, videoPath, keyFake, default);
             bool keyFailEmpty = failedKeys.Count == 0;
             bool keyOk = keySuccess && keyFailEmpty && pureKeys.Count == 2;
             report.AddCheck("KeyframeService 经 fake adapter 与纯解析", keyOk,
@@ -290,7 +303,10 @@ internal sealed class MediaVerification
                     File.WriteAllBytes(call.LastArg, new byte[2048]);
                     return Task.FromResult(new MediaProcessResult
                     {
-                        ToolName = "ffmpeg", ExitCode = 0, OutSeconds = 9.8, Speed = 1.6,
+                        ToolName = "ffmpeg",
+                        ExitCode = 0,
+                        OutSeconds = 9.8,
+                        Speed = 1.6,
                     });
                 },
             };
@@ -317,9 +333,9 @@ internal sealed class MediaVerification
             string proxyCached = await proxyService.EnsureProxyAsync(
                 videoPath, fpProxy, 480, 10, null, CancellationToken.None);
             bool proxyCacheOk = proxyCached == proxyOut && proxyFake.Calls.Count == callsBeforeCache;
-            report.Metrics["proxy_progress_fractions"] = string.Join(",", proxyProgress.Select(p => p.Fraction.ToString("0.00")));
+            report.Metrics["proxy_progress_fractions"] = string.Join(",", proxyProgress.Select(p => p.Fraction.ToString("0.00", CultureInfo.InvariantCulture)));
             report.AddCheck("ProxyService 经 fake adapter：命令、进度映射、原子提交与缓存命中", proxyArgsOk && proxyProgressOk && proxyCommittedOk && proxyCacheOk,
-                $"参数尾={string.Join(" ", proxyCall.Args.TakeLast(5))}，进度=[{string.Join(",", proxyProgress.Select(p => p.Fraction.ToString("0.00")))}]，提交={proxyCommittedOk}，缓存命中未再调用={proxyCacheOk}");
+                $"参数尾={string.Join(" ", proxyCall.Args.TakeLast(5))}，进度=[{string.Join(",", proxyProgress.Select(p => p.Fraction.ToString("0.00", CultureInfo.InvariantCulture)))}]，提交={proxyCommittedOk}，缓存命中未再调用={proxyCacheOk}");
 
             // ---------- 8. ProxyService 经 fake adapter：失败与取消清理 ----------
             string fpFail = "stproxyfail" + Guid.NewGuid().ToString("N");
@@ -329,7 +345,9 @@ internal sealed class MediaVerification
                 File.WriteAllBytes(call.LastArg, new byte[2048]);
                 return Task.FromResult(new MediaProcessResult
                 {
-                    ToolName = "ffmpeg", ExitCode = 7, Stderr = "proxy-broken-ERRTAIL",
+                    ToolName = "ffmpeg",
+                    ExitCode = 7,
+                    Stderr = "proxy-broken-ERRTAIL",
                 });
             };
             string proxyFailError = "";
@@ -369,7 +387,7 @@ internal sealed class MediaVerification
                 },
             };
             string stripOut = await ThumbnailService.EnsureStripAsync(
-                _tools.FfmpegPath, videoPath, fpThumb, 12.0, default, thumbFake);
+                _tools.FfmpegPath, videoPath, fpThumb, 12.0, thumbFake, default);
             cleanupThumbPaths.Add(stripOut);
             var thumbCall = thumbFake.Calls[0];
             bool thumbFilterOk = thumbCall.Args.Any(a => a.Contains("tile=10x1", StringComparison.Ordinal));
@@ -383,7 +401,7 @@ internal sealed class MediaVerification
                 && Directory.EnumerateFiles(AppPaths.ThumbsDir, fpThumb + "*").All(p => p == stripOut);
             int thumbCallsBefore = thumbFake.Calls.Count;
             string stripCached = await ThumbnailService.EnsureStripAsync(
-                _tools.FfmpegPath, videoPath, fpThumb, 12.0, default, thumbFake);
+                _tools.FfmpegPath, videoPath, fpThumb, 12.0, thumbFake, default);
             bool thumbCacheOk = stripCached == stripOut && thumbFake.Calls.Count == thumbCallsBefore;
             report.AddCheck("ThumbnailService 经 fake adapter：抽帧参数、原子提交与缓存命中", thumbArgsOk && thumbOutOk && thumbCacheOk,
                 $"参数含 tile=10x1={thumbFilterOk}，临时输出名={Path.GetFileName(thumbCall.LastArg)}，原子提交={thumbOutOk}，缓存命中未再调用={thumbCacheOk}");
@@ -399,7 +417,9 @@ internal sealed class MediaVerification
                     {
                         return Task.FromResult(new MediaProcessResult
                         {
-                            ToolName = "ffprobe", ExitCode = 0, Stdout = clipJson,
+                            ToolName = "ffprobe",
+                            ExitCode = 0,
+                            Stdout = clipJson,
                         });
                     }
                     onProgress?.Invoke(new MediaProgress { Fraction = 0.3, OutSeconds = 1.2, Speed = 2.0 });
@@ -414,7 +434,7 @@ internal sealed class MediaVerification
             };
             var mergeRes = await EditService.ExportSegmentsAsync(
                 _tools.FfmpegPath, _tools.FfprobePath, singleSeg, editOut,
-                new InlineProgress<EditProgress>(editProgress.Add), CancellationToken.None, editFake);
+                new InlineProgress<EditProgress>(editProgress.Add), editFake, CancellationToken.None);
             bool editCallsOk = editFake.Calls.Count == 2
                 && editFake.Calls[0].ExePath == _tools.FfmpegPath
                 && editFake.Calls[0].Args.Contains("-ss") && editFake.Calls[0].Args.Contains("2")
@@ -431,7 +451,7 @@ internal sealed class MediaVerification
                 && editProgress.Any(p => p.Phase == "裁剪" && p.Fraction > 0.85)
                 && Math.Abs(editProgress[^1].Fraction - 1.0) < 0.001;
             report.Metrics["edit_fake_calls"] = editFake.Calls.Count;
-            report.Metrics["edit_progress_fractions"] = string.Join(",", editProgress.Select(p => p.Fraction.ToString("0.00")));
+            report.Metrics["edit_progress_fractions"] = string.Join(",", editProgress.Select(p => p.Fraction.ToString("0.00", CultureInfo.InvariantCulture)));
             report.AddCheck("EditService 经 fake adapter：单段裁剪同时注入 ffmpeg 与 ffprobe", editCallsOk && editResultOk,
                 $"调用次数={editFake.Calls.Count}，裁剪尾参数={string.Join(" ", editFake.Calls[0].Args.TakeLast(6))}，模式={mergeRes.Mode}，无损={mergeRes.Lossless}，进度=[{string.Join(",", editProgress.Select(p => $"{p.Phase}:{p.Fraction:0.00}"))}]，输出={new FileInfo(editOut).Length} B");
 
@@ -526,7 +546,9 @@ internal sealed class MediaVerification
             {
                 Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
                 {
-                    ToolName = "ffmpeg", ExitCode = 1, Stderr = "simulated proxy failure",
+                    ToolName = "ffmpeg",
+                    ExitCode = 1,
+                    Stderr = "simulated proxy failure",
                 }),
             });
             var hostB = new FakeSourceHost();
