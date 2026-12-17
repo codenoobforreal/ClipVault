@@ -9,7 +9,7 @@
 // 严格档来源：src/ClipVault/ClipVault.csproj 的 AnalysisMode=Recommended +
 // TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
 // 依赖漏洞由 NuGetAudit（NuGetAuditMode=all）在还原/构建期报出，同样升级为错误。
-// 本脚本只做编排与汇总，不改任何文件。
+// 本脚本只做编排与汇总，不改仓库源码；并行批次的子进程输出按步骤缓冲后按序打印，任一步失败仍使 gate 非零退出。
 
 using System.Diagnostics;
 using System.Text;
@@ -55,41 +55,72 @@ foreach (var arg in args)
     }
 }
 
+// 生成门禁工作区：一次 MSBuild 调用同时构建 app 与两个测试工程，并让后续三个 format/test 进程复用产物。
+// 文件放在忽略的 .artifacts/gate/ 下，绝对项目路径与仓库位置无关。
+string gateWorkspace = Path.Combine(root, ".artifacts", "gate", "ClipVault.gate.slnx");
+string trimLockFile = Path.Combine(root, ".artifacts", "gate", "ClipVault.trim.lock.json");
+Directory.CreateDirectory(Path.GetDirectoryName(gateWorkspace)!);
+File.WriteAllText(gateWorkspace,
+    "<Solution>\n" +
+    $"  <Project Path=\"{System.Security.SecurityElement.Escape(csproj)}\" />\n" +
+    $"  <Project Path=\"{System.Security.SecurityElement.Escape(testProj)}\" />\n" +
+    $"  <Project Path=\"{System.Security.SecurityElement.Escape(headlessProj)}\" />\n" +
+    "</Solution>\n",
+    new UTF8Encoding(false));
+
+Task<(bool Ok, string Detail, string[] Lines)>[]? formatTasks = null;
+Task<(bool Ok, string Detail, string[] Lines)>[]? testTasks = null;
+Task<string>? auditTask = null;
+string? auditOutput = null;
+
 var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
 {
     ("规则", () => RunStep("dotnet", root, ["run", Path.Combine(root, "scripts", "check-repeated-mistakes.cs")])),
-    ("构建", () => RunStep("dotnet", root, ["build", csproj, "-c", "Debug", "-v", "minimal"])),
+    ("构建", () =>
+    {
+        var buildResult = RunStep("dotnet", root, ["build", gateWorkspace, "-c", "Debug", "-v", "minimal"]);
+        if (tier == "full") StartAudit();
+        return buildResult;
+    }),
     // 格式放进 fast 档：格式问题在改动当场暴露，比拖到提交时便宜。
-    ("格式", () => RunStep("dotnet", root,
-        ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
-        "运行 dotnet format src/ClipVault/ClipVault.csproj whitespace 修复后重跑")),
-    ("格式（单元测试）", () => RunStep("dotnet", root,
-        ["format", testProj, "--verify-no-changes", "--verbosity", "minimal"],
-        "运行 dotnet format tests/ClipVault.Tests/ClipVault.Tests.csproj whitespace 修复后重跑")),
-    ("格式（界面测试）", () => RunStep("dotnet", root,
-        ["format", headlessProj, "--verify-no-changes", "--verbosity", "minimal"],
-        "运行 dotnet format tests/ClipVault.HeadlessTests/ClipVault.HeadlessTests.csproj whitespace 修复后重跑")),
+    // 三个工程互不写文件，并行跑；步骤行仍按工程分别汇报，任一违规仍使对应步骤失败。
+    ("格式", () => FormatStep(0)),
+    ("格式（单元测试）", () => FormatStep(1)),
+    ("格式（界面测试）", () => FormatStep(2)),
 };
 if (tier == "full")
 {
     // 打包用 PublishTrimmed=true；构建期开裁剪分析，让 IL2xxx 在 gate 阶段就以错误暴露，
     // 而不是等到 pack 才发现（Avalonia + 裁剪对反射路径最敏感）。
-    steps.Add(("裁剪分析", () => RunStep("dotnet", root,
-        ["build", csproj, "-c", "Debug", "-p:EnableTrimAnalyzer=true", "-v", "minimal"])));
-    steps.Add(("单元测试（纯逻辑 + 无窗口流程）", () => RunStep("dotnet", root,
-        ["test", testProj, "-c", "Debug", "-v", "minimal"])));
-    steps.Add(("界面测试（Headless）", () => RunStep("dotnet", root,
-        ["test", headlessProj, "-c", "Debug", "-v", "minimal"])));
+    // EnableTrimAnalyzer 的隐式 ILLink.Tasks 会被 restore 写进锁定文件；本次构建使用独立锁文件副本，
+    // 保证真实裁剪分析运行且不改写仓库里已入库的 packages.lock.json。
+    steps.Add(("裁剪分析", () =>
+    {
+        if (File.Exists(lockFile))
+        {
+            File.Copy(lockFile, trimLockFile, overwrite: true);
+        }
+        return RunStep("dotnet", root,
+            ["build", csproj, "-c", "Debug", "-p:EnableTrimAnalyzer=true",
+             $"-p:NuGetLockFilePath={trimLockFile}", "-v", "minimal"]);
+    }));
+    steps.Add(("单元测试（纯逻辑 + 无窗口流程）", () => TestStep(0)));
+    steps.Add(("界面测试（Headless）", () => TestStep(1)));
     // 端到端冒烟只收高风险 + 低成本场景：default 守播放/快捷键/代理切换，eof 守片尾状态竞争，proxy-failure 守失败回退；
     // library/m2/m3/m4/m5 的窗口壳流程依赖外部进程且耗时较长，逻辑已由 dotnet test 覆盖，留到发布前全量验证。
+    // 冒烟按串行独占运行，且开始前确认后台审计已落地，避免 CPU/网络负载污染真实播放与性能断言。
     foreach (var scenario in smokeScenarios)
     {
         string label = "gate-smoke-" + scenario;
-        steps.Add(($"端到端冒烟（{scenario}）", () => RunStep("dotnet", root,
-            ["run", controlHelper, "--", "selftest", "--video", SmokeVideo,
-             "--name", label, "--scenario", scenario, "--target", "dev",
-             "--root", ".artifacts/verify-clipvault/roots/" + label],
-            SmokeFixHint)));
+        steps.Add(($"端到端冒烟（{scenario}）", () =>
+        {
+            if (scenario == smokeScenarios[0]) EnsureAuditSettled();
+            return RunStep("dotnet", root,
+                ["run", controlHelper, "--", "selftest", "--video", SmokeVideo,
+                 "--name", label, "--scenario", scenario, "--target", "dev",
+                 "--root", ".artifacts/verify-clipvault/roots/" + label],
+                SmokeFixHint);
+        }));
     }
     steps.Add(("依赖审计", AuditDependencies));
     steps.Add(("锁文件", LockFileStep));
@@ -209,8 +240,7 @@ return allOk ? 0 : 1;
 {
     // 真正的门禁在构建期（NuGetAuditMode=all + TreatWarningsAsErrors），这里只把清单打给人看；
     // 输出语言随系统变化，所以不解析文本、不据此判失败，失败仍由构建步骤兜底。
-    string output = RunCapture("dotnet", root,
-        ["list", csproj, "package", "--vulnerable", "--include-transitive", "--no-restore"]);
+    string output = EnsureAuditSettled();
     string[] lines = output.Replace("\r\n", "\n").Split('\n')
         .Where(l => l.Trim().Length > 0)
         .TakeLast(4)
@@ -220,6 +250,105 @@ return allOk ? 0 : 1;
         Console.WriteLine("    " + line.Trim());
     }
     return (true, lines.Length > 0 ? "" : "（无输出）");
+}
+
+void StartAudit()
+{
+    auditTask ??= Task.Run(() => RunCapture("dotnet", root,
+        ["list", csproj, "package", "--vulnerable", "--include-transitive", "--no-restore"]));
+}
+
+string EnsureAuditSettled()
+{
+    if (auditOutput is not null) return auditOutput;
+    if (auditTask is null) return "";
+    auditOutput = auditTask.GetAwaiter().GetResult();
+    return auditOutput;
+}
+
+(bool Ok, string Detail) FormatStep(int index)
+{
+    formatTasks ??=
+    [
+        Task.Run(() => RunCaptured("dotnet", root,
+            ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
+            "运行 dotnet format src/ClipVault/ClipVault.csproj whitespace 修复后重跑")),
+        Task.Run(() => RunCaptured("dotnet", root,
+            ["format", testProj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
+            "运行 dotnet format tests/ClipVault.Tests/ClipVault.Tests.csproj whitespace 修复后重跑")),
+        Task.Run(() => RunCaptured("dotnet", root,
+            ["format", headlessProj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
+            "运行 dotnet format tests/ClipVault.HeadlessTests/ClipVault.HeadlessTests.csproj whitespace 修复后重跑")),
+    ];
+    var res = formatTasks[index].GetAwaiter().GetResult();
+    PrintCaptured(res.Lines);
+    return (res.Ok, res.Detail);
+}
+
+(bool Ok, string Detail) TestStep(int index)
+{
+    testTasks ??=
+    [
+        Task.Run(() => RunCaptured("dotnet", root,
+            ["test", testProj, "-c", "Debug", "--no-build", "--no-restore", "-v", "minimal"])),
+        Task.Run(() => RunCaptured("dotnet", root,
+            ["test", headlessProj, "-c", "Debug", "--no-build", "--no-restore", "-v", "minimal"])),
+    ];
+    var res = testTasks[index].GetAwaiter().GetResult();
+    PrintCaptured(res.Lines);
+    return (res.Ok, res.Detail);
+}
+
+static void PrintCaptured(string[] lines)
+{
+    foreach (var line in lines)
+    {
+        Console.WriteLine("    " + line);
+    }
+}
+
+(bool Ok, string Detail, string[] Lines) RunCaptured(string exe, string workdir, string[] stepArgs, string fixHint = "")
+{
+    var psi = new ProcessStartInfo(exe)
+    {
+        WorkingDirectory = workdir,
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
+    };
+    foreach (var a in stepArgs)
+    {
+        psi.ArgumentList.Add(a);
+    }
+    using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"无法启动 {exe}");
+    var outTask = proc.StandardOutput.ReadToEndAsync();
+    var errTask = proc.StandardError.ReadToEndAsync();
+    proc.WaitForExit();
+    string stdout = outTask.GetAwaiter().GetResult();
+    string stderr = errTask.GetAwaiter().GetResult();
+    string combined = stdout;
+    if (stderr.Length > 0)
+    {
+        if (combined.Length > 0 && !combined.EndsWith('\n')) combined += "\n";
+        combined += stderr;
+    }
+    string[] lines = combined.Replace("\r\n", "\n").Split('\n');
+    if (lines.Length > 0 && lines[^1].Length == 0) lines = lines[..^1];
+
+    var diagnostics = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var line in lines)
+    {
+        if (line.Contains(": error ", StringComparison.Ordinal) || line.Contains(": warning ", StringComparison.Ordinal))
+            diagnostics.Add(line.Trim());
+    }
+    int errors = diagnostics.Count(d => d.Contains(": error ", StringComparison.Ordinal));
+    int warnings = diagnostics.Count - errors;
+    string counts = diagnostics.Count == 0 ? "无诊断" : $"去重后 {errors} 错误 / {warnings} 警告";
+    if (proc.ExitCode == 0) return (true, counts, lines);
+    string detail = $"exit {proc.ExitCode}（{counts}）";
+    return (false, fixHint.Length > 0 ? detail + "；" + fixHint : detail, lines);
 }
 
 (bool Ok, string Detail) LockFileStep()
