@@ -4,3 +4,6 @@
 
 scripts/*.cs text eol=lf
 .agents/**/*.cs text eol=lf
+
+# git hook 由 git 自带的 sh 执行（首行 shebang），CRLF 会让它报 "bad interpreter"
+.githooks/* text eol=lf

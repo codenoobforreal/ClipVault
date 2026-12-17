@@ -1,0 +1,8 @@
+#!/bin/sh
+# 提交信息门禁：中文主题 + 未翻译的 Conventional Commits 前缀（防复发规则 5）。
+#
+# $1 是 git 传进来的消息文件（.git/COMMIT_EDITMSG）。判定器与门禁扫历史时用的是同一份，
+# 所以这里只做转发：规则 5 只有一个实现。
+#
+# 断网可用：只依赖 .NET SDK。
+exec dotnet run scripts/check-repeated-mistakes.cs -- --commit-msg "$1"

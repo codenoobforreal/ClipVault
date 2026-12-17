@@ -13,7 +13,9 @@
 //   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 version strings in
 //      scripts/. scripts/pack.cs derives them from the csproj and obj/project.assets.json.
 //   5. Commit subjects on the current branch are Chinese; Conventional Commits prefixes stay
-//      untranslated. Scans the last 20 subjects of HEAD.
+//      untranslated. Scans the last 20 subjects of HEAD. `--commit-msg <file>` applies the same
+//      check to one message file, so .githooks/commit-msg rejects a bad subject before it lands
+//      instead of leaving it for the next scan.
 //   6. Hex color literals live only in Theme/Tokens.axaml. Views reference alias tokens
 //      ({StaticResource}/{DynamicResource}); C# custom-drawn controls resolve via
 //      Application.Current.TryGetResource — no second palette in code.
@@ -32,6 +34,8 @@
 //      repo's only guaranteed toolchain is the .NET SDK. A .py/.sh/.ps1 script silently adds a
 //      Python / Git Bash / PowerShell prerequisite that a fresh machine usually does not have
 //      (checked on the working tree; historical trees keep the scripts they shipped with).
+//      .githooks/ is scanned too: the extensionless hook shim stays legal because it only
+//      forwards to a .cs script, while a .sh/.ps1 "helper" next to it is flagged.
 //  11. The strict build gate cannot be quietly weakened: ClipVault.csproj must keep
 //      AnalysisMode=Recommended|All and TreatWarningsAsErrors=true, the repo root must keep
 //      .editorconfig, and neither may neutralise analyzer rules (NoWarn with CA/IDE ids, or
@@ -54,10 +58,22 @@
 //      (`selftest: PASS checks=N/M`); a number copied into prose silently goes stale the first
 //      time a scenario gains or loses a check, and nobody notices because nothing fails.
 //      (rules 13-15 are checked on the working tree)
+//  16. core.hooksPath points at .githooks. A fresh clone that never ran
+//      `git config core.hooksPath .githooks` has no hooks at all, and git says nothing about it,
+//      so "the rules run on every commit" quietly becomes false.
+//  17. .git/config holds no credentials (http.*.extraheader, *-access-token, GitHub token
+//      prefixes, or a URL with userinfo). A token parked in local config is a plaintext secret
+//      that travels with every copy of the working directory and is invisible in review.
+//      Transport goes over the SSH deploy key; short-lived tokens are passed per-invocation
+//      via -c overrides, never persisted.
+//  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12). The GitHub App key stays
+//      in ~/.ssh/; a committed key is a permanent leak that rewriting history does not undo.
+//      (rules 16-18 are checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
 //   dotnet run scripts/check-repeated-mistakes.cs -- --ref <git-ref>  # historical tree (proof of regression)
+//   dotnet run scripts/check-repeated-mistakes.cs -- --commit-msg <file>  # one commit message (git hook)
 
 using System.Diagnostics;
 using System.Text;
@@ -75,12 +91,14 @@ const int CommitCount = 20;
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
 string? gitRef = null;
+string? commitMsgPath = null;
 for (int i = 0; i < args.Length; i++)
 {
     if (args[i] is "-h" or "--help")
     {
         Console.WriteLine("Repeated-mistake guard rails; the numbered rule list is the header comment of scripts/check-repeated-mistakes.cs.");
-        Console.WriteLine("  --ref <git-ref>  scan that commit's tree instead of the working tree");
+        Console.WriteLine("  --ref <git-ref>        scan that commit's tree instead of the working tree");
+        Console.WriteLine("  --commit-msg <file>    check one commit message file (used by .githooks/commit-msg)");
         return 0;
     }
     if (args[i] == "--ref")
@@ -93,8 +111,32 @@ for (int i = 0; i < args.Length; i++)
         gitRef = args[++i];
         continue;
     }
+    if (args[i] == "--commit-msg")
+    {
+        if (i + 1 >= args.Length)
+        {
+            Console.Error.WriteLine("--commit-msg needs the path git passed to the hook (e.g. .git/COMMIT_EDITMSG)");
+            return 2;
+        }
+        commitMsgPath = args[++i];
+        continue;
+    }
     Console.Error.WriteLine($"unknown argument '{args[i]}' (try --help)");
     return 2;
+}
+
+// 提交信息校验不需要工作区，先于仓库根目录解析执行：hook 里越早失败越省时间。
+if (commitMsgPath is not null)
+{
+    string subject = ReadCommitSubject(commitMsgPath);
+    string? problem = CommitSubjectProblem(subject);
+    if (problem is not null)
+    {
+        Console.WriteLine($"FAIL [commit-msg] {problem}");
+        return 1;
+    }
+    Console.WriteLine($"PASS [commit-msg] 中文主题 + 未翻译的 Conventional 前缀：'{subject}'");
+    return 0;
 }
 
 var errors = new List<string>();
@@ -126,6 +168,9 @@ try
         errors.AddRange(CheckScriptReferences(root));
         errors.AddRange(CheckProbeLeftovers(root));
         errors.AddRange(CheckCheckCounts(root));
+        errors.AddRange(CheckHooksPath(root));
+        errors.AddRange(CheckGitConfigCredentials(root));
+        errors.AddRange(CheckPrivateKeys(root));
     }
 }
 catch (Exception ex)
@@ -148,7 +193,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, and ffmpeg-runtime rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, and private-key rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -245,25 +290,61 @@ static List<string> CheckVersions(string root, string? gitRef)
 static List<string> CheckCommits(string root)
 {
     var errors = new List<string>();
-    var conventionalPrefixRe = new Regex("^(?:merge: )?[a-z]+(?:\\([a-z0-9._-]+\\))?: ");
-    var cjkRe = new Regex(@"[\u4e00-\u9fff]");
+    // PR 上 actions/checkout 检出的是 refs/pull/<n>/merge，HEAD 是 GitHub 生成的合成合并提交
+    // （主题形如 "Merge <sha> into <sha>"，英文且不可改写）。它不是人写的提交，跳过。
+    var syntheticMergeRe = new Regex("^Merge [0-9a-f]{40} into [0-9a-f]{40}$");
     var subjects = RunGit(root, ["log", $"-{CommitCount}", "--format=%s"]);
     foreach (var subject in SplitLines(subjects))
     {
-        if (subject.Length == 0)
+        if (subject.Length == 0 || syntheticMergeRe.IsMatch(subject))
         {
             continue;
         }
-        var core = conventionalPrefixRe.Replace(subject, "");
-        if (cjkRe.IsMatch(core))
+        if (CommitSubjectProblem(subject) is not null)
         {
-            continue;
+            errors.Add($"commit subject is not Chinese: '{subject}'; rewrite with " +
+                       "git commit --amend / rebase keeping the Conventional Commits prefix, and " +
+                       "export a bundle backup before rewriting history");
         }
-        errors.Add($"commit subject is not Chinese: '{subject}'; rewrite with " +
-                   "git commit --amend / rebase keeping the Conventional Commits prefix, and " +
-                   "export a bundle backup before rewriting history");
     }
     return errors;
+}
+
+// 规则 5 的唯一判定器：历史扫描（CheckCommits）与 .githooks/commit-msg 共用，
+// 避免 hook 和门禁各写一份正则后慢慢漂移。
+static string? CommitSubjectProblem(string subject)
+{
+    var conventionalPrefixRe = new Regex("^(?:merge: )?[a-z]+(?:\\([a-z0-9._-]+\\))?: ");
+    var cjkRe = new Regex(@"[\u4e00-\u9fff]");
+    if (subject.Length == 0)
+    {
+        return "提交信息为空；写 <type>(<scope>): <中文主题>（前缀与 scope 不翻译）";
+    }
+    if (cjkRe.IsMatch(conventionalPrefixRe.Replace(subject, "")))
+    {
+        return null;
+    }
+    return $"提交主题不是中文：'{subject}'；保留 Conventional Commits 前缀与 scope 原文，只把前缀之后的主题写成中文，" +
+           "例如 `fix(playback): 片尾状态不再卡在重播`";
+}
+
+// git 把提交信息写在 .git/COMMIT_EDITMSG：首行是主题，'#' 开头是注释。
+static string ReadCommitSubject(string path)
+{
+    if (!File.Exists(path))
+    {
+        return "";
+    }
+    foreach (var line in File.ReadAllLines(path))
+    {
+        var trimmed = line.Trim();
+        if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+        {
+            continue;
+        }
+        return trimmed;
+    }
+    return "";
 }
 
 // --------------------------------------------------------------------------- rule 6
@@ -406,7 +487,7 @@ static List<string> CheckScriptLanguage(string root)
 {
     var errors = new List<string>();
     string[] foreign = [".py", ".sh", ".ps1", ".bat", ".cmd"];
-    foreach (var dir in new[] { "scripts", ".agents" })
+    foreach (var dir in new[] { "scripts", ".agents", ".githooks" })
     {
         var baseDir = Path.Combine(root, dir);
         if (!Directory.Exists(baseDir))
@@ -861,3 +942,70 @@ static string RunGit(string root, string[] gitArgs, bool throwOnError = true)
     }
     return stdout;
 }
+
+// --------------------------------------------------------------------------- rule 16
+
+static List<string> CheckHooksPath(string root)
+{
+    var errors = new List<string>();
+    if (!Directory.Exists(Path.Combine(root, ".githooks")))
+    {
+        return errors;
+    }
+    string configured = RunGit(root, ["config", "--get", "core.hooksPath"], throwOnError: false).Trim();
+    if (configured.Replace('\\', '/').TrimEnd('/') == ".githooks")
+    {
+        return errors;
+    }
+    errors.Add($"core.hooksPath 未指向 .githooks（当前：{(configured.Length == 0 ? "未设置" : $"'{configured}'")}）；" +
+               "运行 git config core.hooksPath .githooks —— 否则 hook 静默不生效，" +
+               "提交前的规则检查与中文提交主题校验等于不存在");
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 17
+
+static List<string> CheckGitConfigCredentials(string root)
+{
+    var errors = new List<string>();
+    string[] tokenPrefixes = ["x-access-token", "github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+    var userInfoRe = new Regex(@"[a-z][a-z0-9+.-]*://[^/\s@]+:[^/\s@]+@");
+    // 只报键名，不回显值：一旦把值打出来，凭据就跟着进了终端日志与会话记录。
+    foreach (var line in SplitLines(RunGit(root, ["config", "--local", "--list"], throwOnError: false)))
+    {
+        int eq = line.IndexOf('=', StringComparison.Ordinal);
+        string key = eq < 0 ? line : line[..eq];
+        string value = eq < 0 ? "" : line[(eq + 1)..];
+        bool carriesSecret =
+            (key.StartsWith("http.", StringComparison.OrdinalIgnoreCase) &&
+             key.EndsWith(".extraheader", StringComparison.OrdinalIgnoreCase)) ||
+            tokenPrefixes.Any(p => value.Contains(p, StringComparison.OrdinalIgnoreCase)) ||
+            userInfoRe.IsMatch(value);
+        if (carriesSecret)
+        {
+            errors.Add($"{key}: .git/config 里不许放凭据（明文 token 会随工作区被复制，且审查时看不见）；" +
+                       "推送走 SSH deploy key，临时凭据用 git -c 在单次命令里传入、不落盘");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 18
+
+static List<string> CheckPrivateKeys(string root)
+{
+    var errors = new List<string>();
+    string[] keyExtensions = [".pem", ".key", ".pfx", ".p12"];
+    // 只看被跟踪的文件：未跟踪的私钥不会进仓库，也就不会泄露。
+    foreach (var rel in SplitLines(RunGit(root, ["ls-files"], throwOnError: false)))
+    {
+        if (rel.Length == 0 || !keyExtensions.Contains(Path.GetExtension(rel).ToLowerInvariant()))
+        {
+            continue;
+        }
+        errors.Add($"{rel}: 私钥/证书文件不入库；私钥只放在仓库外（如 ~/.ssh/）。" +
+                   "已提交的密钥会被永久留在历史里，改写历史也清不干净");
+    }
+    return errors;
+}
+

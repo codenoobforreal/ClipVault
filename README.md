@@ -103,6 +103,8 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 提交或打包前改用 `-- --full`。它在上面三步之外追加：裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、单元测试、依赖漏洞审计、`packages.lock.json` 锁文件检查、性能阈值（冷启动中位数与工作集，需要桌面会话）。
 
+`.githooks/` 里有两个 hook：`pre-commit` 跑防复发规则（秒级，只做静态检查），`commit-msg` 校验中文提交主题。克隆后启用一次：`git config core.hooksPath .githooks`。质量关口全部在本地：合并进 `main` 前跑 `-- --fast`，提交或打包前跑 `-- --full`，绿了才合。远端只做 `main` 的备份推送（SSH deploy key），连不上就第二天再试；GitHub 上没有任何自动化，断网不影响开发、合并与发布。
+
 单元测试在 `tests/ClipVault.Tests/`，用 MSTest 4，覆盖纯逻辑：ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件。测试工程与主工程同一严格档。端到端行为仍由下面的 `--selftest` 场景证明。
 
 `.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：
@@ -166,6 +168,7 @@ ClipVault/
 | `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |
+| `docs/releases/` | 版本发布说明（`vX.Y.Z.md`），随本地发布流程创建 |
 | `.agents/skills/verify-clipvault/` | 项目验证技能与特性地图 |
 | `runtime/libmpv/` | libmpv 放置说明 |
 

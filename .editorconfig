@@ -26,3 +26,7 @@ end_of_line = lf
 
 [.agents/**.cs]
 end_of_line = lf
+
+# git hook 由 git 自带的 sh 执行，行尾必须是 LF（见 .gitattributes）
+[.githooks/**]
+end_of_line = lf
