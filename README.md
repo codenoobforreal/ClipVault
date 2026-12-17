@@ -97,6 +97,13 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    dist/ClipVault/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-packaged.json
    ```
 
+7. 生成用户视角 zip 包（可选，供普通用户走完整"下载 → 解压 → 运行"链路）。`scripts/pack-zip.cs` 复用 `pack.cs` 的绿色目录，压缩为 `dist/ClipVault-v<版本>.zip`，zip 内顶层是 `ClipVault/` 目录，解压即用。版本取 `git describe --tags --always --dirty`（如 `v0.1.2-10-g1a698cc`），以 git tag 为准而非 csproj 的 `<Version>`；未提交改动会带 `-dirty` 后缀。仅当版本变动或旧包失效时才重新构建压缩，否则秒级跳过；每次成功后清理旧包，`dist/` 下始终只有一个 zip。反馈问题时报 zip 文件名里的版本号即可定位到具体 commit。
+
+   ```bash
+   dotnet run scripts/pack-zip.cs
+   # 产物：dist/ClipVault-v<版本>.zip（唯一一个，随版本更新）
+   ```
+
 ## 验证脚本
 
 静态门禁只有一条命令：`dotnet run scripts/gate.cs -- --fast`。它跑防复发规则、严格构建（`AnalysisMode=Recommended`，警告即错误）和三个工程的 `dotnet format --verify-no-changes`。

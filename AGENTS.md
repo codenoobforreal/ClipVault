@@ -18,6 +18,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证的命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（`.githooks/pre-commit` 自动跑；改动前也可手动跑）。
 - 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
+- 用户视角 zip 包：`dotnet run scripts/pack-zip.cs` → `dist/ClipVault-v<版本>.zip`（复用绿色目录，压缩为单个 zip，版本取 `git describe --tags --always --dirty`，仅版本变动或旧包失效时重建，成功后清理旧包只留最新一个）。供体验者走完整"下载 → 解压 → 运行"链路，反馈问题时报 zip 文件名里的版本号即可定位 commit。
 - 运行时二进制获取：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
 - 进度报告：有人问「进行到哪里了」或「怎么停了」时，先给出进度证据，再给下一步。进度证据取自 `gate` 的步号（如 `(4/8) 裁剪分析 PASS`）或 selftest 的 `N/M` 与 `.artifacts` 证据路径。然后列出已完成、未完成、下一步。不要只回一句「继续」。
 
@@ -46,10 +47,11 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 1. `dotnet run scripts/gate.cs -- --full` 全绿（唯一权威档位）。
 2. `dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
-3. 写发布说明 `docs/releases/vX.Y.Z.md`：版本号、变更摘要、构建与校验方式。
-4. 提交发布说明，打本地 tag：`git tag -a vX.Y.Z -m "vX.Y.Z"`。
-5. 备份推送：`git push origin main` 与 `git push origin vX.Y.Z`。
-6. 清理冗余：删除 `dist/` 下旧版本产物与 `.artifacts/` 临时文件。
+3. `dotnet run scripts/pack-zip.cs` → `dist/ClipVault-v<版本>.zip`（用户视角发布包；版本取 `git describe --tags --always --dirty`，带 commit 短码便于定位问题，只留最新一个）。
+4. 写发布说明 `docs/releases/vX.Y.Z.md`：版本号、变更摘要、构建与校验方式。
+5. 提交发布说明，打本地 tag：`git tag -a vX.Y.Z -m "vX.Y.Z"`。
+6. 备份推送：`git push origin main` 与 `git push origin vX.Y.Z`。
+7. 清理冗余：删除 `dist/` 下旧版本产物与 `.artifacts/` 临时文件（zip 只保留最新的一个）。
 
 ## Agent skills
 
