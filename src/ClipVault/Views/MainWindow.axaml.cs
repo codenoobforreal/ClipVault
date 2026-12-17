@@ -75,6 +75,8 @@ public partial class MainWindow : Window
     private string? _selfTestM2Video;
     private string? _selfTestM3Video;
     private string? _selfTestM4Video;
+    private string? _selfTestM5Video;
+    private int _selfTestM5Count = 1000;
     private string? _selfTestReportPath;
     private bool _selfTestProxyFailure;
     private int _selfTestProxyHeight = 720;
@@ -188,6 +190,21 @@ public partial class MainWindow : Window
                 _selfTestM4Video = a["--selftest-m4=".Length..];
                 continue;
             }
+            if (a == "--selftest-m5" && i + 1 < args.Length)
+            {
+                _selfTestM5Video = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-m5=", StringComparison.Ordinal))
+            {
+                _selfTestM5Video = a["--selftest-m5=".Length..];
+                continue;
+            }
+            if (a == "--selftest-m5-count" && i + 1 < args.Length && int.TryParse(args[++i], out var m5Count))
+            {
+                _selfTestM5Count = m5Count;
+                continue;
+            }
             if (a == "--selftest-proxy-height" && i + 1 < args.Length && int.TryParse(args[++i], out var proxyHeight))
             {
                 _selfTestProxyHeight = proxyHeight is 480 or 720 or 1080 ? proxyHeight : 720;
@@ -220,7 +237,12 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_selfTestM4Video != null)
+        if (_selfTestM5Video != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m5-report.json");
+            _ = RunM5SelfTestAsync(_selfTestM5Video, reportPath);
+        }
+        else if (_selfTestM4Video != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m4-report.json");
             _ = RunM4SelfTestAsync(_selfTestM4Video, reportPath);

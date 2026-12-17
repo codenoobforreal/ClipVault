@@ -1,7 +1,7 @@
 # ClipVault 项目方案
 
 > 记录时间：2026-12-15
-> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建与 M4 剪辑台已完成，结果见 `docs/m0-report.md`、`docs/m1-report.md`、`docs/m2-report.md`、`docs/m3-report.md`、`docs/m4-report.md`。下一步进入 M5。
+> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端（绿色打包、大批量导入压测）已完成，结果见 `docs/m0-report.md`–`docs/m5-report.md`。macOS 构建（M5 剩余部分）暂缓。
 
 ---
 
@@ -187,7 +187,7 @@ ClipVault/
 | **M2（已完成）** | 多条件搜索筛选（演员/导演/类别/编号/时长等）+ 文件追踪与重定位 |
 | **M3（已完成）** | `.mblib` 导出 / 导入重建媒体库 |
 | **M4（已完成）** | 剪辑台：内嵌播放器 + 代理预览（720p 可选）+ 关键帧时间轴缩略图条 + 无损裁剪/合并（参数不一致自动重编码合并）+ 系统播放器兜底 |
-| M5 | 绿色目录打包（含 ffmpeg、libmpv）、macOS 构建、大批量导入性能压测 |
+| **M5（Windows 部分已完成）** | 绿色目录打包（含 ffmpeg、libmpv、版本清单与打包校验）、大批量导入性能压测、单事务批量入库。macOS 构建暂缓 |
 
 ---
 
@@ -222,8 +222,8 @@ M0 已验证以下风险，结果见 `docs/m0-report.md`：
 
 - libmpv 版本固定与 LGPL 或 GPL 许可合规。libmpv 默认 GPLv2+，闭源分发需要 LGPL 构建。
 - 混合 DPI 多屏和 125%、150% 缩放未验证。
-- macOS 适配：VideoToolbox 硬解、`NSView` 嵌入、签名与公证。
-- M1 到 M5 的媒体库、搜索、备份导入、无损剪辑和批量导入压测。
+- macOS 适配：VideoToolbox 硬解、`NSView` 嵌入、签名与公证（暂缓）。
+- 正式分发前固定 libmpv 官方构建并确认 LGPL/GPL 合规；混合 DPI、跨机迁移与真实上千大文件 FFprobe 批量导入未实测。
 
 ---
 

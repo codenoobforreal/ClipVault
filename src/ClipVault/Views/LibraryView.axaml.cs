@@ -399,50 +399,98 @@ public partial class LibraryView : UserControl
         long? lastId = null;
         try
         {
-            foreach (var raw in paths)
+            var input = paths.ToList();
+            var validPaths = new List<string>();
+            foreach (var raw in input)
             {
-                var path = raw;
                 try
                 {
-                    path = Path.GetFullPath(path);
-                    if (!File.Exists(path))
-                    {
-                        errors.Add($"{Path.GetFileName(path)}：文件不存在");
-                        continue;
-                    }
-                    _vm.StatusText = $"正在入库：{Path.GetFileName(path)}…";
-                    MediaInfo? info = null;
-                    var ffprobe = AppServices.Tools.FfprobePath;
+                    var path = Path.GetFullPath(raw);
+                    if (!File.Exists(path)) errors.Add($"{Path.GetFileName(path)}：文件不存在");
+                    else validPaths.Add(path);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{Path.GetFileName(raw)}：{ex.Message}");
+                }
+            }
+            if (validPaths.Count == 0)
+            {
+                Reload(null);
+                _vm.StatusText = "入库完成：新建 0 条，已存在 0 条；" + string.Join("；", errors);
+                return results;
+            }
+
+            _vm.StatusText = $"正在入库：并行探测 {validPaths.Count} 个文件…";
+            var probes = new MediaInfo?[validPaths.Count];
+            var fingerprints = new string[validPaths.Count];
+            var perFileErrors = new string?[validPaths.Count];
+            var ffprobe = AppServices.Tools.FfprobePath;
+            using var gate = new SemaphoreSlim(4);
+            var probeTasks = validPaths.Select(async (path, index) =>
+            {
+                await gate.WaitAsync();
+                try
+                {
                     if (ffprobe.Length > 0)
                     {
                         try
                         {
-                            info = await MediaProbe.ProbeAsync(ffprobe, path);
+                            probes[index] = await MediaProbe.ProbeAsync(ffprobe, path);
                         }
                         catch (Exception ex)
                         {
                             DiagLog.Write($"library probe failed: {path}: {ex.Message}");
-                            errors.Add($"{Path.GetFileName(path)}：探测失败 {ex.Message}");
+                            perFileErrors[index] = $"{Path.GetFileName(path)}：探测失败 {ex.Message}";
                         }
                     }
                     else
                     {
-                        errors.Add($"{Path.GetFileName(path)}：未找到 ffprobe.exe，技术参数未回填");
+                        perFileErrors[index] = $"{Path.GetFileName(path)}：未找到 ffprobe.exe，技术参数未回填";
                     }
-
-                    var fp = await Task.Run(() => Fingerprint.ComputeQuick(path));
-                    var result = await Task.Run(() => store.Ingest(path, info, fp));
-                    results.Add(result);
-                    lastId = result.EntryId;
-                    if (result.Created) created++; else existing++;
-                    DiagLog.Write($"ingest {(result.Created ? "created" : "existing")}: id={result.EntryId} path={path}");
+                    fingerprints[index] = await Task.Run(() => Fingerprint.ComputeQuick(path));
                 }
                 catch (Exception ex)
                 {
-                    DiagLog.Write($"ingest failed: {path}: {ex}");
-                    errors.Add($"{Path.GetFileName(path)}：{ex.Message}");
+                    DiagLog.Write($"ingest prepare failed: {path}: {ex}");
+                    perFileErrors[index] = $"{Path.GetFileName(path)}：{ex.Message}";
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }).ToList();
+            await Task.WhenAll(probeTasks);
+
+            var candidates = new List<IngestBatchItem>();
+            for (int i = 0; i < validPaths.Count; i++)
+            {
+                if (perFileErrors[i] != null) errors.Add(perFileErrors[i]!);
+                if (string.IsNullOrEmpty(fingerprints[i])) continue;
+                candidates.Add(new IngestBatchItem
+                {
+                    Path = validPaths[i],
+                    Info = probes[i],
+                    Fingerprint = fingerprints[i],
+                });
+            }
+
+            if (candidates.Count > 0)
+            {
+                _vm.StatusText = $"正在写入媒体库：{candidates.Count} 条…";
+                results = await Task.Run(() => store.IngestBatch(candidates));
+                foreach (var result in results)
+                {
+                    lastId = result.EntryId;
+                    if (result.Created) created++; else existing++;
+                    DiagLog.Write($"ingest {(result.Created ? "created" : "existing")}: id={result.EntryId} path={result.Entry.FilePath}");
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("ingest batch failed: " + ex);
+            errors.Add(ex.Message);
         }
         finally
         {

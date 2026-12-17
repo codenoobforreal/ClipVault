@@ -1,6 +1,6 @@
 # ClipVault
 
-Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .NET 10、Avalonia 11、libmpv、FFmpeg CLI 和 SQLite。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建与 M4 剪辑台（关键帧时间轴 + 无损裁剪/合并 + 代理预览 + 系统播放器兜底）。应用以绿色目录分发，免安装。
+Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .NET 10、Avalonia 11、libmpv、FFmpeg CLI 和 SQLite。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端绿色打包/大批量导入压测（macOS 构建暂缓）。应用以绿色目录分发，免安装。
 
 ## 项目文档
 
@@ -11,6 +11,7 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 - M2 搜索与重定位实现与自测结果：`docs/m2-report.md`
 - M3 备份导出与导入重建实现与自测结果：`docs/m3-report.md`
 - M4 剪辑台实现与自测结果：`docs/m4-report.md`
+- M5 绿色打包与导入压测结果、已知限制：`docs/m5-report.md`
 - libmpv 二进制放置说明：`runtime/libmpv/README.md`
 
 ## 常用命令
@@ -27,6 +28,8 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 - M2 搜索/重定位自测（22 项，使用独立临时数据库与目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json`
 - M3 备份/导入自测（11 项，使用独立临时数据库与目录）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json`
 - M4 剪辑台自测（17 项，使用独立临时数据库/目录并生成小夹具）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json`
+- M5 压测自测（11 项，默认 1000 合成 + 20 真实小视频，独立临时库）：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json`
+- 绿色打包产物包含 `runtime/VERSIONS.txt` 版本与哈希清单，`scripts/pack.sh` 在打包后校验必需文件与目录。
 - 绿色打包：`bash scripts/pack.sh`，产物为 `dist/ClipVault/`。
 - 验证技能：`.agents/skills/verify-clipvault/`。常用入口为 `python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor`，完整命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 
