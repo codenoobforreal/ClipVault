@@ -39,9 +39,11 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 ## 本仓库专有规则（ClipVault）
 
 - **证明行尾/编码类规则**：检查器不要用 `git diff` / `git status` 枚举待检文件——Git 会归一化 CRLF↔LF，只改行尾会显示无改动而假通过；要直接遍历约定路径读字节并报出行号。临时改坏用 `git checkout -- <file>` 恢复，不留探针文件。规则 20 的证明在 `main` 上临时改动（预期只报主工作树脏或分支不对）并立即还原，其他规则的证明在 linked worktree 的特性分支上做，避免两类失败混在一起。
+- **检查器自身是 live surface**：`scripts/**.cs` 属于 live surface，`scripts/check-repeated-mistakes.cs` 的注释、错误文案与规则描述若原样写出被禁模式会自命中（曾使工作树多报 3 行）。把被禁片段拆开写（如「git 的 worktree add」），或用字符串拼接构造匹配串；改完同时跑工作树（期望 PASS）与 `--ref <引入前提交>`（期望 FAIL）。
+- **运行时不变量的证明**：规则守护的是运行时行为（如 gate 不得改写已入库文件）时，不要只造合成坏文件；临时撤掉保护参数/隔离（如 `-p:NuGetLockFilePath=`）跑真实命令，确认新检查 FAIL 并列出被改写文件，收尾同时还原脚本与被改写的受跟踪文件（`git checkout -- <file>`），再确认 PASS。
 - **提交正文**：以中文为主，允许英文标识符、路径与代码片段；正文语言不可靠判定，不做检查。提交主题语言与 Conventional 前缀已由规则 5 强制，不在此重复。
 - **历史改写**：先 `git bundle create ../clipvault-backups/<日期>-<tip>.bundle --all` 导出仓库外备份——`.artifacts/` 会被发布清理误删，备份不放仓库内。改写用 `git commit-tree <tree> -p <prev>` 链式构造新链：不碰工作区、树必然与原 tip 一致，`git diff <新> <旧> --stat` 为空加 `git rev-list --count` 核验后跑 gate。推送远端仅在操作者明确批准后用 `git push --force-with-lease`；治理约定以 `AGENTS.md`「本地开发工作流」为准，此处不重复细节以免两处漂移。为修提交语言而改写时，另查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交。
 - **SSH 新端点主机键**：首次接入新 SSH 端点（如 `ssh.github.com:443`）不许把 keyscan 输出直接写进 known_hosts。流程：`ssh-keyscan -t ed25519 <host>` 实测键 → `ssh-keygen -lf` 算指纹 → 与官方公布指纹逐字符比对，并与本机已信任键（如 `github.com`）对照原始公钥 → 让操作者在 Git 交互确认框里点 OK。
-- **环境注记**：Shell 可能在会话中途切换（PowerShell ↔ Git Bash）：写命令前先确认 Shell 种类，bash 里跑 PowerShell 片段用 `pwsh -NoProfile -File <脚本>`。沙箱默认只放行仓库目录，操作仓库外路径（`../`、`~/.ssh`、gh 凭据文件等）会被拒——预判到就先说明理由，再显式跳出沙箱执行。
+- **环境注记**：Shell 可能在会话中途切换（PowerShell ↔ Git Bash）：写命令前先确认 Shell 种类，bash 里跑 PowerShell 片段用 `pwsh -NoProfile -File <脚本>`。沙箱默认只放行仓库目录，操作仓库外路径（`../`、`~/.ssh`、gh 凭据文件等）会被拒——预判到就先说明理由，再显式跳出沙箱执行。命令已完整输出并带退出码后，宿主有时仍追加「命令被安全策略拦截…」尾注；这是提示层噪音，先用只读命令（如 `git status --short`、`Test-Path`）核对实际状态再决定是否重试，不要盲目重跑写操作或还原命令。
 
 当前 backlog：origin URL 必须为 SSH deploy key 别名（尚无历史违反样本，攒到第一次违反再加规则）；`control_clipvault.cs` 场景清单与 gate 冒烟清单、文档的一致性检查（目前靠人工评估选定场景，尚无失败样本）。
