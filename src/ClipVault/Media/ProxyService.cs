@@ -1,7 +1,3 @@
-using System.Diagnostics;
-using System.Globalization;
-using System.Text;
-
 namespace ClipVault.Media;
 
 public sealed class ProxyProgress
@@ -13,32 +9,24 @@ public sealed class ProxyProgress
 
 /// <summary>
 /// 720p/1080p/480p 代理生成：H.264 + AAC、MP4 faststart、-vf scale=-2:h。
-/// 输出 proxies/&lt;指纹&gt;_&lt;高度&gt;p.mp4；先写 .part.mp4 再原子改名，避免半成品被当缓存命中。
+/// 输出 proxies/&lt;指纹&gt;_&lt;高度&gt;p.mp4；先写 .part 临时文件再原子改名，避免半成品被当缓存命中。
 /// </summary>
 public sealed class ProxyService
 {
+    private const long MinUsableBytes = 1024;
     private readonly string _ffmpegPath;
+    private readonly IMediaProcess _process;
 
-    public ProxyService(string ffmpegPath)
+    public ProxyService(string ffmpegPath, IMediaProcess? process = null)
     {
         _ffmpegPath = ffmpegPath;
+        _process = process ?? SystemMediaProcess.Instance;
     }
 
     public static string ProxyPath(string fingerprint, int height)
         => Path.Combine(AppPaths.ProxiesDir, $"{fingerprint}_{height}p.mp4");
 
-    public static bool IsUsableFile(string path)
-    {
-        try
-        {
-            var fi = new FileInfo(path);
-            return fi.Exists && fi.Length > 1024;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public static bool IsUsableFile(string path) => MediaFiles.IsUsable(path, MinUsableBytes);
 
     public async Task<string> EnsureProxyAsync(
         string sourcePath,
@@ -54,119 +42,35 @@ public sealed class ProxyService
         var outPath = ProxyPath(fingerprint, height);
         if (IsUsableFile(outPath)) return outPath;
 
-        Directory.CreateDirectory(AppPaths.ProxiesDir);
-        var tmpPath = Path.Combine(AppPaths.ProxiesDir, $"{fingerprint}_{height}p.part.mp4");
-        TryDelete(tmpPath);
-
-        var psi = new ProcessStartInfo
+        using var temp = MediaTempFile.Beside(outPath);
+        var args = new[]
         {
-            FileName = _ffmpegPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+            "-i", sourcePath,
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf", $"scale=-2:{height}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k",
+            "-movflags", "+faststart",
+            "-progress", "pipe:1", "-nostats",
+            temp.TempPath,
         };
-        foreach (var a in new[]
-                 {
-                     "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-                     "-i", sourcePath,
-                     "-map", "0:v:0", "-map", "0:a:0?",
-                     "-vf", $"scale=-2:{height}",
-                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-                     "-c:a", "aac", "-b:a", "160k",
-                     "-movflags", "+faststart",
-                     "-progress", "pipe:1", "-nostats",
-                     tmpPath,
-                 })
-            psi.ArgumentList.Add(a);
-
-        using var proc = new Process { StartInfo = psi };
-        try
-        {
-            if (!proc.Start())
-                throw new InvalidOperationException("无法启动 ffmpeg 进程");
-
-            var stderrTask = proc.StandardError.ReadToEndAsync();
-
-            double lastSeconds = 0;
-            double speed = 0;
-            double lastReportedFraction = -1;
-
-            using (ct.Register(() =>
-                   {
-                       try
-                       {
-                           if (!proc.HasExited) proc.Kill(entireProcessTree: true);
-                       }
-                       catch
-                       {
-                           // 进程可能已退出
-                       }
-                   }))
+        Action<MediaProgress>? onProgress = progress == null
+            ? null
+            : p => progress.Report(new ProxyProgress
             {
-                string? line;
-                while ((line = await proc.StandardOutput.ReadLineAsync().ConfigureAwait(false)) != null)
-                {
-                    if (line.StartsWith("out_time_us=", StringComparison.Ordinal) || line.StartsWith("out_time_ms=", StringComparison.Ordinal))
-                    {
-                        var val = line[(line.IndexOf('=') + 1)..].Trim();
-                        if (long.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var us) && us >= 0)
-                        {
-                            double sec = us / 1_000_000.0;
-                            if (sec > lastSeconds)
-                            {
-                                lastSeconds = sec;
-                                double fraction = durationSeconds > 0 ? Math.Clamp(sec / durationSeconds, 0, 1) : 0;
-                                if (fraction - lastReportedFraction >= 0.005 || fraction >= 1)
-                                {
-                                    lastReportedFraction = fraction;
-                                    progress?.Report(new ProxyProgress { Fraction = fraction, OutSeconds = sec, Speed = speed });
-                                }
-                            }
-                        }
-                    }
-                    else if (line.StartsWith("speed=", StringComparison.Ordinal))
-                    {
-                        var val = line[6..].Trim().TrimEnd('x');
-                        if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out var sp)) speed = sp;
-                    }
-                }
+                Fraction = p.Fraction,
+                OutSeconds = p.OutSeconds,
+                Speed = p.Speed,
+            });
 
-                await proc.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-                var stderr = await stderrTask.ConfigureAwait(false);
+        var res = await _process.RunAsync(_ffmpegPath, args, durationSeconds, onProgress, ct).ConfigureAwait(false);
+        res.EnsureSuccess();
+        if (!IsUsableFile(temp.TempPath))
+            throw new InvalidOperationException($"代理生成未产生有效文件（ffmpeg 退出码 {res.ExitCode}）");
 
-                ct.ThrowIfCancellationRequested();
-
-                if (proc.ExitCode != 0 || !IsUsableFile(tmpPath))
-                {
-                    var tail = stderr.Trim();
-                    if (tail.Length > 300) tail = tail[^300..];
-                    throw new InvalidOperationException($"ffmpeg 退出码 {proc.ExitCode}：{tail}");
-                }
-            }
-
-            File.Move(tmpPath, outPath, overwrite: true);
-            progress?.Report(new ProxyProgress { Fraction = 1, OutSeconds = lastSeconds, Speed = speed });
-            return outPath;
-        }
-        catch
-        {
-            TryDelete(tmpPath);
-            throw;
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch
-        {
-            // 忽略清理失败
-        }
+        temp.Commit();
+        progress?.Report(new ProxyProgress { Fraction = 1, OutSeconds = res.OutSeconds, Speed = res.Speed });
+        return outPath;
     }
 }

@@ -76,6 +76,8 @@ public partial class MainWindow : Window
     private string? _selfTestM3Video;
     private string? _selfTestM4Video;
     private string? _selfTestM5Video;
+    private string? _selfTestMediaVideo;
+    private string? _selfTestEofVideo;
     private int _selfTestM5Count = 1000;
     private string? _selfTestReportPath;
     private bool _selfTestProxyFailure;
@@ -200,6 +202,26 @@ public partial class MainWindow : Window
                 _selfTestM5Video = a["--selftest-m5=".Length..];
                 continue;
             }
+            if (a == "--selftest-media" && i + 1 < args.Length)
+            {
+                _selfTestMediaVideo = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-media=", StringComparison.Ordinal))
+            {
+                _selfTestMediaVideo = a["--selftest-media=".Length..];
+                continue;
+            }
+            if (a == "--selftest-eof" && i + 1 < args.Length)
+            {
+                _selfTestEofVideo = args[++i];
+                continue;
+            }
+            if (a.StartsWith("--selftest-eof=", StringComparison.Ordinal))
+            {
+                _selfTestEofVideo = a["--selftest-eof=".Length..];
+                continue;
+            }
             if (a == "--selftest-m5-count" && i + 1 < args.Length && int.TryParse(args[++i], out var m5Count))
             {
                 _selfTestM5Count = m5Count;
@@ -237,7 +259,17 @@ public partial class MainWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (_selfTestM5Video != null)
+        if (_selfTestEofVideo != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-eof-report.json");
+            _ = RunEofSelfTestAsync(_selfTestEofVideo, reportPath);
+        }
+        else if (_selfTestMediaVideo != null)
+        {
+            var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-media-report.json");
+            _ = RunMediaSelfTestAsync(_selfTestMediaVideo, reportPath);
+        }
+        else if (_selfTestM5Video != null)
         {
             var reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, "selftest-m5-report.json");
             _ = RunM5SelfTestAsync(_selfTestM5Video, reportPath);
@@ -335,7 +367,7 @@ public partial class MainWindow : Window
             try
             {
                 _player.SetPaused(true);
-                SyncPausedUi(true);
+                ApplyPlaybackUi(true, _player?.EofReached ?? false);
             }
             catch
             {
@@ -425,7 +457,14 @@ public partial class MainWindow : Window
         });
         p.PositionChanged += sec => Dispatcher.UIThread.Post(() =>
         {
-            if (!_closing && ReferenceEquals(_player, p)) _vm.SetPosition(sec);
+            if (_closing || !ReferenceEquals(_player, p)) return;
+            if (_vm.IsEnded && p.EofReached)
+            {
+                // 片尾停帧时保持进度条与时间显示在完整时长（mpv 最后一条 time-pos 常为 11.99）
+                _vm.PositionSeconds = _duration > 0 ? _duration : sec;
+                return;
+            }
+            _vm.SetPosition(sec);
         });
         p.DurationChanged += dur => Dispatcher.UIThread.Post(() =>
         {
@@ -439,7 +478,12 @@ public partial class MainWindow : Window
         p.PausedChanged += paused => Dispatcher.UIThread.Post(() =>
         {
             if (_closing || !ReferenceEquals(_player, p)) return;
-            SyncPausedUi(paused);
+            ApplyPlaybackUi(paused, p.EofReached);
+        });
+        p.EofChanged += eof => Dispatcher.UIThread.Post(() =>
+        {
+            if (_closing || !ReferenceEquals(_player, p)) return;
+            ApplyPlaybackUi(p.IsPaused, eof, eof && _duration > 0 ? _duration : null);
         });
         p.HwdecChanged += _ => Dispatcher.UIThread.Post(() =>
         {
@@ -455,10 +499,14 @@ public partial class MainWindow : Window
         });
     }
 
-    private void SyncPausedUi(bool paused)
+    /// <summary>
+    /// 播控 UI 状态的唯一入口：暂停、片尾、位置一次写入 MainViewModel.ApplyPlaybackState，
+    /// 按钮文案由 MainViewModel.PlayPauseLabel 派生，避免两个属性事件先后到达时分叉。
+    /// </summary>
+    private void ApplyPlaybackUi(bool paused, bool ended, double? positionSeconds = null)
     {
-        _vm.IsPaused = paused;
-        _vm.PlayPauseLabel = paused ? "播放" : "暂停";
+        _vm.ApplyPlaybackState(paused, ended, positionSeconds);
+        UpdatePlaybackBadge();
     }
 
     private void UpdatePlaybackBadge()
@@ -480,6 +528,7 @@ public partial class MainWindow : Window
             "no" => "软件解码",
             _ => $"{hw.ToUpperInvariant()} 硬解",
         });
+        if (_vm.IsEnded) parts.Add("已播放完毕");
         _vm.PlaybackBadge = string.Join(" · ", parts);
     }
 
@@ -678,12 +727,11 @@ public partial class MainWindow : Window
 
             double pos = _resumePos;
             bool paused = _resumePaused;
+            bool atEnd = paused && _duration > 0 && pos >= _duration - 0.05;
             if (pos > 0.01) _player.SeekExact(pos);
             _player.SetPaused(paused);
-            SyncPausedUi(paused);
-            _vm.PositionSeconds = pos;
+            ApplyPlaybackUi(paused, atEnd, pos);
             _vm.StatusText = "";
-            UpdatePlaybackBadge();
             return;
         }
 
@@ -693,8 +741,7 @@ public partial class MainWindow : Window
         _vm.HasFile = true;
         _vm.StatusText = "";
         _player.SetPaused(false);
-        SyncPausedUi(false);
-        UpdatePlaybackBadge();
+        ApplyPlaybackUi(false, false);
 
         // 默认只播原片，不自动生成代理；用户主动选择代理档位时才按需生成
         var wanted = _vm.SelectedQuality;
@@ -983,12 +1030,13 @@ public partial class MainWindow : Window
     private void HandleTimelineScrubStarted(double seconds)
     {
         if (_closing || _player == null || !_vm.HasFile) return;
-        // 单击任意位置：精确 seek 并开始播放（原本暂停则恢复播放）
+        // 单击任意位置：精确 seek 并开始播放（原本暂停或已到片尾则恢复播放）
+        MarkSeekedAwayFromEnd(seconds);
         _player.SeekExact(seconds);
         if (_player.IsPaused || _player.EofReached)
         {
             _player.SetPaused(false);
-            SyncPausedUi(false);
+            ApplyPlaybackUi(false, _duration > 0 && seconds >= _duration - 0.02);
         }
     }
 
@@ -996,6 +1044,7 @@ public partial class MainWindow : Window
     {
         if (_closing || _player == null || !_vm.HasFile) return;
         // 拖拽中：关键帧快速 seek
+        MarkSeekedAwayFromEnd(seconds);
         _player.SeekKeyframe(seconds);
     }
 
@@ -1003,6 +1052,7 @@ public partial class MainWindow : Window
     {
         if (_closing || _player == null || !_vm.HasFile) return;
         // 松手：精确 seek
+        MarkSeekedAwayFromEnd(seconds);
         _player.SeekExact(seconds);
     }
 
@@ -1013,18 +1063,17 @@ public partial class MainWindow : Window
         if (_player == null || !_vm.HasFile) return;
         if (_player.IsPaused)
         {
-            if (_player.EofReached)
-            {
-                _player.SeekExact(0);
-                _vm.PositionSeconds = 0;
-            }
+            // 片尾重播判定同时看 eof-reached、界面结束态与近似片尾位置，避免属性事件先后竞争导致“点了没反应”
+            bool atEnd = _player.EofReached || _vm.IsEnded
+                         || (_duration > 0 && _player.Position >= _duration - 0.05);
+            if (atEnd) _player.SeekExact(0);
             _player.SetPaused(false);
-            SyncPausedUi(false);
+            ApplyPlaybackUi(false, false, atEnd ? 0 : null);
         }
         else
         {
             _player.SetPaused(true);
-            SyncPausedUi(true);
+            ApplyPlaybackUi(true, false);
         }
     }
 
@@ -1034,7 +1083,16 @@ public partial class MainWindow : Window
         double target = _player.Position + delta;
         if (target < 0) target = 0;
         if (_duration > 0 && target > _duration - 0.05) target = Math.Max(0, _duration - 0.05);
+        MarkSeekedAwayFromEnd(target);
         _player.SeekExact(target);
+    }
+
+    /// <summary>seeker 离开片尾时立即清除结束态并刷新按钮文案（不必等待 mpv eof-reached 属性事件）。</summary>
+    private void MarkSeekedAwayFromEnd(double target)
+    {
+        if (!_vm.IsEnded && !_player!.EofReached) return;
+        if (_duration > 0 && target >= _duration - 0.02) return;
+        ApplyPlaybackUi(_player!.IsPaused, false);
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)

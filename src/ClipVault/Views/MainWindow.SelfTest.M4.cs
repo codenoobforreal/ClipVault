@@ -64,7 +64,7 @@ public partial class MainWindow
                 $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
             if (!loaded) throw new InvalidOperationException("原片加载超时");
             player.SetPaused(true);
-            SyncPausedUi(true);
+            ApplyPlaybackUi(true, false);
 
             // ---------- 1. 进入剪辑台 ----------
             bool entered = await EnterEditModeAsync();
@@ -557,21 +557,8 @@ public partial class MainWindow
 
     private async Task RunFfmpegFixtureAsync(string[] args)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = _tools.FfmpegPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardError = true,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        using var proc = new Process { StartInfo = psi };
-        if (!proc.Start()) throw new InvalidOperationException("无法启动 ffmpeg 生成测试夹具");
-        var stderrTask = proc.StandardError.ReadToEndAsync();
-        await proc.WaitForExitAsync();
-        string stderr = await stderrTask;
-        if (proc.ExitCode != 0)
-            throw new InvalidOperationException("ffmpeg 生成夹具失败：" + stderr.Trim());
+        var res = await SystemMediaProcess.Instance.RunAsync(_tools.FfmpegPath, args);
+        if (res.ExitCode != 0)
+            throw new InvalidOperationException("ffmpeg 生成夹具失败：" + res.Stderr.Trim());
     }
 }

@@ -1,0 +1,73 @@
+{
+  "Timestamp": "2026-12-16T01:08:59.4690426+08:00",
+  "App": "ClipVault 0.1.0 (M0)",
+  "VideoPath": "C:\\project\\clipvault\\testdata\\clip_4k_h264.mp4",
+  "LibmpvPath": "C:\\project\\clipvault\\runtime\\libmpv\\win-x64\\libmpv-2.dll",
+  "MpvApiVersion": "",
+  "Passed": true,
+  "TotalMs": 1751,
+  "Checks": [
+    {
+      "Name": "导出 .mblib 归档结构与空库导出（manifest.json + library.json，不含视频）",
+      "Passed": true,
+      "Detail": "归档条目=manifest.json,library.json，大小 1.1 KB；清单条目=2，人员=4，类别=3；空库导出条目=0"
+    },
+    {
+      "Name": "重建导入到空库并往返数据一致（元数据/技术参数/文件引用/FTS）",
+      "Passed": true,
+      "Detail": "新增 2，合并 0，缺失 0；字段逐项一致=True；FTS 演员甲=1，类别备份=2"
+    },
+    {
+      "Name": "重建导入覆盖非空库：清空旧条目并清理旧人员/类别/FTS",
+      "Passed": true,
+      "Detail": "已清空旧条目 1 条，新增 2 条；导入后条目=2；旧人员=0，旧类别=0"
+    },
+    {
+      "Name": "合并导入：编号/指纹去重、元数据并集、保留现有标题、填充空编号",
+      "Passed": true,
+      "Detail": "新增 0，合并 2，条目总数=3；A 标题=「本地标题 A」演员=[演员甲,本地演员,演员乙] 类别=[本地类别,测试,备份]；B 编号=B-1080-002 标题=「备份条目 B」演员=[本地演员B,演员乙]"
+    },
+    {
+      "Name": "备份包校验：缺少 library.json / 版本过高 / JSON 损坏 / 清单不一致",
+      "Passed": true,
+      "Detail": "缺文件=「备份包缺少 library.json」；高版本=「备份包 schema 版本 99 高于当前支持版本 1，请升级 ClipVault」；坏JSON=「library.json 无法解析：'n' is an invalid start of a property name. Expected a '\"'. Path: $ | LineNumber: 0 | BytePositionInLine: 2.」；清单不一致=「备份包清单不一致：manifest 记录 5 条，library.json 含 0 条」"
+    },
+    {
+      "Name": "导入时原片不可用标记丢失（保留原路径与指纹，不猜测绑定）",
+      "Passed": true,
+      "Detail": "新增 2，缺失 1；A=在线，B=丢失，B 路径=C:\\project\\clipvault\\.artifacts\\verify-clipvault\\roots\\final-dev-m3\\data\\selftest-m3-0ad1ff1c3a634b17b68f8e78ecf2d0b9\\source-media\\b.mp4"
+    },
+    {
+      "Name": "导入时扫描目标目录自动重绑定（按大小预筛 + 指纹找回改名原片）",
+      "Passed": true,
+      "Detail": "新增 2，自动重绑定 1 条，缺失 0；B 新路径=C:\\project\\clipvault\\.artifacts\\verify-clipvault\\roots\\final-dev-m3\\data\\selftest-m3-0ad1ff1c3a634b17b68f8e78ecf2d0b9\\target-media\\moved\\b-renamed.mp4，状态=在线"
+    },
+    {
+      "Name": "界面导出备份（保存路径入口 + 归档可读 + 状态栏提示）",
+      "Passed": true,
+      "Detail": "选择器调用=True，条目=2，状态栏=备份导出成功：2 条条目，1.1 KB → C:\\project\\clipvault\\.artifacts\\verify-clipvault\\roots\\final-dev-m3\\data\\selftest-m3-0ad1ff1c3a634b17b68f8e78ecf2d0b9\\backup\\ui-export.mblib"
+    },
+    {
+      "Name": "界面合并导入：文件选择入口 + 缺失提示 + 目标目录扫描自动重绑定 + 列表刷新",
+      "Passed": true,
+      "Detail": "文件选择器=True，目录选择器调用=1，新增=2，重定位=1，列表=2，状态栏=备份导入完成（合并）：备份 2 条，新增 2 条，合并 0 条，当前缺失 1 条；扫描目录重绑定 1 条，仍丢失 0 条"
+    },
+    {
+      "Name": "界面清空重建导入：确认对话框取消保留现有库",
+      "Passed": true,
+      "Detail": "对话框=「清空重建媒体库将删除当前 2 条条目、人员与类别，再导入备份包；原片视频文件不会被删除。确定继续？」，文件选择器调用=False，库条目=2，结果=已取消重建导入"
+    },
+    {
+      "Name": "界面清空重建导入：确认对话框确认、清空旧库并自动重绑定",
+      "Passed": true,
+      "Detail": "对话框=「清空重建媒体库将删除当前 2 条条目、人员与类别，再导入备份包；原片视频文件不会被删除。确定继续？」，清空=2，新增=2，目录扫描次数=1，重定位=1；A=在线，B=在线；状态栏=备份导入完成（重建）：备份 2 条，新增 2 条，合并 0 条，已清空 2 条旧条目，当前缺失 1 条；扫描目录重绑定 1 条，仍丢失 0 条"
+    }
+  ],
+  "Metrics": {
+    "selftest_mode": "m3",
+    "backup_size_bytes": 1127,
+    "backup_manifest": "ClipVault.mblib v1 app=0.1.0 exportedAt=2026-12-16T01:08:59.7783600+08:00"
+  },
+  "Errors": [],
+  "RelevantMpvLogs": []
+}

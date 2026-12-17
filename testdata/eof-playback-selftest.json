@@ -1,0 +1,53 @@
+{
+  "Timestamp": "2026-12-16T01:23:29.8352463+08:00",
+  "App": "ClipVault 0.1.0 (M0)",
+  "VideoPath": "C:\\project\\clipvault\\testdata\\clip_4k_h264.mp4",
+  "LibmpvPath": "C:\\project\\clipvault\\runtime\\libmpv\\win-x64\\libmpv-2.dll",
+  "MpvApiVersion": "2.5",
+  "Passed": true,
+  "TotalMs": 2796,
+  "Checks": [
+    {
+      "Name": "libmpv 初始化",
+      "Passed": true,
+      "Detail": "client API 2.5；C:\\project\\clipvault\\runtime\\libmpv\\win-x64\\libmpv-2.dll"
+    },
+    {
+      "Name": "原片加载",
+      "Passed": true,
+      "Detail": "加载耗时 597 ms；时长 12.000s；MP4 · H.264 High · 3840×2160 · 30 fps · yuv420p · 13.3 Mbps · 19.0 MB · 音频 AAC 48 kHz 1 ch"
+    },
+    {
+      "Name": "播放到片尾：停在末帧并显示「重播 / 已播放完毕」",
+      "Passed": true,
+      "Detail": "seek 11.350s 后 700 ms 到片尾；eof=True，mpv pause=True，vm.IsEnded=True，按钮=重播，进度=12.000/12.000s，徽标=「原片 · 3840×2160 · H.264 · D3D11VA 硬解 · 已播放完毕」"
+    },
+    {
+      "Name": "片尾按空格重播：回到开头并恢复播放",
+      "Passed": true,
+      "Detail": "按空格后 pause=False，eof=False，IsEnded=False，按钮=暂停，位置 0.067s → 0.500s（推进=True）"
+    },
+    {
+      "Name": "片尾点击播放按钮重播：回到开头并恢复播放",
+      "Passed": true,
+      "Detail": "二次到片尾=True（按钮=重播），点击后 pause=False，eof=False，IsEnded=False，按钮=暂停，位置 0.000s → 0.367s，耗时 2194 ms"
+    },
+    {
+      "Name": "mpv 运行日志无 error/fatal",
+      "Passed": true,
+      "Detail": "0 条错误日志"
+    }
+  ],
+  "Metrics": {
+    "selftest_mode": "eof",
+    "eof_reached_ms": 700,
+    "eof_label": "重播",
+    "eof_badge": "原片 · 3840×2160 · H.264 · D3D11VA 硬解 · 已播放完毕",
+    "eof_display_position_s": 12,
+    "eof_replay_space_position_s": 0.5,
+    "eof_replay_click_position_s": 0.367,
+    "mpv_error_log_count": 0
+  },
+  "Errors": [],
+  "RelevantMpvLogs": []
+}

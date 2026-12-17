@@ -1,7 +1,6 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
+using ClipVault.Media;
 
 namespace ClipVault.Editing;
 
@@ -74,36 +73,21 @@ public sealed class ClipTechInfo
 /// <summary>ffprobe 探测剪辑参数（ffprobe -show_streams -show_format -print_format json）。</summary>
 public static class ClipProbe
 {
-    public static async Task<ClipTechInfo> ProbeAsync(string ffprobePath, string file, CancellationToken ct = default)
+    public static async Task<ClipTechInfo> ProbeAsync(
+        string ffprobePath, string file, CancellationToken ct = default, IMediaProcess? process = null)
     {
         if (string.IsNullOrEmpty(ffprobePath) || !File.Exists(ffprobePath))
             throw new InvalidOperationException("未找到 ffprobe.exe");
         if (!File.Exists(file))
             throw new FileNotFoundException("视频文件不存在", file);
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = ffprobePath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        foreach (var a in new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file })
-            psi.ArgumentList.Add(a);
-
-        using var proc = new Process { StartInfo = psi };
-        proc.Start();
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        var stdout = await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-        if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-            throw new InvalidOperationException($"ffprobe 失败（退出码 {proc.ExitCode}）：{stderr.Trim()}");
-        return Parse(file, stdout);
+        var args = new[] { "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file };
+        var res = await (process ?? SystemMediaProcess.Instance)
+            .RunAsync(ffprobePath, args, ct: ct).ConfigureAwait(false);
+        res.EnsureSuccess();
+        if (string.IsNullOrWhiteSpace(res.Stdout))
+            throw new InvalidOperationException($"ffprobe 未返回输出（退出码 {res.ExitCode}）：{file}");
+        return Parse(file, res.Stdout);
     }
 
     public static ClipTechInfo Parse(string file, string json)

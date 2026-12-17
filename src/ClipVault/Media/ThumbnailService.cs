@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 
 namespace ClipVault.Media;
 
@@ -14,22 +12,12 @@ public static class ThumbnailService
     public const int FrameWidth = 160;
     public const int FrameHeight = 90;
     public const string Suffix = "_strip.jpg";
+    private const long MinUsableBytes = 500;
 
     public static string StripPath(string fingerprint)
         => Path.Combine(AppPaths.ThumbsDir, $"{fingerprint}{Suffix}");
 
-    public static bool IsUsableFile(string path)
-    {
-        try
-        {
-            var fi = new FileInfo(path);
-            return fi.Exists && fi.Length > 500;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    public static bool IsUsableFile(string path) => MediaFiles.IsUsable(path, MinUsableBytes);
 
     /// <summary>已有可用代理时作为抽帧来源（480p/720p/1080p 任一），否则原片。</summary>
     public static string PickSource(string originalPath, string fingerprint)
@@ -47,7 +35,8 @@ public static class ThumbnailService
         string sourcePath,
         string fingerprint,
         double durationSeconds,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IMediaProcess? process = null)
     {
         if (string.IsNullOrEmpty(fingerprint))
             throw new InvalidOperationException("缺少内容指纹，无法生成缩略图条");
@@ -61,83 +50,36 @@ public static class ThumbnailService
         if (!File.Exists(actualSource))
             throw new FileNotFoundException("缩略图来源文件不存在", actualSource);
 
-        Directory.CreateDirectory(AppPaths.ThumbsDir);
-        var tmpPath = Path.Combine(AppPaths.ThumbsDir, $"{fingerprint}{Suffix}.part-{Guid.NewGuid():N}.jpg");
-        TryDelete(tmpPath);
-
         double dur = durationSeconds > 0 ? durationSeconds : 10;
         double interval = Math.Max(0.04, dur / StripFrames);
         string intervalStr = interval.ToString("0.####", CultureInfo.InvariantCulture);
         string filter = FormattableString.Invariant(
             $"fps=1/{intervalStr},scale={FrameWidth}:{FrameHeight}:force_original_aspect_ratio=decrease,pad={FrameWidth}:{FrameHeight}:(ow-iw)/2:(oh-ih)/2,tile={StripFrames}x1");
 
-        var psi = new ProcessStartInfo
+        using var temp = MediaTempFile.Beside(outPath);
+        var args = new[]
         {
-            FileName = ffmpegPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+            "-i", actualSource,
+            "-vf", filter,
+            "-frames:v", "1", "-q:v", "4",
+            temp.TempPath,
         };
-        foreach (var a in new[]
-                 {
-                     "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
-                     "-i", actualSource,
-                     "-vf", filter,
-                     "-frames:v", "1", "-q:v", "4",
-                     tmpPath,
-                 })
-            psi.ArgumentList.Add(a);
 
-        using var proc = new Process { StartInfo = psi };
+        var res = await (process ?? SystemMediaProcess.Instance)
+            .RunAsync(ffmpegPath, args, ct: ct).ConfigureAwait(false);
         try
         {
-            if (!proc.Start()) throw new InvalidOperationException("无法启动 ffmpeg 进程");
-            var stderrTask = proc.StandardError.ReadToEndAsync();
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
-            using var reg = ct.Register(() =>
-            {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
-            });
-            try
-            {
-                await proc.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            catch
-            {
-                TryDelete(tmpPath);
-                throw;
-            }
-            string stderr = await stderrTask.ConfigureAwait(false);
-            _ = await stdoutTask.ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            if (proc.ExitCode != 0 || !IsUsableFile(tmpPath))
-            {
-                var tail = stderr.Trim();
-                if (tail.Length > 300) tail = tail[^300..];
-                throw new InvalidOperationException($"缩略图条生成失败（ffmpeg 退出码 {proc.ExitCode}）：{tail}");
-            }
-            File.Move(tmpPath, outPath, overwrite: true);
-            return outPath;
+            res.EnsureSuccess();
         }
-        catch
+        catch (InvalidOperationException ex)
         {
-            TryDelete(tmpPath);
-            throw;
+            throw new InvalidOperationException("缩略图条生成失败：" + ex.Message, ex);
         }
-    }
+        if (!IsUsableFile(temp.TempPath))
+            throw new InvalidOperationException($"缩略图条生成失败：输出无效（ffmpeg 退出码 {res.ExitCode}）");
 
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch
-        {
-            // 忽略清理失败
-        }
+        temp.Commit();
+        return outPath;
     }
 }
