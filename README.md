@@ -97,11 +97,12 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    dist/ClipVault/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-packaged.json
    ```
 
-7. 生成用户视角 zip 包（可选，供普通用户走完整"下载 → 解压 → 运行"链路）。`scripts/pack-zip.cs` 复用 `pack.cs` 的绿色目录，压缩为 `dist/ClipVault-v<版本>.zip`，zip 内顶层是 `ClipVault/` 目录，解压即用。版本取 `git describe --tags --always --dirty`（如 `v0.1.2-10-g1a698cc`），以 git tag 为准而非 csproj 的 `<Version>`；未提交改动会带 `-dirty` 后缀。仅当版本变动或旧包失效时才重新构建压缩，否则秒级跳过；每次成功后清理旧包，`dist/` 下始终只有一个 zip。反馈问题时报 zip 文件名里的版本号即可定位到具体 commit。
+7. 生成用户视角 zip 包（随发布流程执行，供普通用户走完整"下载 → 解压 → 运行"链路）。先给发布提交打 tag，再运行 `scripts/pack-zip.cs`：它复用 `pack.cs` 的绿色目录，压缩为 `dist/ClipVault-v<tag>.zip`（如 `ClipVault-v0.1.3.zip`），zip 内顶层是 `ClipVault/` 目录，解压即用。版本取当前 HEAD 上的 tag，严格等于发布 tag；HEAD 没打 tag 会报错要求先打 tag。csproj 的 `<Version>` 已漂移，不作版本依据。仅当对应 zip 不存在或失效时才重新构建压缩，否则秒级跳过；每次成功后清理旧包，`dist/` 下始终只有一个 zip。反馈问题时报 zip 文件名里的 tag 即可对上发布历史与说明。
 
    ```bash
+   git tag -a vX.Y.Z -m "vX.Y.Z"
    dotnet run scripts/pack-zip.cs
-   # 产物：dist/ClipVault-v<版本>.zip（唯一一个，随版本更新）
+   # 产物：dist/ClipVault-vX.Y.Z.zip（唯一一个，随发布更新）
    ```
 
 ## 验证脚本

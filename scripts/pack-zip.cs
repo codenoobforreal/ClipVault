@@ -1,18 +1,19 @@
 #!/usr/bin/env dotnet
 // ClipVault 用户视角发布包：在 dist/ 下维护唯一一个带版本号的 zip。
 //
-// 版本标识取「最新 tag + HEAD 短码」（如 v0.1.2-g1a698cc，脏工作树再加 -dirty）：
+// 版本标识 = 当前 HEAD 上的 tag（如 v0.1.3），反馈时直接报 tag 即可对上发布历史：
 //   - 以 git tag 为准，因为 csproj 的 <Version> 在历史 tag 中未随版本更新，不可信；
-//   - 取最新 tag 用 `git tag --sort=-v:refname` 而非 `git describe`，因为历史改写后旧 tag
-//     可能不在 HEAD 祖先链上，describe 会退化成裸 hash，反馈时读不出版本；
-//   - 带 commit 短码，反馈问题时可精确定位到代码；
-//   - dirty 让未提交改动也触发重打包，避免用户拿到的 zip 与当前源码不符。
-// 仅当版本标识变化（或旧 zip 损坏）时才重新 publish + 压缩；否则秒级跳过。
+//   - 只认 HEAD 指向的 tag（git tag --points-at HEAD），不带 commit 短码或 -dirty，
+//     让 zip 名严格等于发布 tag；
+//   - HEAD 没打 tag 时直接报错，要求先按发布流程打 tag 再打包——版本变动由发布动作
+//     决定，不由脚本自动推断。
+// 仅当对应 zip 不存在或失效时才重新 publish + 压缩；否则秒级跳过。
 //
-// 产物：dist/ClipVault-<版本>.zip（zip 内顶层为 ClipVault/，解压即用）。
-// 每次成功打包后清理其他 ClipVault-v*.zip，只保留最新一个。
+// 产物：dist/ClipVault-<tag>.zip（zip 内顶层为 ClipVault/，解压即用）。
+// 每次成功打包后清理其他 ClipVault-*.zip，只保留最新一个。
 //
-// 用法（仓库根目录）：
+// 用法（仓库根目录，须先打 tag）：
+//   git tag -a vX.Y.Z -m "vX.Y.Z"
 //   dotnet run scripts/pack-zip.cs
 
 using System.Diagnostics;
@@ -28,7 +29,7 @@ string outDir = Path.Combine(distDir, "ClipVault");
 string version = Describe(root);
 if (version.Length == 0)
 {
-    throw new InvalidOperationException("[pack-zip] 错误：git describe 失败，无法确定版本号");
+    throw new InvalidOperationException("[pack-zip] 错误：当前 HEAD 没有版本 tag，请先按发布流程打 tag（git tag -a vX.Y.Z -m \"vX.Y.Z\"）再打包");
 }
 string zipName = $"ClipVault-{version}.zip";
 string zipPath = Path.Combine(distDir, zipName);
@@ -116,17 +117,10 @@ static int KeepOnlyLatest(string distDir, string keepName)
 
 static string Describe(string workdir)
 {
-    // 最新 tag（按版本号排序，不要求在 HEAD 祖先链上——历史改写后旧 tag 可能已分叉）
-    string latestTag = RunGit(workdir, ["tag", "--list", "v*", "--sort=-v:refname"])
-        .Split('\n', StringSplitOptions.RemoveEmptyEntries)[0].Trim();
-    // HEAD 短码；tag 与短码之间用 -g 分隔，便于阅读（如 v0.1.2-g1a698cc）
-    string shortHash = RunGit(workdir, ["rev-parse", "--short", "HEAD"]).Trim();
-    bool dirty = RunGit(workdir, ["status", "--porcelain", "--untracked-files=no"]).Trim().Length > 0;
-
-    string tagPart = latestTag.Length > 0 ? latestTag : "v0.0.0";
-    string hashPart = shortHash.Length > 0 ? $"-g{shortHash}" : "";
-    string dirtyPart = dirty ? "-dirty" : "";
-    return tagPart + hashPart + dirtyPart;
+    // 只认当前 HEAD 上的 tag，取版本号最大的那个（同时存在多个 tag 时用 --sort 取最新）
+    string tags = RunGit(workdir, ["tag", "--points-at", "HEAD", "--list", "v*", "--sort=-v:refname"]);
+    string[] found = tags.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    return found.Length > 0 ? found[0].Trim() : "";
 }
 
 static string RunGit(string workdir, string[] processArgs)
