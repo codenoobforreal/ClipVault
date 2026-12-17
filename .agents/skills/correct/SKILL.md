@@ -45,4 +45,4 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 - **环境注记**：Shell 可能在会话中途切换（PowerShell ↔ Git Bash）：写命令前先确认 Shell 种类，bash 里跑 PowerShell 片段用 `pwsh -NoProfile -File <脚本>`。沙箱默认只放行仓库目录，操作仓库外路径（`../`、`~/.ssh`、gh 凭据文件等）会被拒——预判到就先说明理由，再显式跳出沙箱执行。
 - **中断报告**：长任务被打断或操作者问“进行到哪里了 / 怎么停止了”时，先列出已完成、未完成、下一步，再继续；不要只回“继续”或静默。
 
-提交主题语言已由 `scripts/check-repeated-mistakes.cs` 强制（扫描 HEAD 最近 20 条）。提交正文语言与「先报进度再继续」已评估为不工具化：判据不可靠（正文混排英文标识符、进度是对话行为），修复成本高（改写历史）；两者的替代约定写在 `AGENTS.md` 的「常用命令 · 进度报告」与规则表末尾，不再作为 backlog 悬挂。当前 backlog：origin URL 必须为 SSH deploy key 别名（尚无历史违反样本，攒到第一次违反再加规则）；AGENTS.md/README 里 `gate.cs -- --<档位>` 与 gate.cs 实际接受的档位同步检查（CI 时代 `--ci` 漂移过，但文档与代码同提交修掉，无失败历史态可证明）；`control_clipvault.cs` 场景清单与 gate 冒烟清单、文档的一致性检查（目前靠人工评估选定场景，尚无失败样本）。
+提交正文语言与「先报进度再继续」不工具化：判据不可靠（正文混排英文标识符、进度是对话行为），替代约定写在 `AGENTS.md`「常用命令 · 进度报告」与「防复发规则」末尾，不再作为 backlog 悬挂。当前 backlog：origin URL 必须为 SSH deploy key 别名（尚无历史违反样本，攒到第一次违反再加规则）；`control_clipvault.cs` 场景清单与 gate 冒烟清单、文档的一致性检查（目前靠人工评估选定场景，尚无失败样本）。

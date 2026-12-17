@@ -80,7 +80,12 @@
 //      always run gate/pack from a clean main. Switching to a feature branch inside the main
 //      worktree is rejected the same way as editing it. Checked on the working tree only
 //      (skipped for --ref).
-//      (rules 19-20 are checked on the working tree)
+//  21. Every feature recipe under .agents/skills/verify-clipvault/features/*.md (except
+//      README.md) keeps the entry contract: an H1 title followed by exactly these H2 sections
+//      in order: Sub-features, How to get to it (user POV), Driving it with control-clipvault,
+//      Gotchas. The error names the file and the expected headings; the contract lives here,
+//      not as prose duplicated in features/README.md.
+//      (rules 19-21 are checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -185,6 +190,7 @@ try
         errors.AddRange(CheckPrivateKeys(root));
         errors.AddRange(CheckEditorConfigFormat(root));
         errors.AddRange(CheckMainWorktreeClean(root));
+        errors.AddRange(CheckFeatureRecipeFormat(root));
     }
 }
 catch (Exception ex)
@@ -207,7 +213,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, and main-worktree-clean rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -957,6 +963,42 @@ static List<string> CheckMainWorktreeClean(string root)
     errors.Add($"主工作树有 {dirty.Count} 项未提交改动（{sample}{(dirty.Count > 3 ? "…" : "")}）；" +
                "主工作树必须保持在 main 且干净：先运行 git worktree add ../clipvault-dev/<分支名> -b <分支名>，" +
                "在新工作树里改动并提交后再合并回 main（已有的未提交改动先 git stash 搬过去或还原）");
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 21
+
+static List<string> CheckFeatureRecipeFormat(string root)
+{
+    var errors = new List<string>();
+    string dir = Path.Combine(root, ".agents", "skills", "verify-clipvault", "features");
+    if (!Directory.Exists(dir))
+    {
+        return errors;
+    }
+    string[] required = ["Sub-features", "How to get to it (user POV)", "Driving it with control-clipvault", "Gotchas"];
+    foreach (var path in Directory.EnumerateFiles(dir, "*.md").Order(StringComparer.Ordinal))
+    {
+        if (string.Equals(Path.GetFileName(path), "README.md", StringComparison.OrdinalIgnoreCase))
+        {
+            continue;
+        }
+        string rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+        string[] lines = File.ReadAllLines(path);
+        if (lines.Length == 0 || !lines[0].StartsWith("# ", StringComparison.Ordinal))
+        {
+            errors.Add($"{rel}: 首行必须是 H1 标题（`# <feature>`）；特性文档入口契约见 scripts/check-repeated-mistakes.cs 规则 21");
+        }
+        var headings = lines
+            .Where(l => l.StartsWith("## ", StringComparison.Ordinal))
+            .Select(l => l[3..].Trim())
+            .ToList();
+        if (!headings.SequenceEqual(required))
+        {
+            errors.Add($"{rel}: H2 标题顺序必须是 [{string.Join(" | ", required)}]（当前：[{string.Join(" | ", headings)}]）；" +
+                       "按入口契约调整标题，不要改检查脚本迁就文档");
+        }
+    }
     return errors;
 }
 

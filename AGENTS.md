@@ -4,19 +4,9 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 ## 项目文档
 
-- 项目说明与快速开始：`README.md`
-- 需求、技术选型、架构与里程碑：`docs/project-summary.md`
-- M0 验证结果与已知限制：`docs/m0-report.md`
-- M1 媒体库实现与自测结果：`docs/m1-report.md`
-- M2 搜索与重定位实现与自测结果：`docs/m2-report.md`
-- M3 备份导出与导入重建实现与自测结果：`docs/m3-report.md`
-- M4 剪辑台实现与自测结果：`docs/m4-report.md`
-- M5 绿色打包与导入压测结果、已知限制：`docs/m5-report.md`
-- 媒体进程 module 深化说明与自测结果：`docs/media-process-module.md`
-- 片尾状态/重播修复说明：`docs/eof-replay-fix.md`
-- libmpv 二进制放置说明：`runtime/libmpv/README.md`
-
-`docs/` 下的里程碑报告是各自时间点的历史记录。这些报告里的命令由 bash 或 python 调用，只反映当时的做法。现行命令以「常用命令」和 `README.md` 为准。
+- 快速开始与命令：`README.md`
+- 需求、架构与里程碑：`docs/project-summary.md`
+- 历史里程碑报告在 `docs/`，只反映各自时间点；libmpv 放置见 `runtime/libmpv/README.md`。
 
 ## 常用命令
 
@@ -71,29 +61,6 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 ## 防复发规则
 
-`dotnet run scripts/check-repeated-mistakes.cs` 强制下表规则。每条错误信息都给出文件、行号与改法。`--ref <提交>` 可以证明某条规则拦得住历史上的真实错误。`.githooks/pre-commit` 跑的是同一条命令；hook 没启用时（新克隆的机器）改动前必须手动跑。
+`dotnet run scripts/check-repeated-mistakes.cs` 强制全部防复发规则：规则清单与原理在脚本头部注释，每条错误自带文件、行号与改法，`--ref <提交>` 可验证规则拦得住历史错误。`.githooks/pre-commit` 跑同一条命令，`core.hooksPath` 漏配由规则 16 报错。规则表不在此重复。
 
-| 约束 | 强制点 |
-|---|---|
-| 播放状态只有一个所有者：暂停/片尾/位置经 `MainViewModel.ApplyPlaybackState`，`PlayPauseLabel` 由 `IsPaused`/`IsEnded` 派生 | 规则 1–2；`--selftest` 与 `--selftest-eof` 验证行为 |
-| FFmpeg/FFprobe 进程调用只在 `Media/MediaProcess.cs`，系统播放器 Shell 关联只在 `Library/SystemPlayer.cs` | 规则 1；`--selftest-media` 验证真实/fake adapter |
-| Git 提交主题中文，Conventional Commits 前缀/scope 不翻译，历史提交同样要求 | 规则 5（扫 HEAD 最近 20 条）；`.githooks/commit-msg` 在提交时就拦 |
-| TFM 与依赖包版本只在 `ClipVault.csproj` / `global.json` 硬编码，脚本与活文档动态推导或写占位符 | 规则 3–4（`docs/` 历史报告豁免） |
-| 色值只有一个来源：hex 字面量只允许在 `Theme/Tokens.axaml` | 规则 6 |
-| `App.axaml` 内禁用 `{StaticResource}`（Styles 早于 Resources 解析，启动即崩） | 规则 7（View/Window 不受限） |
-| `runtime/ffmpeg/` 的 shared 运行时成套替换，不许混装或残留旧系列 DLL | 规则 8（PE 导入表比对）；替换后跑 `doctor --target dev` |
-| 辅助脚本只能是 C# file-based app，不许新增 `.py`/`.sh`/`.ps1` | 规则 10（含 `.githooks/`：hook 是无扩展名的转发壳） |
-| 不用 `#pragma warning disable` 压制警告，过时 API 要迁移 | 规则 9；csproj `TreatWarningsAsErrors` 兜底 |
-| 严格档不得降级：`AnalysisMode` 保持 `Recommended`/`All`、`TreatWarningsAsErrors=true`、`.editorconfig` 不许把诊断设成 `none`/`silent`/`suggestion`、csproj 不许用 `NoWarn` 关 CA/IDE | 规则 11；gate 用同一档构建 |
-| 所有工程同一档：`tests/ClipVault.Tests` 与 `ClipVault.csproj` 同 TFM、同 `TreatWarningsAsErrors`/`AnalysisMode` | 规则 12（扫全部 csproj） |
-| 文档/技能里引用的脚本必须真实存在 | 规则 13 |
-| 不许留探针文件（`__*probe*`）；证明规则有效用 `--ref`，不往工作区注入临时文件 | 规则 14 |
-| 测量数字（检查项数、耗时、告警条数）不写进文档与注释，取运行时输出 | 规则 15；gate 每步打印去重计数与实测值 |
-| `core.hooksPath` 必须指向 `.githooks`，否则 hook 静默失效 | 规则 16 |
-| `main` 主工作树保持 `main` 且干净，所有开发在 linked worktree 进行 | 规则 20（`pre-commit` 与 gate 拦下主工作树的未提交改动与特性分支） |
-| `.git/config` 不放凭据（extraheader / token / URL 带 userinfo）；私钥不入库 | 规则 17–18 |
-| 编辑后行尾/缩进符合 `.editorconfig`（CRLF；脚本 .cs 为 LF） | 规则 19（src/tests/活文档/脚本/hook 的行尾、无 BOM 与末尾换行）；gate 第 3–5 步 `dotnet format --verify-no-changes`（缩进/风格） |
-| 诊断数只认 gate 报的去重后数字。MSBuild 会把同一条诊断输出两次 | gate 每步统一输出去重计数 |
-| 反馈走三通道单一入口：就地 / 全局 / 阻断，同一消息不得写多处 | 编译器 CS0272（`MainViewModel` 相关 setter 为 private）；`--selftest-m4`。`LibraryViewModel.StatusText` 不受此限 |
-| 提交正文以中文为主，允许英文标识符、路径与代码片段 | 约定，无自动检查：正文混排英文标识符，语言判定不可靠 |
-| force push 与历史改写需操作者批准，改写前先导出 bundle | 约定，无自动检查：批准是对话判断，bundle 在仓库外、仓库内脚本无法校验；见「本地开发工作流」 |
+无自动检查的约定：提交正文以中文为主（允许英文标识符、路径与代码片段）；force push 与历史改写需操作者批准，改写前先按「本地开发工作流」导出 bundle。
