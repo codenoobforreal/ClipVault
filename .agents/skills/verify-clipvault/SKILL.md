@@ -1,6 +1,6 @@
 ---
 name: verify-clipvault
-description: Drive and prove ClipVault, a Windows desktop GUI app (Avalonia 12 + libmpv + FFmpeg CLI) that opens videos, plays 4K originals in-app with hardware decoding, seeks by clicking or dragging a timeline, handles playback shortcuts, and generates 1080p, 720p, or 480p proxies on demand with failure fallback. Use when asked to verify playback, controls, timeline seek, proxy or quality switching, or the green packaged build. Launch the real app, run the built-in --selftest entry, capture window evidence, and inspect reports.
+description: Drive and prove ClipVault, a Windows desktop GUI app (Avalonia 12 + libmpv + FFmpeg CLI) that opens videos, plays 4K originals in-app with hardware decoding, seeks by clicking or dragging a timeline, handles playback shortcuts, and generates 1080p, 720p, or 480p proxies on demand with failure fallback. Use when asked to verify playback, controls, timeline seek, proxy or quality switching, the green packaged build, or adding/adjusting automated or headless UI tests. Launch the real app, run the built-in --selftest entry, capture window evidence, and inspect reports; use the test-layer map below to choose unit, windowless-flow, headless-UI or real-window checks.
 ---
 
 # Verify ClipVault (M0)
@@ -13,6 +13,14 @@ ClipVault.exe --selftest <video> --selftest-report <report.json>
 ```
 
 It runs the real UI code paths (`OpenFileAsync`, ComboBox `SelectionChanged` -> `OnQualitySelectionChanged`, routed window key events through the tunnel shortcut handler, the timeline handlers, proxy failure fallback) on a real Avalonia window with a real libmpv child HWND, real FFmpeg/FFprobe, real hardware decode, and writes a JSON report plus a process exit code. Scenario names are listed below; the helper asserts each scenario's expected check count (`EXPECTED_CHECKS`) and fails the run on a mismatch, so a truncated or silently-extended scenario cannot pass (all use isolated temporary databases/directories/caches, never the real library). GUI-only states (startup, media-library view, layout) are proven with window screenshots. Do not inject synthetic OS keyboard/mouse input into the shared desktop and do not move the cursor; the helper never does.
+
+## Automated test layers
+
+Choose the cheapest layer that can fail for the change under test:
+
+- `tests/ClipVault.Tests/` (MSTest): pure logic plus windowless `Verification/` flows (`LibraryCore`, `Search`, `Backup`, `MediaProcess`, bulk import). Run with `dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`. Flow tests self-skip (Inconclusive) when the test clip or `runtime/ffmpeg` is missing; they never open a window or libmpv and isolate their writable root via `CLIPVAULT_ROOT`.
+- `tests/ClipVault.HeadlessTests/` (xUnit v3 + `Avalonia.Headless.XUnit`): loads the real `App.axaml`, `MainWindow` and `LibraryView` in memory and covers compiled bindings, playback-state label derivation, keyboard/text input and visibility bindings. MSTest has no official Avalonia.Headless integration, so keep UI tests in this xUnit project. Setup: `[assembly: AvaloniaTestApplication(typeof(TestAppBuilder))]` with `AppBuilder.Configure<ClipVault.App>().UseHeadless(new AvaloniaHeadlessPlatformOptions())`; call `Dispatcher.UIThread.RunJobs()` after `Show()`; without startup args the window opens the library view (`PlayerRoot` hidden); isolate `CLIPVAULT_ROOT` in a module initializer so `AppServices` does not touch dev data. No real window, libmpv or GPU is needed.
+- `gate --full`: runs both test projects plus real-window smoke scenarios `default`, `eof` and `proxy-failure` through this helper. The `library`, `m2`, `m3`, `m4`, `m5` window-shell flows stay release-time manual checks: their windowless logic runs in `dotnet test`, while their shells spawn external player processes or take longer and are less stable in the routine gate.
 
 ## Launch
 

@@ -38,10 +38,11 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 
 ## 本仓库专有规则（ClipVault）
 
+- **证明行尾/编码类规则**：检查器不要用 `git diff` / `git status` 枚举待检文件——Git 会归一化 CRLF↔LF，只改行尾会显示无改动而假通过；要直接遍历约定路径读字节并报出行号。临时改坏用 `git checkout -- <file>` 恢复，不留探针文件。规则 20 的证明在 `main` 上临时改动（预期只报主工作树脏或分支不对）并立即还原，其他规则的证明在 linked worktree 的特性分支上做，避免两类失败混在一起。
 - **提交正文**：以中文为主，允许英文标识符、路径与代码片段；正文语言不可靠判定，不做检查。提交主题语言与 Conventional 前缀已由规则 5 强制，不在此重复。
 - **历史改写**：先 `git bundle create ../clipvault-backups/<日期>-<tip>.bundle --all` 导出仓库外备份——`.artifacts/` 会被发布清理误删，备份不放仓库内。改写用 `git commit-tree <tree> -p <prev>` 链式构造新链：不碰工作区、树必然与原 tip 一致，`git diff <新> <旧> --stat` 为空加 `git rev-list --count` 核验后跑 gate。推送远端仅在操作者明确批准后用 `git push --force-with-lease`；治理约定以 `AGENTS.md`「本地开发工作流」为准，此处不重复细节以免两处漂移。为修提交语言而改写时，另查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交。
 - **SSH 新端点主机键**：首次接入新 SSH 端点（如 `ssh.github.com:443`）不许把 keyscan 输出直接写进 known_hosts。流程：`ssh-keyscan -t ed25519 <host>` 实测键 → `ssh-keygen -lf` 算指纹 → 与官方公布指纹逐字符比对，并与本机已信任键（如 `github.com`）对照原始公钥 → 让操作者在 Git 交互确认框里点 OK。
 - **环境注记**：Shell 可能在会话中途切换（PowerShell ↔ Git Bash）：写命令前先确认 Shell 种类，bash 里跑 PowerShell 片段用 `pwsh -NoProfile -File <脚本>`。沙箱默认只放行仓库目录，操作仓库外路径（`../`、`~/.ssh`、gh 凭据文件等）会被拒——预判到就先说明理由，再显式跳出沙箱执行。
 - **中断报告**：长任务被打断或操作者问“进行到哪里了 / 怎么停止了”时，先列出已完成、未完成、下一步，再继续；不要只回“继续”或静默。
 
-提交主题语言已由 `scripts/check-repeated-mistakes.cs` 强制（扫描 HEAD 最近 20 条）。提交正文语言与「先报进度再继续」已评估为不工具化：判据不可靠（正文混排英文标识符、进度是对话行为），修复成本高（改写历史）；两者的替代约定写在 `AGENTS.md` 的「常用命令 · 进度报告」与规则表末尾，不再作为 backlog 悬挂。当前 backlog：origin URL 必须为 SSH deploy key 别名（尚无历史违反样本，攒到第一次违反再加规则）；错分支提交防护（仅发生 1 次，等再现）；AGENTS.md/README 里 `gate.cs -- --<档位>` 与 gate.cs 实际接受的档位同步检查（CI 时代 `--ci` 漂移过，但文档与代码同提交修掉，无失败历史态可证明）。
+提交主题语言已由 `scripts/check-repeated-mistakes.cs` 强制（扫描 HEAD 最近 20 条）。提交正文语言与「先报进度再继续」已评估为不工具化：判据不可靠（正文混排英文标识符、进度是对话行为），修复成本高（改写历史）；两者的替代约定写在 `AGENTS.md` 的「常用命令 · 进度报告」与规则表末尾，不再作为 backlog 悬挂。当前 backlog：origin URL 必须为 SSH deploy key 别名（尚无历史违反样本，攒到第一次违反再加规则）；AGENTS.md/README 里 `gate.cs -- --<档位>` 与 gate.cs 实际接受的档位同步检查（CI 时代 `--ci` 漂移过，但文档与代码同提交修掉，无失败历史态可证明）；`control_clipvault.cs` 场景清单与 gate 冒烟清单、文档的一致性检查（目前靠人工评估选定场景，尚无失败样本）。

@@ -74,10 +74,12 @@
 //      dotnet format only covers C# projects; markdown, axaml, json and csproj silently drift
 //      when edited with sed/redirects or written by tools that default to LF. The error names
 //      file and line.
-//  20. main worktree stays clean: no uncommitted or untracked changes while on branch `main`.
-//      Development belongs in a feature branch / git worktree; editing main directly makes
-//      merges and gate runs dirty and was the default shortcut for agents. Checked on the
-//      working tree only (skipped for --ref).
+//  20. The main checkout stays on `main` and clean: no feature branch checked out there and no
+//      uncommitted/untracked changes. All development happens in a linked worktree
+//      (`git worktree add ../clipvault-dev/<branch> -b <branch>`), so the main worktree can
+//      always run gate/pack from a clean main. Switching to a feature branch inside the main
+//      worktree is rejected the same way as editing it. Checked on the working tree only
+//      (skipped for --ref).
 //      (rules 19-20 are checked on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
@@ -918,10 +920,31 @@ static string? FormatProblem(byte[] bytes, bool expectsLf, out int badLine)
 static List<string> CheckMainWorktreeClean(string root)
 {
     var errors = new List<string>();
-    string branch = RunGit(root, ["branch", "--show-current"], throwOnError: false).Trim();
-    if (branch != "main")
+    static string ResolveDir(string root, string raw)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.Length == 0)
+        {
+            return "";
+        }
+        return Path.GetFullPath(Path.IsPathRooted(trimmed) ? trimmed : Path.Combine(root, trimmed))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+    string gitDir = ResolveDir(root, RunGit(root, ["rev-parse", "--git-dir"], throwOnError: false));
+    string commonDir = ResolveDir(root, RunGit(root, ["rev-parse", "--git-common-dir"], throwOnError: false));
+    bool linkedWorktree = gitDir.Length > 0 && commonDir.Length > 0 &&
+        !string.Equals(gitDir, commonDir, StringComparison.OrdinalIgnoreCase);
+    if (linkedWorktree)
     {
         return errors;
+    }
+
+    string branch = RunGit(root, ["branch", "--show-current"], throwOnError: false).Trim();
+    if (branch.Length > 0 && branch != "main")
+    {
+        errors.Add($"主工作树必须在 main（当前检出 {branch}）；所有开发在 linked worktree 进行：" +
+                   $"运行 git switch main 切回主分支，再运行 git worktree add ../clipvault-dev/{branch} {branch} " +
+                   $"（新分支用 -b {branch}），在新工作树里改动并提交");
     }
     var dirty = SplitLines(RunGit(root, ["status", "--porcelain", "--untracked-files=normal"], throwOnError: false))
         .Where(l => l.Trim().Length > 0)
@@ -931,9 +954,9 @@ static List<string> CheckMainWorktreeClean(string root)
         return errors;
     }
     string sample = string.Join("、", dirty.Take(3).Select(l => l.Trim()));
-    errors.Add($"main 主工作树有 {dirty.Count} 项未提交改动（{sample}{(dirty.Count > 3 ? "…" : "")}）；" +
+    errors.Add($"主工作树有 {dirty.Count} 项未提交改动（{sample}{(dirty.Count > 3 ? "…" : "")}）；" +
                "主工作树必须保持在 main 且干净：先运行 git worktree add ../clipvault-dev/<分支名> -b <分支名>，" +
-               "在新工作树里改动并提交后再合并回 main");
+               "在新工作树里改动并提交后再合并回 main（已有的未提交改动先 git stash 搬过去或还原）");
     return errors;
 }
 
