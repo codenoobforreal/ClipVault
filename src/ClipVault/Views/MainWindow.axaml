@@ -3,6 +3,7 @@
         xmlns:vm="using:ClipVault.ViewModels"
         xmlns:controls="using:ClipVault.Controls"
         xmlns:views="using:ClipVault.Views"
+        xmlns:ed="using:ClipVault.Editing"
         x:Class="ClipVault.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="ClipVault · 媒体库与播放"
@@ -17,12 +18,14 @@
 
     <!-- 工具栏 -->
     <Border Grid.Row="0" Background="#141821" BorderBrush="#232A36" BorderThickness="0,0,0,1" Padding="14,10">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto">
         <Button Grid.Column="0" Classes="accent" Content="打开视频" Padding="18,7" CornerRadius="6"
                 Focusable="False" Click="OnOpenClick" />
         <Button Grid.Column="1" Content="媒体库" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
                 Focusable="False" Click="OnShowLibraryClick" />
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="18,0,0,0" VerticalAlignment="Center">
+        <Button Grid.Column="2" x:Name="EditToggleButton" Content="{Binding EditButtonLabel}" Padding="14,7" CornerRadius="6" Margin="10,0,0,0"
+                Focusable="False" Click="OnEditToggleClick" />
+        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="18,0,0,0" VerticalAlignment="Center">
           <TextBlock Text="画质档位" Foreground="#9AA4B2" VerticalAlignment="Center" />
           <ComboBox x:Name="QualityBox" Width="200"
                     ItemsSource="{Binding QualityOptions}"
@@ -37,15 +40,78 @@
           <TextBlock Text="{Binding ProxyStatusText}" Foreground="#F5C26B" VerticalAlignment="Center"
                      Margin="6,0,0,0" MaxWidth="280" TextTrimming="CharacterEllipsis" />
         </StackPanel>
-        <TextBlock Grid.Column="4" Text="{Binding NoticeText}" Foreground="#F08A5D" VerticalAlignment="Center"
+        <TextBlock Grid.Column="5" Text="{Binding NoticeText}" Foreground="#F08A5D" VerticalAlignment="Center"
                    TextWrapping="Wrap" MaxWidth="430" TextAlignment="Right" IsVisible="{Binding HasNotice}" />
       </Grid>
     </Border>
 
-    <!-- 视频区：原生子窗口（libmpv wid），不叠加 Avalonia 控件以避免 airspace 遮挡 -->
-    <Border Grid.Row="1" Background="Black" ClipToBounds="True">
-      <controls:MpvNativeHost x:Name="VideoHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-    </Border>
+    <!-- 视频区 + 剪辑台侧栏：原生子窗口（libmpv wid），不叠加 Avalonia 控件以避免 airspace 遮挡 -->
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+      <Border Grid.Column="0" Background="Black" ClipToBounds="True">
+        <controls:MpvNativeHost x:Name="VideoHost" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+      </Border>
+
+      <!-- 剪辑台（M4）：关键帧裁剪点 + 片段列表 + 无损裁剪/合并导出 + 系统播放器兜底 -->
+      <Border Grid.Column="1" x:Name="EditPanel" Width="360" IsVisible="False" Background="#12151C"
+              BorderBrush="#232A36" BorderThickness="1,0,0,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="14,10" Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="剪辑台（无损裁剪 / 合并）" FontSize="15" FontWeight="SemiBold" Foreground="#E6EAF0" />
+              <Button Grid.Column="1" x:Name="EditExitButton" Content="退出" Padding="10,3" CornerRadius="5" Click="OnEditExitClick" />
+            </Grid>
+            <TextBlock Text="{Binding EditSourceText}" Foreground="#C7D0DD" FontSize="12" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding EditKeyframeText}" Foreground="#9AA4B2" FontSize="12" TextWrapping="Wrap" />
+            <Border Height="1" Background="#232A36" Margin="0,2" />
+            <TextBlock Text="裁剪点（只能落在关键帧上，终点可为片尾）" Foreground="#9AA4B2" FontSize="12" />
+            <Grid ColumnDefinitions="Auto,*,Auto,*,Auto" ColumnSpacing="6">
+              <TextBlock Grid.Column="0" Text="起点" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+              <TextBox Grid.Column="1" x:Name="EditStartBox" Height="30" CornerRadius="5" Background="#141821" BorderBrush="#2A3242"
+                       Text="{Binding EditStartText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+              <TextBlock Grid.Column="2" Text="终点" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0" />
+              <TextBox Grid.Column="3" x:Name="EditEndBox" Height="30" CornerRadius="5" Background="#141821" BorderBrush="#2A3242"
+                       Text="{Binding EditEndText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+              <TextBlock Grid.Column="4" Text="秒" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+            </Grid>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+              <Button Grid.Column="0" x:Name="SetStartButton" Content="起点 = 播放头（吸附）" Padding="6,4" CornerRadius="5"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnEditSetStartClick" />
+              <Button Grid.Column="1" x:Name="SetEndButton" Content="终点 = 播放头（吸附）" Padding="6,4" CornerRadius="5"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnEditSetEndClick" />
+            </Grid>
+            <Button x:Name="AddSegmentButton" Classes="accent" Content="添加片段" Padding="12,5" CornerRadius="5" Click="OnEditAddSegmentClick" />
+            <TextBlock x:Name="EditMessageText" Text="{Binding EditMessage}" Foreground="#F5C26B" FontSize="12" TextWrapping="Wrap"
+                       IsVisible="{Binding HasEditMessage}" />
+            <Border Height="1" Background="#232A36" Margin="0,2" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="片段列表（按顺序合并/导出）" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding SegmentCountText}" Foreground="#9AA4B2" FontSize="12" />
+            </Grid>
+            <ListBox x:Name="SegmentList" ItemsSource="{Binding Segments}" SelectedItem="{Binding SelectedSegment, Mode=TwoWay}"
+                     MaxHeight="130" Background="#0F131A" BorderBrush="#232A36" BorderThickness="1" Padding="4">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="ed:ClipSegment">
+                  <TextBlock Text="{Binding SummaryText}" FontSize="12" Foreground="#D7DEE9" FontFamily="Consolas" />
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button x:Name="RemoveSegmentButton" Content="移除选中" Padding="10,4" CornerRadius="5" Click="OnEditRemoveSegmentClick" IsEnabled="{Binding HasSegments}" />
+              <Button x:Name="ClearSegmentsButton" Content="清空片段" Padding="10,4" CornerRadius="5" Click="OnEditClearSegmentsClick" IsEnabled="{Binding HasSegments}" />
+            </StackPanel>
+            <Border Height="1" Background="#232A36" Margin="0,2" />
+            <Button x:Name="ExportButton" Classes="accent" Content="导出片段 / 合并…" Padding="12,6" CornerRadius="5" Click="OnEditExportClick" IsEnabled="{Binding !IsExporting}" />
+            <ProgressBar x:Name="ExportProgressBar" Minimum="0" Maximum="1" Value="{Binding ExportProgress}" Height="6" IsVisible="{Binding IsExporting}" />
+            <TextBlock Text="{Binding ExportProgressText}" Foreground="#C7D0DD" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding IsExporting}" />
+            <Button x:Name="CancelExportButton" Content="取消导出" Padding="10,4" CornerRadius="5" Click="OnEditCancelExportClick" IsEnabled="{Binding IsExporting}" />
+            <TextBlock Text="{Binding ExportStatusText}" Foreground="#9AA4B2" FontSize="12" TextWrapping="Wrap"
+                       IsVisible="{Binding ExportStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <Border Height="1" Background="#232A36" Margin="0,2" />
+            <Button x:Name="EditSystemPlayerButton" Content="系统播放器打开原片" Padding="10,5" CornerRadius="5" Click="OnEditSystemPlayerClick" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
 
     <!-- 时间轴 -->
     <Border Grid.Row="2" Background="#12151C" Padding="16,10,16,4">

@@ -358,7 +358,7 @@ def _read_log_delta(target: Target, offset: int) -> str:
         return ""
 
 
-def _launch_process(target: Target, video: Path | None, log_offset: int) -> dict:
+def _launch_process(target: Target, video: Path | None, log_offset: int, start_edit: bool = False) -> dict:
     if not target.exe.is_file():
         raise SystemExit(f"target exe missing: {rel(target.exe)} (build first, see SKILL.md Launch)")
     if not target.locate_libmpv():
@@ -366,6 +366,8 @@ def _launch_process(target: Target, video: Path | None, log_offset: int) -> dict
     args = [str(target.exe)]
     if video is not None:
         args.append(str(video))
+    if start_edit:
+        args.append("--start-edit")
     proc = subprocess.Popen(
         args,
         cwd=str(REPO),
@@ -383,6 +385,7 @@ def _launch_process(target: Target, video: Path | None, log_offset: int) -> dict
         "bundle_root": str(target.bundle_root),
         "root": str(target.root),
         "video": str(video) if video is not None else None,
+        "start_edit": bool(start_edit),
         "started_at": datetime.now().isoformat(timespec="seconds"),
         "log_offset": log_offset,
         "hwnd": None,
@@ -417,7 +420,18 @@ def _wait_ready(target: Target, state: dict, timeout: float = 20.0) -> tuple[boo
         if "mpv init failed" in delta:
             reason = "log reports 'mpv init failed'"
             break
-        if win and ("mpv initialized:" in delta or "library ready:" in delta):
+        if state.get("start_edit"):
+            if win and "edit thumbnails ready:" in delta:
+                state["hwnd"] = win[0]
+                state["title"] = win[1]
+                _write_state(state)
+                ready_line = next(l for l in delta.splitlines() if "edit thumbnails ready:" in l)
+                time.sleep(0.6)
+                if not _pid_alive(pid):
+                    reason = "process exited shortly after entering edit mode"
+                    break
+                return True, ready_line
+        elif win and ("mpv initialized:" in delta or "library ready:" in delta):
             state["hwnd"] = win[0]
             state["title"] = win[1]
             _write_state(state)
@@ -620,6 +634,8 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         argv = [str(target.exe), "--selftest-m2", str(video), "--selftest-report", str(report)]
     elif args.scenario == "m3":
         argv = [str(target.exe), "--selftest-m3", str(video), "--selftest-report", str(report)]
+    elif args.scenario == "m4":
+        argv = [str(target.exe), "--selftest-m4", str(video), "--selftest-report", str(report)]
     else:
         argv = [str(target.exe), "--selftest", str(video), "--selftest-report", str(report)]
         if args.scenario == "proxy-failure":
@@ -784,7 +800,10 @@ def cmd_capture(args: argparse.Namespace) -> int:
     out = Path(args.out)
     if not out.is_absolute():
         out = REPO / out
-    state = _launch_process(target, video, _log_size(target))
+    if args.edit and video is None:
+        print("capture: --edit requires --video", file=sys.stderr)
+        return 2
+    state = _launch_process(target, video, _log_size(target), start_edit=args.edit)
     try:
         ready, info = _wait_ready(target, state)
         if not ready:
@@ -859,7 +878,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--video", required=True, help="video clip, e.g. testdata/clip_4k_h264.mp4")
     sp.add_argument("--name", required=True, help="evidence folder name under .artifacts/verify-clipvault/")
     sp.add_argument("--proxy-height", type=int, choices=[480, 720, 1080], default=720, help="proxy tier exercised by the selftest (default 720)")
-    sp.add_argument("--scenario", choices=["default", "proxy-failure", "library", "m2", "m3"], default="default", help="selftest scenario (default, proxy-failure fallback check, library CRUD check, m2 search/relocation check, or m3 backup/restore check)")
+    sp.add_argument("--scenario", choices=["default", "proxy-failure", "library", "m2", "m3", "m4"], default="default", help="selftest scenario (default, proxy-failure fallback check, library CRUD check, m2 search/relocation check, m3 backup/restore check, or m4 editing check)")
     add_target(sp)
     sp.set_defaults(func=cmd_selftest)
 
@@ -888,6 +907,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--video", default=None, help="optional startup video")
     sp.add_argument("--out", required=True, help="output PNG path (relative to repo root)")
     sp.add_argument("--settle", type=float, default=2.5, help="seconds to wait after ready before capturing (default 2.5)")
+    sp.add_argument("--edit", action="store_true", help="open the startup video and enter the M4 edit desk before capturing")
     add_target(sp)
     sp.set_defaults(func=cmd_capture)
     return p
