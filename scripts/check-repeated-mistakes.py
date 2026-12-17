@@ -5,7 +5,15 @@ Checks (each error names the fix to use):
   1. FFmpeg/FFprobe process plumbing lives only in Media/MediaProcess.cs. The only other
      allowed Process.Start is the shell association in Library/SystemPlayer.cs.
   2. Playback UI state has one owner: MainViewModel.ApplyPlaybackState. PlayPauseLabel is
-    computed, and no other file writes PlayPauseLabel / IsPaused / IsEnded directly.
+     computed, and no other file writes PlayPauseLabel / IsPaused / IsEnded directly.
+  3. No hardcoded target-framework literal (net<NN>.<M>, e.g. the TFM spelled out) outside
+     the csproj in live surfaces (README/AGENTS/GLOSSARY, scripts/, .agents/). A TFM bump
+     breaks every such path; derive from src/ClipVault/ClipVault.csproj instead.
+     Historical reports in docs/ are exempt.
+  4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 version strings in
+     scripts/. pack.sh derives them from the csproj and obj/project.assets.json.
+  5. Commit subjects on the current branch are Chinese; Conventional Commits prefixes stay
+     untranslated. Scans the last 20 subjects of HEAD.
 
 Usage:
   python scripts/check-repeated-mistakes.py                 # working tree
@@ -22,6 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = "src/ClipVault"
+CSPROJ = f"{SRC}/ClipVault.csproj"
 STATE_OWNER = f"{SRC}/ViewModels/MainViewModel.cs"
 PROCESS_ALLOWED = {
     f"{SRC}/Media/MediaProcess.cs",
@@ -32,10 +41,75 @@ PROCESS_RE = re.compile(r"\bnew\s+ProcessStartInfo\b|\bProcess\.Start\s*\(")
 STATE_WRITE_RE = re.compile(r"\.(PlayPauseLabel|IsPaused|IsEnded)\s*=(?!=)")
 STRING_RE = re.compile(r'\$?"(?:[^"\\]|\\.)*"')
 
+# rule 3/4: live surfaces scanned for version hardcoding
+TFM_SURFACE_DIRS = ["scripts", ".agents"]
+TFM_SURFACE_FILES = ["README.md", "AGENTS.md", "GLOSSARY.md"]
+TFM_SUFFIXES = {".py", ".sh", ".md"}
+TFM_RE = re.compile(r"\bnet\d+\.\d+\b")
+PKG_VER_RE = re.compile(
+    r"\b(Microsoft\.Data\.Sqlite|SQLitePCLRaw\.bundle_e_sqlite3)\s+\d+\.\d+\.\d+"
+)
+
+# rule 5: commit subjects must be Chinese (prefixes exempt)
+COMMIT_COUNT = 20
+CONVENTIONAL_PREFIX_RE = re.compile(r"^(?:merge: )?[a-z]+(?:\([a-z0-9._-]+\))?: ")
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
 
 def code_only(line: str) -> str:
     """Drop string literals so interpolated status text cannot look like an assignment."""
     return STRING_RE.sub('""', line)
+
+
+def csproj_tfm(ref: str | None) -> str:
+    text = csproj_text(ref)
+    match = re.search(r"<TargetFramework>([^<]+)</TargetFramework>", text)
+    if not match:
+        return ""
+    return match.group(1).strip()
+
+
+def csproj_text(ref: str | None) -> str:
+    if ref:
+        return subprocess.run(
+            ["git", "-C", str(ROOT), "show", f"{ref}:{CSPROJ}"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+    return (ROOT / CSPROJ).read_text(encoding="utf-8")
+
+
+def live_surface_files(ref: str | None):
+    """Yield (relpath, text) for every live-surface file at the given ref (or working tree)."""
+    if ref:
+        names = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-tree", "-r", "--name-only", ref],
+            capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+        for rel in names:
+            path = Path(rel)
+            if path.suffix not in TFM_SUFFIXES:
+                continue
+            if path.parts and path.parts[0] == "docs":
+                continue  # historical reports keep the versions they shipped with
+            if not (rel in TFM_SURFACE_FILES or (path.parts and path.parts[0] in TFM_SURFACE_DIRS)):
+                continue
+            text = subprocess.run(
+                ["git", "-C", str(ROOT), "show", f"{ref}:{rel}"],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            yield rel, text
+    else:
+        candidates = [(ROOT / f) for f in TFM_SURFACE_FILES if (ROOT / f).exists()]
+        for d in TFM_SURFACE_DIRS:
+            base = ROOT / d
+            if base.exists():
+                candidates.extend(p for p in base.rglob("*") if p.is_file())
+        for path in sorted(candidates):
+            if path.suffix not in TFM_SUFFIXES:
+                continue
+            if "obj" in path.parts or "bin" in path.parts:
+                continue
+            yield path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
 
 
 def sources(ref: str | None):
@@ -58,6 +132,48 @@ def sources(ref: str | None):
             if "obj" in path.parts or "bin" in path.parts:
                 continue
             yield path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
+
+
+def check_versions(ref: str | None) -> list[str]:
+    """Rules 3+4: hardcoded TFM / package versions in live surfaces."""
+    errors: list[str] = []
+    for rel, text in live_surface_files(ref):
+        if rel == CSPROJ:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            m = TFM_RE.search(line)
+            if m:
+                errors.append(
+                    f"{rel}:{lineno}: hardcoded target-framework literal '{m.group(0)}'; "
+                    f"derive from {CSPROJ} (single source of truth) or write "
+                    f"bin/Debug/<TargetFramework> -- it breaks on every TFM bump"
+                )
+            m = PKG_VER_RE.search(line)
+            if m:
+                errors.append(
+                    f"{rel}:{lineno}: hardcoded package version '{m.group(0)}'; "
+                    f"derive from {CSPROJ} / obj/project.assets.json like pack.sh does"
+                )
+    return errors
+
+
+def check_commits() -> list[str]:
+    """Rule 5: recent commit subjects on HEAD must be Chinese (prefix exempt)."""
+    subjects = subprocess.run(
+        ["git", "-C", str(ROOT), "log", f"-{COMMIT_COUNT}", "--format=%s"],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    errors: list[str] = []
+    for subject in subjects:
+        core = CONVENTIONAL_PREFIX_RE.sub("", subject)
+        if CJK_RE.search(core):
+            continue
+        errors.append(
+            f"commit subject is not Chinese: '{subject}'; rewrite with "
+            f"git commit --amend / rebase keeping the Conventional Commits prefix, and "
+            f"export a bundle backup before rewriting history"
+        )
+    return errors
 
 
 def check(ref: str | None) -> list[str]:
@@ -96,6 +212,8 @@ def check(ref: str | None) -> list[str]:
                 )
     if not owner_seen:
         errors.append(f"missing {STATE_OWNER}")
+    errors.extend(check_versions(ref))
+    errors.extend(check_commits())
     return errors
 
 
@@ -112,7 +230,7 @@ def main() -> int:
         if len(errors) > 60:
             print(f"  ... and {len(errors) - 60} more")
         return 1
-    print(f"PASS [{where}] playback state owner and media process boundary intact")
+    print(f"PASS [{where}] playback state owner, media process boundary, and version-source rules intact")
     return 0
 
 

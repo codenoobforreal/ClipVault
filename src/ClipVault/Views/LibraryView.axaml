@@ -60,7 +60,7 @@
           <TextBlock Text="关键词" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
           <TextBox x:Name="FilterKeywordBox" Classes="field" Width="210" Height="30"
                    Text="{Binding FilterKeyword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                   Watermark="编号/标题/人员/类别" />
+                   PlaceholderText="编号/标题/人员/类别" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
           <TextBlock Text="编号" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
@@ -85,10 +85,10 @@
         <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
           <TextBlock Text="时长≥" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
           <TextBox x:Name="FilterMinDurationBox" Classes="field" Width="60" Height="30"
-                   Text="{Binding FilterMinDuration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Watermark="秒" />
+                   Text="{Binding FilterMinDuration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="秒" />
           <TextBlock Text="≤" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
           <TextBox x:Name="FilterMaxDurationBox" Classes="field" Width="60" Height="30"
-                   Text="{Binding FilterMaxDuration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Watermark="秒" />
+                   Text="{Binding FilterMaxDuration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="秒" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,3,10,3">
           <TextBlock Text="分辨率" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" />
@@ -202,29 +202,29 @@
                 <StackPanel Grid.Column="0">
                   <TextBlock Classes="fieldLabel" Text="编号" />
                   <TextBox x:Name="CodeBox" Classes="field" Text="{Binding EditCode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                           Watermark="业务标识，例如 ABC-001" />
+                           PlaceholderText="业务标识，例如 ABC-001" />
                 </StackPanel>
                 <StackPanel Grid.Column="1">
                   <TextBlock Classes="fieldLabel" Text="标题" />
                   <TextBox x:Name="TitleBox" Classes="field" Text="{Binding EditTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                           Watermark="标题" />
+                           PlaceholderText="标题" />
                 </StackPanel>
               </Grid>
 
               <TextBlock Classes="fieldLabel" Text="演员（逗号、顿号或分号分隔）" />
               <TextBox x:Name="ActorsBox" Classes="field" Text="{Binding EditActors, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                       Watermark="多个演员用 、 或逗号分隔" />
+                       PlaceholderText="多个演员用 、 或逗号分隔" />
 
               <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                 <StackPanel Grid.Column="0">
                   <TextBlock Classes="fieldLabel" Text="导演（分隔同上）" />
                   <TextBox x:Name="DirectorsBox" Classes="field" Text="{Binding EditDirectors, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                           Watermark="导演" />
+                           PlaceholderText="导演" />
                 </StackPanel>
                 <StackPanel Grid.Column="1">
                   <TextBlock Classes="fieldLabel" Text="类别（分隔同上）" />
                   <TextBox x:Name="CategoriesBox" Classes="field" Text="{Binding EditCategories, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                           Watermark="类别" />
+                           PlaceholderText="类别" />
                 </StackPanel>
               </Grid>
 

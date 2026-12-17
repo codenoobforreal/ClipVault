@@ -1,12 +1,12 @@
 # ClipVault verification map
 
-This directory is the maintained source for verifying the user-facing behavior of ClipVault (M0). Read this index before driving the app, then use the matching feature file as the recipe. ClipVault is a Windows desktop GUI app (Avalonia 11 + libmpv + FFmpeg CLI) with one window and no HTTP/CLI/service surface.
+This directory is the maintained source for verifying the user-facing behavior of ClipVault (M0). Read this index before driving the app, then use the matching feature file as the recipe. ClipVault is a Windows desktop GUI app (Avalonia 12 + libmpv + FFmpeg CLI) with one window and no HTTP/CLI/service surface.
 
 ## Baseline preconditions
 
 - Run every command from the repository root `C:/project/clipvault` (Git Bash on Windows).
 - Helper invocation: `python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command>`.
-- Choose one target: dev (`src/ClipVault/bin/Debug/net10.0/ClipVault.exe`, bundle root = repo root) or dist (`dist/ClipVault/ClipVault.exe`, bundle root = `dist/ClipVault`). Default is dev; pass `--target dist` for the green package.
+- Choose one target: dev (`src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe`, bundle root = repo root) or dist (`dist/ClipVault/ClipVault.exe`, bundle root = `dist/ClipVault`). Default is dev; pass `--target dist` for the green package.
 - Optional isolated writable root: pass `--root .artifacts/verify-clipvault/roots/<label>` to `doctor`/`selftest`/`capture`/`launch`. The helper sets `CLIPVAULT_ROOT` so the app writes `config.json`, `data/clipvault.log`, and `proxies/` only under that dir, while tools still come from the target's bundle root. This is the recommended baseline for fresh-profile proofs and leaves the repo's `data/`/`proxies/` untouched.
 - Build the dev target before verifying code changes: `dotnet build src/ClipVault/ClipVault.csproj -c Debug`. Rebuild the package with `bash scripts/pack.sh` or `... control_clipvault.py pack` if `dist/` is stale.
 - Seed media: `testdata/clip_4k_h264.mp4` (3840×2160, 30 fps, H.264 High, 12.00 s, AAC) and `testdata/clip_4k_hevc10.mp4` (3840×2160, HEVC Main10, 8.00 s). Regenerate with `bash scripts/make-testdata.sh` if missing; doctor validates their shape.

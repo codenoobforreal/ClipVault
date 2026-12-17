@@ -562,16 +562,13 @@ public partial class MainWindow : Window
 
     private void OnDragOverFiles(object? sender, DragEventArgs e)
     {
-#pragma warning disable CS0618 // Avalonia 11.3 仍支持 Data；DataTransfer 新 API 留待后续迁移
-        e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None;
-#pragma warning restore CS0618
+        // Avalonia 12：拖放数据统一走 DataTransfer / DataFormat
+        e.DragEffects = e.DataTransfer.Formats.Contains(DataFormat.File) ? DragDropEffects.Copy : DragDropEffects.None;
     }
 
     private async void OnDropFiles(object? sender, DragEventArgs e)
     {
-#pragma warning disable CS0618
-        var files = e.Data.GetFiles();
-#pragma warning restore CS0618
+        var files = e.DataTransfer.TryGetFiles();
         var path = files?.Select(f => f.TryGetLocalPath()).FirstOrDefault(p => !string.IsNullOrEmpty(p));
         if (!string.IsNullOrEmpty(path)) await OpenWhenReadyAsync(path!);
     }

@@ -23,7 +23,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 ## 环境要求
 
 - Windows 10 或 Windows 11，x64。
-- .NET 10 SDK，用于构建。
+- .NET 11 SDK（11.0.101+，STS），用于构建。
 - FFmpeg 9.x 的 `ffmpeg.exe` 和 `ffprobe.exe`。开发运行时从 `PATH` 查找；打包时复制到 `dist/ClipVault/runtime/ffmpeg/`。
 - libmpv 2.x 的 `libmpv-2.dll`，放在 `runtime/libmpv/win-x64/libmpv-2.dll`。该文件不入库，获取方式见 [runtime/libmpv/README.md](runtime/libmpv/README.md)。
 - 4K 原片的应用内播放依赖 GPU 硬件解码。验证环境使用 AMD Radeon RX 6500 XT，解码后端为 D3D11VA。
@@ -51,9 +51,9 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    ```bash
    # 启动到媒体库
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe
    # 打开视频：自动入库并进入播放器
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe testdata/clip_4k_h264.mp4
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe testdata/clip_4k_h264.mp4
    ```
 
    不带参数启动时进入**媒体库**视图：左侧条目列表，右侧录入编号、标题、演员、导演、类别并保存，可重新探测、在应用内播放、用系统默认播放器打开或删除条目（不删除原片）。筛选栏支持关键词（FTS5 + 子串兜底）、编号、演员、导演、类别、时长区间、分辨率、视频/音频编码、文件状态组合筛选，结果分页「加载更多」。原片移动或改名后，刷新/启动会标记为丢失；点击「重定位历史目录」扫描所有条目原片所在目录，或「重定位目录…」选择目录（选中丢失条目时只重定位该条目）按大小预筛 + 内容指纹比对找回原片。工具栏「导出备份…」把媒体库导出为单文件 `.mblib`（zip：`manifest.json` + `library.json`，不含视频）；「导入备份 ▾」支持合并导入（按编号/内容指纹去重并合并元数据）或清空重建媒体库，导入后新条目原片缺失时可选择目标目录自动扫描重绑定。点击「入库视频…」可多选视频入库；把视频拖入窗口或点击播放器的「打开视频」也会自动入库，已在媒体库中的原片（按路径或内容指纹识别）直接复用条目不重复创建。数据库为 `data/library.db`（SQLite，WAL，FTS5）。
@@ -65,14 +65,14 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 23 项检查，M2 搜索/重定位自测 22 项、M3 备份/导入自测 11 项、M4 剪辑台自测 18 项、M5 压测自测 11 项（默认 1000 条合成条目 + 20 个真实小视频）、媒体进程 module 自测 15 项（3 项真实 adapter + 8 项 fake adapter + 1 项统一探测解析 + 3 项播放源状态机假 player / 假 proxy）、片尾状态与重播自测 6 项。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
 
    ```bash
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json
-   src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json
+   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json
    ```
 
    | 参数 | 作用 |
@@ -150,7 +150,7 @@ ClipVault/
 
 | 路径 | 内容 |
 |---|---|
-| `src/ClipVault/` | Avalonia 11 应用源码 |
+| `src/ClipVault/` | Avalonia 12 应用源码 |
 | `src/ClipVault/Backup/` | `.mblib` 备份模型、导出、校验与导入编排 |
 | `src/ClipVault/Editing/` | 剪辑模型、关键帧吸附校验、片段探测、无损裁剪/合并/重编码导出 |
 | `src/ClipVault/Library/` | SQLite 媒体库存储、条目模型、搜索、重定位与系统默认播放器 |
