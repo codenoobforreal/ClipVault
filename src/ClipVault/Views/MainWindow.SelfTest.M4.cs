@@ -15,7 +15,7 @@ namespace ClipVault.Views;
 /// <summary>
 /// M4 自测：剪辑台进入/退出、关键帧列表与播放头吸附、缩略图条预抽缓存、
 /// 片段增删与时间轴区间、剪辑中 720p 代理预览切换、
-/// 单段无损裁剪、参数一致多段无损合并、参数不一致重编码合并、导出取消与清理、
+/// 单段无损裁剪、参数一致多段无损合并、参数不一致拒绝合并并反馈差异、导出取消与清理、
 /// 真实外部播放器进程与播放失败系统播放器兜底。
 /// </summary>
 public partial class MainWindow
@@ -331,69 +331,57 @@ public partial class MainWindow
                     ? $"导出失败：{_vm.ExportStatusText}"
                     : $"模式={mergeRes.Mode}，无损={mergeRes.Lossless}，段数={mergeRes.SegmentCount}，时长={mergeRes.DurationSeconds:0.000}s，大小={MediaProbe.FormatSize(mergeRes.SizeBytes)}，耗时={mergeRes.ElapsedMs} ms；输出={mergeTech?.Summary}；参数签名一致={mergeTech?.Signature == sourceTech.Signature}；消息={mergeRes.Message}");
 
-            // ---------- 10. 参数不一致自动重编码合并（小夹具） ----------
-            string fixA = Path.Combine(fixtureDir, "mismatch_a.mp4");
-            string fixB = Path.Combine(fixtureDir, "mismatch_b.mp4");
-            await RunFfmpegFixtureAsync(new[]
-            {
-                "-hide_banner", "-loglevel", "error", "-y",
-                "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
-                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-                "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "30",
-                "-c:a", "aac", "-b:a", "96k", "-shortest", fixA,
-            });
-            await RunFfmpegFixtureAsync(new[]
-            {
-                "-hide_banner", "-loglevel", "error", "-y",
-                "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=25",
-                "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "25", "-an", fixB,
-            });
-            var fixATech = await ClipProbe.ProbeAsync(_tools.FfprobePath, fixA);
-            var fixBTech = await ClipProbe.ProbeAsync(_tools.FfprobePath, fixB);
-            string reencOut = Path.Combine(outDir, "merged_reencode.mp4");
-            var reencRes = await EditService.ExportSegmentsAsync(_tools.FfprobePath.Length > 0 ? _tools.FfmpegPath : "", _tools.FfprobePath,
-                new[]
-                {
-                    new ClipSegment { SourcePath = fixA, StartSeconds = 0, EndSeconds = fixATech.DurationSeconds, Index = 1 },
-                    new ClipSegment { SourcePath = fixB, StartSeconds = 0, EndSeconds = fixBTech.DurationSeconds, Index = 2 },
-                }, reencOut);
-            ClipTechInfo? reencTech = null;
-            if (reencRes != null && File.Exists(reencOut))
-                reencTech = await ClipProbe.ProbeAsync(_tools.FfprobePath, reencOut);
-            bool reencOk = reencRes != null && reencRes.Mode == "reencode-concat" && !reencRes.Lossless && reencRes.SegmentCount == 2
-                           && reencRes.Message.Contains("重编码合并")
-                           && reencRes.MismatchSummary.Contains("分辨率") && reencRes.MismatchSummary.Contains("音频")
-                           && reencRes.DurationSeconds is >= 3.7 and <= 4.7
-                           && reencTech != null && reencTech.VideoCodec == "h264" && reencTech.Width == 640 && reencTech.Height == 360
-                           && reencTech.PixelFormat == "yuv420p" && reencTech.HasAudio && reencTech.AudioCodec == "aac"
-                           && reencTech.AudioSampleRate == 48000 && reencTech.AudioChannels == 2
-                           && Math.Abs(reencTech.FpsValue - 30) < 0.1;
-            var reenc = reencRes!;
-            report.Metrics["reencode_merge_source.Duration_s"] = reenc.DurationSeconds;
-            report.Metrics["reencode_mismatch"] = reenc.MismatchSummary;
-            report.AddCheck("参数不一致自动降级重编码合并（concat 滤镜 x264/AAC，明确标注）", reencOk,
-                $"模式={reenc.Mode}，无损={reenc.Lossless}，时长={reenc.DurationSeconds:0.000}s，耗时={reenc.ElapsedMs} ms，差异=[{reenc.MismatchSummary}]；输出={reencTech?.Summary}；消息={reenc.Message}");
-
-            // ---------- 11. 导出取消（4K 参差合并需重编码，等待进入重编码阶段后取消） ----------
+            // ---------- 10. 参数不一致拒绝合并并反馈差异 ----------
             _edit.ClearSegments();
-            var cancelSegs = new List<ClipSegment>
+            _edit.AddPlannedSegments(new[]
             {
-                new() { SourcePath = videoPath, StartSeconds = 2, EndSeconds = 10, Index = 1 },
-            };
-            bool hasHevc = File.Exists(hevcPath);
-            cancelSegs.Add(new ClipSegment
-            {
-                SourcePath = hasHevc ? hevcPath : fixB,
-                StartSeconds = 0,
-                EndSeconds = hasHevc ? Math.Min(4, sourceDuration) : 2,
-                Index = 2,
+                new ClipSegment { SourcePath = videoPath, StartSeconds = 2, EndSeconds = 10, Index = 1 },
+                new ClipSegment { SourcePath = hevcPath, StartSeconds = 0, EndSeconds = Math.Min(4, sourceDuration), Index = 2 },
             });
-            _edit.AddPlannedSegments(cancelSegs);
+            string mismatchOut = Path.Combine(outDir, "mismatch_rejected.mp4");
+            bool mismatchPickerCalled = false;
+            EditExportPathOverride = () =>
+            {
+                mismatchPickerCalled = true;
+                return Task.FromResult<string?>(mismatchOut);
+            };
+            var mismatchRes = await _edit.ExportWithPickerAsync();
+            EditExportPathOverride = null;
+            string mismatchStatus = _vm.ExportStatusText;
+            string mismatchState = _vm.StatusText;
+            bool mismatchNoPart = !Directory.EnumerateFiles(outDir, "mismatch_rejected*").Any();
+            bool mismatchRejected = mismatchPickerCalled && mismatchRes == null && !File.Exists(mismatchOut)
+                && mismatchNoPart && !_vm.IsExporting
+                && mismatchStatus.Contains("导出失败") && mismatchStatus.Contains("片段技术参数不一致")
+                && mismatchStatus.Contains("无法合并") && mismatchStatus.Contains("视频编码")
+                && mismatchStatus.Contains("音频流有无不一致")
+                && mismatchState.Contains("导出失败");
+            report.Metrics["mismatch_rejected_status"] = mismatchStatus;
+            report.AddCheck("参数不一致拒绝合并并反馈差异（不生成输出）", mismatchRejected,
+                $"选择器被调用={mismatchPickerCalled}，结果为空={mismatchRes == null}，导出反馈=「{mismatchStatus}」，状态栏=「{mismatchState}」，输出不存在={!File.Exists(mismatchOut)}，无 .part 残留={mismatchNoPart}，导出中={_vm.IsExporting}");
+
+            // ---------- 11. 导出取消（fake 媒体进程阻塞，取消后清理） ----------
+            _edit.ClearSegments();
+            _vm.EditStartText = "2.000";
+            _vm.EditEndText = "6.000";
+            _edit.AddSegmentFromFields();
+            _vm.EditStartText = "8.000";
+            _vm.EditEndText = "12.000";
+            _edit.AddSegmentFromFields();
+            var slowProcess = new FakeMediaProcess
+            {
+                Handler = async (_, onProgress, ct) =>
+                {
+                    onProgress?.Invoke(new MediaProgress { Fraction = 0.1, OutSeconds = 0.2 });
+                    await Task.Delay(Timeout.Infinite, ct);
+                    return new MediaProcessResult { ToolName = "ffmpeg", ExitCode = 0 };
+                },
+            };
             string cancelOut = Path.Combine(outDir, "canceled_merge.mp4");
-            var exportTask = _edit.ExportToPathAsync(cancelOut);
+            var exportTask = _edit.ExportToPathAsync(cancelOut, slowProcess);
             bool phaseSeen = await WaitUntilAsync(
-                () => _vm.IsExporting && _vm.ExportProgressText.Contains("重编码合并"),
-                20000, 20);
+                () => _vm.IsExporting && _vm.ExportProgressText.Contains("裁剪"),
+                10000, 20);
             _edit.CancelExport();
             var cancelRes = await exportTask;
             await Task.Delay(150);
@@ -401,8 +389,8 @@ public partial class MainWindow
             bool noPart = !Directory.EnumerateFiles(outDir, "canceled_merge*").Any();
             bool cancelOk = phaseSeen && cancelRes == null && _vm.ExportStatusText == "已取消导出"
                             && !_vm.IsExporting && noOut && noPart;
-            report.AddCheck("导出可取消：重编码阶段取消后清理输出与临时文件", cancelOk,
-                $"进入重编码阶段={phaseSeen}，进度文案曾为「{_vm.ExportProgressText}」，结果为空={cancelRes == null}，状态=「{_vm.ExportStatusText}」，导出中={_vm.IsExporting}，输出不存在={noOut}，无 .part 残留={noPart}");
+            report.AddCheck("导出可取消：裁剪阶段取消后清理输出与临时文件", cancelOk,
+                $"进入裁剪阶段={phaseSeen}，进度文案曾为「{_vm.ExportProgressText}」，结果为空={cancelRes == null}，状态=「{_vm.ExportStatusText}」，导出中={_vm.IsExporting}，输出不存在={noOut}，无 .part 残留={noPart}");
 
             // ---------- 11a. 剪辑规划导出前置校验：非关键帧裁剪点在启动 FFmpeg 前被拒绝 ----------
             var guardPlan = new EditPlan();
@@ -547,11 +535,7 @@ public partial class MainWindow
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                });
+                var json = report.ToJson();
                 File.WriteAllText(reportPath, json, new UTF8Encoding(false));
                 Console.WriteLine($"[SELFTEST] report -> {reportPath}");
             }

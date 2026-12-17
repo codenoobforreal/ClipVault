@@ -247,8 +247,8 @@ public sealed class EditWorkspace
         return await ExportToPathAsync(path!);
     }
 
-    /// <summary>把当前片段列表导出到指定路径：单段无损裁剪，多段参数一致无损合并，不一致重编码合并。</summary>
-    public async Task<MergeResult?> ExportToPathAsync(string outputPath)
+    /// <summary>把当前片段列表导出到指定路径：单段无损裁剪，多段参数一致无损合并，参数不一致时拒绝并反馈差异。</summary>
+    public async Task<MergeResult?> ExportToPathAsync(string outputPath, IMediaProcess? process = null)
     {
         if (!_editing || _plan.OriginalPath == null)
         {
@@ -292,12 +292,10 @@ public sealed class EditWorkspace
 
         try
         {
-            var result = await _plan.ExportAsync(_ffmpegPath, _ffprobePath, outputPath, progress, cts.Token);
+            var result = await _plan.ExportAsync(_ffmpegPath, _ffprobePath, outputPath, progress, cts.Token, process);
             LastMergeResult = result;
             _vm.ExportProgress = 1;
-            string modeLabel = result.Lossless
-                ? (result.Mode == "single-cut" ? "无损裁剪" : "无损合并")
-                : "重编码合并";
+            string modeLabel = result.Mode == "single-cut" ? "无损裁剪" : "无损合并";
             string detail = $"{modeLabel}完成：{result.SegmentCount} 段 · {result.DurationSeconds:0.00}s · {MediaProbe.FormatSize(result.SizeBytes)} · {result.ElapsedMs} ms · {result.OutputPath}";
             _vm.ReportExportFeedback(detail);
             _vm.ReportStatus($"导出完成（{modeLabel}）：{result.OutputPath}");
