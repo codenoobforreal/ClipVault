@@ -1,6 +1,6 @@
 # ClipVault
 
-ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端绿色打包/大批量导入压测：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选、丢失原片重定位、备份导出与导入重建、关键帧裁剪点、缩略图时间轴、无损裁剪、多段无损合并/重编码合并、系统播放器兜底、含 FFmpeg/libmpv/SQLite 的绿色目录与事务化批量入库。FFmpeg/FFprobe 进程调用已收进统一的媒体进程 module（真实进程与 fake runner 双 adapter，见 [docs/media-process-module.md](docs/media-process-module.md)）；播放器片尾停在末帧时显示「重播 / 已播放完毕」并可从片尾用按钮或空格从头重播。剩余 macOS 构建见 [docs/project-summary.md](docs/project-summary.md)。
+ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端绿色打包/大批量导入压测：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选、丢失原片重定位、备份导出与导入重建、关键帧裁剪点、缩略图时间轴、无损裁剪、多段无损合并（参数不一致拒绝并反馈差异）、系统播放器兜底、含 FFmpeg/libmpv/SQLite 的绿色目录与事务化批量入库。FFmpeg/FFprobe 进程调用已收进统一的媒体进程 module（真实进程与 fake runner 双 adapter，见 [docs/media-process-module.md](docs/media-process-module.md)）；播放器片尾停在末帧时显示「重播 / 已播放完毕」并可从片尾用按钮或空格从头重播。剩余 macOS 构建见 [docs/project-summary.md](docs/project-summary.md)。
 
 ## 当前状态
 
@@ -13,7 +13,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 | 媒体库骨架、SQLite 建表、FFprobe 自动回填、元数据录入与增删改查、系统播放器打开 | 已完成（M1） |
 | 多条件搜索筛选（关键词/演员/导演/类别/编号/时长/分辨率/编码/状态，分页）、文件追踪与重定位 | 已完成（M2） |
 | `.mblib` 备份导出与导入重建（空库重建/覆盖重建/合并导入、指纹自动重绑定） | 已完成（M3） |
-| 剪辑台：关键帧时间轴 + 缩略图条、无损裁剪、多段无损/重编码合并、剪辑中代理预览、系统播放器兜底 | 已完成（M4） |
+| 剪辑台：关键帧时间轴 + 缩略图条、无损裁剪、多段无损合并（参数不一致拒绝并反馈差异）、剪辑中代理预览、系统播放器兜底 | 已完成（M4） |
 | 绿色目录打包（含 ffmpeg、libmpv、版本清单与打包校验） | 已完成（M5 Windows） |
 | 大批量导入性能压测与单事务批量入库 | 已完成（M5 Windows） |
 | 媒体进程 module：FFmpeg/FFprobe 统一进程 seam、进度解析、取消杀进程树与临时输出原子提交 | 已完成（架构深化） |
@@ -24,7 +24,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 - Windows 10 或 Windows 11，x64。
 - .NET 11 SDK（11.0.101+，STS），用于构建。
-- FFmpeg 9.x 的 `ffmpeg.exe` 和 `ffprobe.exe`。开发运行时从 `PATH` 查找；打包时复制到 `dist/ClipVault/runtime/ffmpeg/`。
+- FFmpeg 7.1 full shared 构建（GPLv3，含 `libx264`、AAC 与常用解封装/解码器，随包文件位于 `runtime/ffmpeg/`：`ffmpeg.exe`、`ffprobe.exe` 及 `av*/sw*/postproc` 运行时 DLL）。开发运行时依次从 `config.json`、`runtime/ffmpeg/`、`PATH` 查找；打包时优先复制仓库 `runtime/ffmpeg/` 或 `FFMPEG_DIR` 指定目录。
 - libmpv 2.x 的 `libmpv-2.dll`，放在 `runtime/libmpv/win-x64/libmpv-2.dll`。该文件不入库，获取方式见 [runtime/libmpv/README.md](runtime/libmpv/README.md)。
 - 4K 原片的应用内播放依赖 GPU 硬件解码。验证环境使用 AMD Radeon RX 6500 XT，解码后端为 D3D11VA。
 - Python 3.9 或更高版本，仅验证脚本需要。
@@ -32,7 +32,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 ## 快速开始
 
-1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`。
+1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `powershell -ExecutionPolicy Bypass -File scripts/fetch-runtime.ps1`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
 2. 构建 Debug 版本。
 
    ```bash
@@ -60,7 +60,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    打开视频后窗口按原片播放。工具栏的 **打开视频** 按钮和 **画质档位** 下拉框控制打开与预览档位。视频区下方是时间轴，单击任意位置会精确跳转并开始播放，拖拽会按关键帧预览，松手后精确跳转。空格切换播放和暂停，← 和 → 分别后退或前进 5 秒。播放到片尾时停在最后一帧，按钮变为「重播」、徽标追加「已播放完毕」、进度显示总时长；点击「重播」或按空格从头重新播放。
 
-   点击工具栏 **剪辑**（或媒体库条目详情的 **剪辑**）进入剪辑台：时间轴变为带缩略图条的关键帧时间轴，右侧面板用「起点 = 播放头（吸附）」「终点 = 播放头（吸附）」设置裁剪点并「添加片段」；片段按列表顺序导出，单段走无损裁剪，多段参数一致走无损合并，参数不一致自动重编码合并并明确标注。剪辑中仍可切换 720p/1080p/480p 代理预览；「系统播放器打开原片」或应用内播放失败时使用系统默认播放器兜底。
+   点击工具栏 **剪辑**（或媒体库条目详情的 **剪辑**）进入剪辑台：时间轴变为带缩略图条的关键帧时间轴，右侧面板用「起点 = 播放头（吸附）」「终点 = 播放头（吸附）」设置裁剪点并「添加片段」；片段按列表顺序导出，单段走无损裁剪，多段参数一致走无损合并；参数不一致时拒绝合并并反馈差异字段，提示先统一参数。剪辑中仍可切换 720p/1080p/480p 代理预览；「系统播放器打开原片」或应用内播放失败时使用系统默认播放器兜底。
 
 5. 运行自测。播放自测默认执行 20 项检查；媒体库自测执行 23 项检查，M2 搜索/重定位自测 22 项、M3 备份/导入自测 11 项、M4 剪辑台自测 18 项、M5 压测自测 11 项（默认 1000 条合成条目 + 20 个真实小视频）、媒体进程 module 自测 15 项（3 项真实 adapter + 8 项 fake adapter + 1 项统一探测解析 + 3 项播放源状态机假 player / 假 proxy）、片尾状态与重播自测 6 项。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
 
@@ -81,7 +81,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    | `--selftest-library <视频>` | 媒体库自测（23 项：建表、WAL/FTS5、入库回填、元数据增删改查、编号唯一、文件状态、界面绑定与播放器衔接、文件选择器入口、窗口拖放、删除确认对话框、入库模块（探测失败仍入库、指纹失败报错、重复入库复用）、系统默认播放器边界与真实外部播放器进程） |
    | `--selftest-m2 <视频>` | M2 自测（22 项：多条件搜索筛选、分页、界面筛选栏、文件追踪标记、历史/指定目录重定位、指纹防误配、界面重定位入口） |
    | `--selftest-m3 <视频>` | M3 自测（11 项：`.mblib` 导出结构与空库导出、重建/合并导入、去重与元数据并集、坏包校验、缺失标记、导入时目录自动重绑定、界面导出/导入/确认对话框） |
-   | `--selftest-m4 <视频>` | M4 自测（18 项：剪辑台、关键帧吸附与校验、缩略图条缓存、片段增删、剪辑中 720p 代理预览、单段无损裁剪、参数一致无损合并、参数不一致重编码合并、导出取消、剪辑规划导出前置校验、真实外部播放器进程、退出剪辑台、系统播放器自动兜底） |
+   | `--selftest-m4 <视频>` | M4 自测（18 项：剪辑台、关键帧吸附与校验、缩略图条缓存、片段增删、剪辑中 720p 代理预览、单段无损裁剪、参数一致无损合并、参数不一致拒绝合并并反馈差异、导出取消、剪辑规划导出前置校验、真实外部播放器进程、退出剪辑台、系统播放器自动兜底） |
    | `--selftest-m5 <视频>` | M5 压测自测（11 项：1000 条合成批量入库/去重、元数据与 FTS、搜索与分页、状态刷新、备份导出/重建导入、20 个真实小视频界面批量入库） |
    | `--selftest-m5-count <N>` | 调整 M5 压测合成条目数（默认 1000，允许 100–20000） |
    | `--selftest-media <视频>` | 媒体进程 module 自测（15 项：真实 ffmpeg 进度解析/非零退出/取消杀进程树；fake adapter 驱动探测、关键帧、代理、缩略图、剪辑单段裁剪；统一 ffprobe 解析投影 MediaInfo/ClipTechInfo；MediaTempFile 原子提交与清理；播放源状态机假 player / 假 proxy 生成切换、回退与恢复） |
@@ -91,7 +91,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    | `--selftest-proxy-failure` | 运行 6 项失败回退检查：代理生成失败后回到原片并保持播放 |
    | `CLIPVAULT_ROOT=<目录>` | 把 `config.json`、`data/clipvault.log`、`data/library.db`、`proxies/`、`thumbs/` 等写到指定目录。工具仍从捆绑目录、配置覆盖或 PATH 查找 |
 
-6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本需要从 `PATH` 或 `FFMPEG_DIR` 找到 `ffmpeg.exe` 和 `ffprobe.exe`，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 找到 libmpv；打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，产物约 650 MB。
+6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本优先从仓库 `runtime/ffmpeg/`（其次 `FFMPEG_DIR` 或 `PATH`）复制 `ffmpeg.exe`、`ffprobe.exe` 及 shared 构建的运行时 DLL，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 复制 libmpv；应用本身以自包含、裁剪、ReadyToRun、单文件压缩方式发布。打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，产物约 295 MB。
 
    ```bash
    bash scripts/pack.sh
@@ -116,21 +116,18 @@ python .agents/skills/verify-clipvault/scripts/control_clipvault.py capture --vi
 
 ```text
 ClipVault/
-├─ ClipVault.exe
+├─ ClipVault.exe        # 单文件自包含应用（裁剪 + ReadyToRun + 压缩）
+├─ e_sqlite3.dll
+├─ libSkiaSharp.dll
+├─ libHarfBuzzSharp.dll
+├─ av_libglesv2.dll
 ├─ runtime/
-│  ├─ ffmpeg/
-│  │  ├─ ffmpeg.exe
-│  │  └─ ffprobe.exe
-│  └─ libmpv/
-│     └─ win-x64/
-│        └─ libmpv-2.dll
+│  ├─ VERSIONS.txt      # 打包版本与 SHA-256 清单
+│  ├─ ffmpeg/           # ffmpeg.exe + ffprobe.exe + shared 运行时 DLL
+│  └─ libmpv/win-x64/   # libmpv-2.dll
 ├─ data/
 │  ├─ clipvault.log
 │  └─ library.db        # SQLite 媒体库（WAL 伴随 -wal / -shm）
-├─ runtime/
-│  ├─ VERSIONS.txt      # 打包版本与 SHA-256 清单
-│  ├─ ffmpeg/           # ffmpeg.exe + ffprobe.exe
-│  └─ libmpv/win-x64/   # libmpv-2.dll
 ├─ proxies/             # 代理缓存（按需生成）
 ├─ thumbs/              # 时间轴缩略图条缓存（<内容指纹>_strip.jpg）
 ├─ backups/             # .mblib 导出目录
@@ -152,7 +149,7 @@ ClipVault/
 |---|---|
 | `src/ClipVault/` | Avalonia 12 应用源码 |
 | `src/ClipVault/Backup/` | `.mblib` 备份模型、导出、校验与导入编排 |
-| `src/ClipVault/Editing/` | 剪辑模型、关键帧吸附校验、片段探测、无损裁剪/合并/重编码导出 |
+| `src/ClipVault/Editing/` | 剪辑模型、关键帧吸附校验、片段探测、无损裁剪/合并导出 |
 | `src/ClipVault/Library/` | SQLite 媒体库存储、条目模型、搜索、重定位与系统默认播放器 |
 | `src/ClipVault/Media/` | 媒体进程 module（`MediaProcess.cs`，FFmpeg/FFprobe 统一 seam）、FFprobe 探测、关键帧列表、快速指纹、代理与缩略图条服务 |
 | `src/ClipVault/Playback/` | libmpv P/Invoke 和播放器封装 |

@@ -22,6 +22,7 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 - 生成测试片：`bash scripts/make-testdata.sh`（产物视频不入库）。
 - 验证：`python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor`。全部 selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 绿色打包：`bash scripts/pack.sh` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
+- 运行时二进制获取：`powershell -ExecutionPolicy Bypass -File scripts/fetch-runtime.ps1`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
 
 ## Agent skills
 
@@ -49,3 +50,4 @@ Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .N
 | 反馈走三通道单一入口：就地（`ReportEditFeedback`/`ReportExportFeedback`/`ReportProxyStatus`）、全局（`ReportStatus`）、阻断（`ReportBlockingNotice`）；同一消息不得写多处 | 编译器强制：`MainViewModel` 的 `StatusText`/`NoticeText`/`ProxyStatusText`/`EditMessage`/`ExportStatusText` setter 为 private（CS0272，已证明直写无法编译）；`--selftest-m4` 验证导出反馈与瞬态清空 | 编译错误会指向属性：改调对应 `Report*` 方法；`LibraryViewModel.StatusText` 是媒体库侧独立属性，不受此限 |
 | 色值只有一个来源：hex 字面量只允许出现在 `Theme/Tokens.axaml`，视图用 `{StaticResource 别名}`，C# 自绘控件用 `Application.Current.TryGetResource` | `python scripts/check-repeated-mistakes.py` 规则 6（`--ref <token化前提交>` 已证明会被拦，改造前树上 89 处） | 错误信息会指出文件/行号：在 `Theme/Tokens.axaml` 加 palette/alias 项再引用，不要在 XAML 或 C# 里写第二个色板 |
 | `App.axaml` 内禁用 `{StaticResource}`：`Application.Styles` 解析早于 `Application.Resources`，构建通过但启动即 `KeyNotFoundException` | `python scripts/check-repeated-mistakes.py` 规则 7（工作树临时复现已证明被拦） | 改用 `{DynamicResource}`；View/Window 内不受限，只有 App.axaml 会在启动时崩 |
+| `runtime/ffmpeg/` 的 FFmpeg shared 运行时必须成套替换：exe 与 av*/sw*/postproc DLL 来自同一构建，不许逐文件替换或残留旧系列 DLL（这些二进制不入库，混用状态 git 看不出但开发构建/打包直接坏） | `python scripts/check-repeated-mistakes.py` 规则 8：PE 导入表比对 exe 所需 DLL 与目录实有集合，缺 DLL 或残留多余 DLL 都 FAIL（本会话先删 62 系列 DLL 再装 60 系列的真实错误已证明被拦） | 按整套复制（exe + 全部 DLL）到 `runtime/ffmpeg/`，优先用 `scripts/fetch-runtime.ps1`（自动整套替换）；替换后跑 `doctor --target dev`；旧系列 DLL 一并删除 |

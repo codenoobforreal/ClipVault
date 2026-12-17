@@ -149,7 +149,7 @@
 - **单段裁剪**：`ffmpeg -ss <start> -to <end> -i in -map 0 -c copy -avoid_negative_ts make_zero -movflags +faststart out`
 - **合并**：先探测所有片段（编码、分辨率、像素格式、帧率、时间基、音频参数）
   - 参数一致 → concat demuxer + `-c copy` 无损拼接
-  - 参数不一致 → 自动降级 concat 滤镜统一重编码（x264/AAC），或提示用户先统一参数
+  - 参数不一致 → 拒绝合并，列出差异字段并提示用户先统一参数（不做重编码）
 - **多段流水线**：裁剪多段 → 按序合并；FFmpeg `-progress` 实时进度，可取消
 - 时间轴缩略图条由 FFmpeg 预抽并缓存
 
@@ -166,7 +166,7 @@
 ClipVault/
 ├─ ClipVault.exe            # macOS 为 ClipVault.app（目录形态）
 ├─ runtime/
-│   ├─ ffmpeg/              # ffmpeg.exe + ffprobe.exe（随包分发）
+│   ├─ ffmpeg/              # ffmpeg.exe + ffprobe.exe + shared 运行时 DLL（随包分发）
 │   └─ libmpv/              # libmpv-2.dll（Windows）/ libmpv.dylib（macOS）
 ├─ data/library.db          # SQLite 媒体库
 ├─ proxies/  thumbs/        # 代理与缩略图缓存（可删，不影响数据）
@@ -186,7 +186,7 @@ ClipVault/
 | **M1（已完成）** | 应用骨架 + SQLite 建表 + 入库/FFprobe 自动回填 + 增删改查 + 系统默认播放器打开 |
 | **M2（已完成）** | 多条件搜索筛选（演员/导演/类别/编号/时长等）+ 文件追踪与重定位 |
 | **M3（已完成）** | `.mblib` 导出 / 导入重建媒体库 |
-| **M4（已完成）** | 剪辑台：内嵌播放器 + 代理预览（720p 可选）+ 关键帧时间轴缩略图条 + 无损裁剪/合并（参数不一致自动重编码合并）+ 系统播放器兜底 |
+| **M4（已完成）** | 剪辑台：内嵌播放器 + 代理预览（720p 可选）+ 关键帧时间轴缩略图条 + 无损裁剪/合并（参数不一致拒绝合并并反馈差异）+ 系统播放器兜底 |
 | **M5（Windows 部分已完成）** | 绿色目录打包（含 ffmpeg、libmpv、版本清单与打包校验）、大批量导入性能压测、单事务批量入库。macOS 构建暂缓 |
 
 ---
@@ -197,14 +197,14 @@ ClipVault/
 |---|---|---|
 | 操作系统 | 可用 | Windows 10.0.19045，x64 |
 | .NET SDK | 已安装 | 10.0.405，位于 `C:\Program Files\dotnet\sdk`；运行时 10.0.16 |
-| FFmpeg 与 FFprobe | 已安装 | 9.0.2-full build，位于 `C:\applications\ffmpeg\bin`，已在 PATH |
-| libmpv | 已放入开发副本 | `runtime/libmpv/win-x64/libmpv-2.dll`，client API 2.5，v0.41.0-923，来自 SubtitleEdit 副本 |
+| FFmpeg 与 FFprobe | 随包 shared 构建 | `runtime/ffmpeg/` 为 FFmpeg 7.1 full_build-shared（GPLv3，含 `libx264`、AAC 与常用解封装/解码器）；开发机 PATH 另有 9.0.2-full build |
+| libmpv | 随包 LGPL 构建 | `runtime/libmpv/win-x64/libmpv-2.dll`，client API 2.x，zhongfly LGPL 构建 2026-12-15（mpv `9880c3f7a5`），SHA-256 见 `runtime/libmpv/README.md` |
 | NuGet 源 | 可用 | nuget.org 已启用，经本机代理访问正常；Avalonia 11 等包已还原 |
 | Python | 可用，仅验证脚本需要 | 3.13，用于 `.agents/skills/verify-clipvault/scripts/control_clipvault.py` |
 
 待办：
 
-- 正式分发前固定 libmpv 官方 Windows 构建，确认 LGPL 或 GPL 合规，并把版本记录到文档。
+- 正式分发前保留 FFmpeg（GPLv3）与 libmpv（LGPL 构建）的许可与源码声明。
 - Avalonia 模板未安装。项目使用手写工程文件，不需要模板。
 
 ---

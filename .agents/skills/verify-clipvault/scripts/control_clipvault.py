@@ -15,6 +15,7 @@ Commands:
   stop          Stop only the PID recorded by `launch`.
   capture       One-shot: launch + settle + screenshot + stop.
   pack          Rebuild dist/ClipVault via scripts/pack.sh and archive the log.
+  bench         Measure cold start (library ready / mpv initialized) and working set over N runs per mode; writes JSON evidence.
   cleanup       Stop the launched instance and remove scratch state (keeps evidence).
 
 All app-launching commands accept `--root <dir>`: passed to the app as CLIPVAULT_ROOT so
@@ -30,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import struct
 import subprocess
 import sys
@@ -53,6 +55,25 @@ if os.name != "nt":
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+psapi = ctypes.WinDLL("psapi", use_last_error=True)
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+
+class _PMC(ctypes.Structure):
+    _fields_ = [
+        ("cb", wt.DWORD), ("PageFaultCount", wt.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+psapi.GetProcessMemoryInfo.argtypes = [wt.HANDLE, ctypes.POINTER(_PMC), wt.DWORD]
+psapi.GetProcessMemoryInfo.restype = wt.BOOL
+k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+k32.OpenProcess.restype = wt.HANDLE
+k32.CloseHandle.argtypes = [wt.HANDLE]
 
 results: list[tuple[str, str, str]] = []  # (level, name, detail)
 
@@ -285,6 +306,22 @@ def _capture_window_png(hwnd: int, out_path: Path) -> tuple[int, int]:
 
 
 # --------------------------------------------------------------------------- state / lifecycle
+
+def _process_memory(pid: int) -> dict | None:
+    """Working set + private bytes (MiB) of a live process, via psapi."""
+    h = k32.OpenProcess(0x0410, False, pid)  # PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
+    if not h:
+        return None
+    try:
+        p = _PMC()
+        p.cb = ctypes.sizeof(p)
+        if not psapi.GetProcessMemoryInfo(h, ctypes.byref(p), p.cb):
+            return None
+        return {"ws_mib": round(p.WorkingSetSize / 1048576, 1),
+                "priv_mib": round(p.PagefileUsage / 1048576, 1)}
+    finally:
+        k32.CloseHandle(h)
+
 
 def _read_state() -> dict | None:
     if not STATE_FILE.exists():
@@ -845,13 +882,44 @@ def cmd_capture(args: argparse.Namespace) -> int:
         _stop_state(state)
 
 
+def _resolve_bash() -> str | None:
+    """Real bash for pack.sh: never the WSL stub at %SystemRoot%\\System32\\bash.exe.
+
+    The stub launches WSL distros (mojibake, wrong paths) instead of running the
+    script. Prefer a Git Bash discovered via `git` on PATH or common install dirs.
+    """
+    bash = shutil.which("bash")
+    stub = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "bash.exe"
+    if bash and Path(bash).resolve() != stub.resolve():
+        return bash
+    candidates: list[Path] = []
+    git = shutil.which("git")
+    if git:
+        git_dir = Path(git).resolve().parent  # <Git>/cmd/git.exe or <Git>/bin/git.exe
+        candidates += [git_dir.parent / "bin" / "bash.exe", git_dir / "bash.exe"]
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    candidates += [Path(pf) / "Git" / "bin" / "bash.exe", Path(pf86) / "Git" / "bin" / "bash.exe"]
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    return None
+
+
 def cmd_pack(args: argparse.Namespace) -> int:
     if _live_state():
         print("REFUSED: a launched instance is running; stop it before rebuilding dist/", file=sys.stderr)
         return 2
-    bash = shutil.which("bash")
+    bash = _resolve_bash()
     if not bash:
-        print("FAIL: bash not found on PATH; run `bash scripts/pack.sh` from Git Bash instead", file=sys.stderr)
+        stub = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "bash.exe"
+        found = shutil.which("bash")
+        if found and Path(found).resolve() == stub.resolve():
+            print("FAIL: `bash` on PATH is the WSL stub (System32\\bash.exe), and no Git Bash was found. "
+                  "Install Git or prepend its bin dir (e.g. C:\\Program Files\\Git\\bin) to PATH, "
+                  "then rerun `pack`.", file=sys.stderr)
+        else:
+            print("FAIL: bash not found on PATH; run `bash scripts/pack.sh` from Git Bash instead", file=sys.stderr)
         return 2
     outdir = ARTIFACTS / "pack"
     outdir.mkdir(parents=True, exist_ok=True)
@@ -874,6 +942,99 @@ def cmd_pack(args: argparse.Namespace) -> int:
     dist_ok = rc == 0 and exe.is_file()
     print(f"pack: {'PASS' if dist_ok else 'FAIL'} exit={rc} wall={elapsed:.1f}s exe={'present' if exe.is_file() else 'missing'} log={rel(log_path)}")
     return 0 if dist_ok else 1
+
+
+# --------------------------------------------------------------------------- bench
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    """Cold start (library ready / mpv initialized) + working set, N runs per mode."""
+    exe = Target(args.target, None).exe
+    if not exe.is_file():
+        print(f"FAIL: target exe missing: {rel(exe)}", file=sys.stderr)
+        return 2
+    _require_exclusive()
+    video = _resolve_video_arg(args.video)
+    modes = [("library", None)]
+    if video is not None:
+        modes.append(("video", video))
+
+    rows: list[dict] = []
+    for mode, clip in modes:
+        for i in range(1, max(1, args.runs) + 1):
+            # Fresh isolated root per run so each sample is a true cold start.
+            root = ARTIFACTS / "roots" / f"bench-{args.target}-{mode}-{i}"
+            shutil.rmtree(root, ignore_errors=True)
+            root.mkdir(parents=True, exist_ok=True)
+            target = Target(args.target, str(root))
+            if not target.locate_libmpv():
+                print(f"FAIL: libmpv-2.dll not found for {args.target}", file=sys.stderr)
+                return 2
+            marker = "mpv initialized:" if clip is not None else "library ready:"
+            argv = [str(target.exe)] + ([str(clip)] if clip is not None else [])
+            t0 = time.perf_counter()
+            proc = subprocess.Popen(
+                argv, cwd=str(REPO), env=_child_env(target),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+            )
+            ready_ms: float | None = None
+            deadline = time.perf_counter() + 30.0
+            while time.perf_counter() < deadline:
+                if proc.poll() is not None:
+                    break
+                try:
+                    txt = target.log_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    txt = ""
+                if marker in txt:
+                    ready_ms = (time.perf_counter() - t0) * 1000
+                    break
+                time.sleep(0.01)
+            row: dict = {"mode": mode, "run": i, "ok": ready_ms is not None}
+            if ready_ms is None:
+                row["error"] = "timeout waiting for marker" if proc.poll() is None else "process exited early"
+                if proc.poll() is None:
+                    _kill_pid(proc.pid)
+            else:
+                # Settle so startup video probe / first frame arrive before sampling (matches baseline).
+                time.sleep(2.5 if clip is not None else 1.5)
+                mem = _process_memory(proc.pid)
+                alive = proc.poll() is None
+                _kill_pid(proc.pid)
+                row.update({"ready_ms": round(ready_ms), "alive_after_settle": alive, **(mem or {})})
+                if not alive or not mem:
+                    row["ok"] = False
+                    row["error"] = "process exited during settle" if not alive else "memory sample failed"
+            rows.append(row)
+            detail = (f"ready_ms={row.get('ready_ms')} ws_mib={row.get('ws_mib')} priv_mib={row.get('priv_mib')}"
+                      if row["ok"] else f"FAILED: {row.get('error')}")
+            print(f"  bench {mode} run {i}: {detail}")
+
+    out = Path(args.out) if args.out else ARTIFACTS / "bench" / f"bench-{args.target}-{datetime.now():%Y%m%d-%H%M%S}.json"
+    if not out.is_absolute():
+        out = REPO / out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    summary: dict = {}
+    for mode, _ in modes:
+        ok = [r for r in rows if r["mode"] == mode and r["ok"] and "ready_ms" in r]
+        if ok:
+            summary[mode] = {
+                "runs": len(ok),
+                "median_ready_ms": round(statistics.median(r["ready_ms"] for r in ok)),
+                "median_ws_mib": statistics.median(r["ws_mib"] for r in ok if "ws_mib" in r),
+                "median_priv_mib": statistics.median(r["priv_mib"] for r in ok if "priv_mib" in r),
+            }
+            print(f"bench {mode}: median_ready_ms={summary[mode]['median_ready_ms']} "
+                  f"median_ws_mib={summary[mode]['median_ws_mib']} median_priv_mib={summary[mode]['median_priv_mib']} "
+                  f"(n={summary[mode]['runs']})")
+        else:
+            print(f"bench {mode}: no successful runs")
+    out.write_text(json.dumps({"target": args.target, "runs": args.runs, "video": str(video) if video else None,
+                               "summary": summary, "rows": rows}, ensure_ascii=False, indent=2), encoding="utf-8")
+    passed = all(r["ok"] for r in rows) and len(rows) == len(modes) * max(1, args.runs)
+    print(f"bench: {'PASS' if passed else 'FAIL'} evidence={rel(out)}")
+    return 0 if passed else 1
 
 
 # --------------------------------------------------------------------------- main
@@ -920,6 +1081,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("pack", help="rebuild dist/ClipVault via scripts/pack.sh and archive the log")
     sp.set_defaults(func=cmd_pack)
+
+    sp = sub.add_parser("bench", help="cold start + working set benchmark (N runs per mode, fresh isolated root each run)")
+    sp.add_argument("--target", choices=["dev", "dist"], default="dev", help="which build to measure (default: dev)")
+    sp.add_argument("--runs", type=int, default=3, help="runs per mode (default 3)")
+    sp.add_argument("--video", default=None, help="optional startup clip; adds a video cold-start mode")
+    sp.add_argument("--out", default=None, help="JSON evidence path (default .artifacts/verify-clipvault/bench/bench-<target>-<ts>.json)")
+    sp.set_defaults(func=cmd_bench)
 
     sp = sub.add_parser("capture", help="one-shot launch + settle + screenshot + stop")
     sp.add_argument("--video", default=None, help="optional startup video")
