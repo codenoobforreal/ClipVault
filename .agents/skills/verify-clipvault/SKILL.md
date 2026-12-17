@@ -1,0 +1,114 @@
+---
+name: verify-clipvault
+description: Drive and prove ClipVault, a Windows desktop GUI app (Avalonia 11 + libmpv + FFmpeg CLI) that opens videos, plays 4K originals in-app with hardware decoding, seeks by clicking or dragging a timeline, handles playback shortcuts, and generates 1080p, 720p, or 480p proxies on demand with failure fallback. Use when asked to verify playback, controls, timeline seek, proxy or quality switching, or the green packaged build. Launch the real app, run the built-in --selftest entry, capture window evidence, and inspect reports.
+---
+
+# Verify ClipVault (M0)
+
+ClipVault has no HTTP, CLI, or database interface yet. A user touches one window: the `打开视频` button, a startup argument, drag-drop, the `画质档位` ComboBox, the timeline bar, the play/pause button, Space, and ←/→. Scripted driving uses the app's own end-to-end selftest:
+
+```
+ClipVault.exe --selftest <video> --selftest-report <report.json>
+    [--selftest-proxy-height 480|720|1080] [--selftest-proxy-failure]
+```
+
+It runs the real UI code paths (`OpenFileAsync`, ComboBox `SelectionChanged` -> `OnQualitySelected`, routed window key events through the tunnel shortcut handler, the timeline handlers, proxy failure fallback) on a real Avalonia window with a real libmpv child HWND, real FFmpeg/FFprobe, real hardware decode, and writes a JSON report plus a process exit code. Default scenario = 20 checks; `--selftest-proxy-failure` = 6 checks. GUI-only states (startup, empty window, layout) are proven with window screenshots. Do not inject synthetic OS keyboard/mouse input into the shared desktop and do not move the cursor; the helper never does.
+
+## Launch
+
+Run everything from the repository root.
+
+- **Dev target** (`--target dev`, default): build once, then run the Debug exe.
+  ```
+  dotnet build src/ClipVault/ClipVault.csproj -c Debug
+  ```
+  Exe: `src/ClipVault/bin/Debug/net10.0/ClipVault.exe`. Bundle root resolves upward to the repo root because `runtime/libmpv/` lives there; by default its writable root is also the repo root (`data/`, `proxies/`, `config.json`).
+- **Packaged target** (`--target dist`): `dist/ClipVault/ClipVault.exe` (self-contained green directory). Bundle root is `dist/ClipVault/`; tools come from `dist/ClipVault/runtime/`. Rebuild with `bash scripts/pack.sh` or the helper's `pack` command.
+- **Isolated writable root** (`--root <dir>` on doctor/selftest/capture/launch): the helper sets `CLIPVAULT_ROOT=<dir>` for the app and uses that dir for `config.json`, `data/clipvault.log`, and `proxies/`. Tools still resolve from the target's bundle root (`AppPaths.BundleRoot`). Use `--root .artifacts/verify-clipvault/roots/<label>` for fresh-profile runs, parallel-safe data, and proof that launch works from an empty data dir. Without `--root`, dev and dist share nothing with each other but concurrent runs of the same target would collide, so the helper still refuses to double-drive.
+- **Ready means usable:**
+  - selftest: the run itself is the lifecycle; it is usable only when the process exits 0 **and** `<artifact>/report.json` exists with `Passed: true` and every `Checks[].Passed` true.
+  - GUI (`launch`): the helper waits for a visible top-level window titled `ClipVault · M0 技术验证（libmpv 播放 / 时间轴 seek / 代理切换）` **and** a fresh `mpv initialized:` line in the target root's `data/clipvault.log`, then settles (2.5 s with a startup video so probe + first frame arrive, 0.4 s without). `launch` prints `launch: READY pid=... hwnd=...`.
+- **Empty data dir is fine:** the app creates the root dir (if missing), `data/`, `proxies/`, `thumbs/`, `backups/` and a default `config.json` on startup (`AppPaths` / `AppConfig`). Do not pre-create them.
+- **Teardown:** `capture` and `selftest` tear down themselves. `launch` keeps one recorded PID; stop it with `stop` or `cleanup`. Never kill by process name.
+
+## Doctor
+
+```
+python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor [--target dev|dist] [--root <dir>]
+```
+
+Read-only; exit 0 only if every check passes. Run it first whenever anything looks off. It checks: Python >= 3.9 on Windows; no foreign `ClipVault.exe` running (refuses double-drive); exe exists, and for dev that it is not stale versus `.cs/.axaml/.csproj/.manifest` sources; libmpv resolves from the root/bundle root; ffmpeg/ffprobe resolve (config override -> bundle `runtime/ffmpeg` -> `PATH`) and execute; `config.json` has `defaultQuality=source` (or is missing, since the app will create defaults); the app root is writable or creatable on launch; both test clips exist and probe as 4K H.264 12.00 s and 4K HEVC 8.00 s; the evidence dir is writable. With `--root`, a passing `root override` line shows the isolated root. `WARN` lines do not fail the check but should be read (for example custom tool paths in `config.json` or a stale helper state file).
+
+## Drive
+
+Helper (Python 3 stdlib, Win32 via ctypes; never sends synthetic input):
+
+```
+python .agents/skills/verify-clipvault/scripts/control_clipvault.py <command> ...
+```
+
+| Command | What it does |
+|---|---|
+| `doctor [--target dev\|dist] [--root <dir>]` | read-only health check |
+| `selftest --video <clip> --name <label> [--target dev\|dist] [--root <dir>] [--proxy-height 480\|720\|1080] [--scenario default\|proxy-failure]` | runs the exe `--selftest <abs clip> --selftest-report <artifact>/report.json` (plus matching flags); archives stdout, stderr, exit code, report, and the log lines appended during the run; exits 0 only if exit code is 0 and the report passed. Default proxy tier 720; `--scenario proxy-failure` runs the fallback scenario |
+| `launch [--video <clip>] [--target dev\|dist] [--root <dir>]` | starts the GUI detached with an optional startup video; waits ready; records pid/hwnd/root in `.artifacts/verify-clipvault/state.json` |
+| `screenshot --out <png>` | PrintWindow (`PW_RENDERFULLCONTENT`, flag 2) capture of the recorded window; writes `<png>.log.txt` from the recorded root |
+| `status` | shows recorded PID, liveness, window title |
+| `stop` | terminates only the recorded PID (verifies its image name is `ClipVault.exe`), clears state |
+| `capture [--video <clip>] --out <png> [--settle <s>] [--target dev\|dist] [--root <dir>]` | one-shot: launch + ready + settle (default 2.5 s) + screenshot + stop; robust across tool calls |
+| `pack` | runs `bash scripts/pack.sh` (rebuilds `dist/ClipVault/`), archives output to `.artifacts/verify-clipvault/pack/pack.log`; refuses while a launched instance is running |
+| `cleanup` | stops the recorded instance and removes scratch state; keeps all evidence |
+
+Stable handles for the user paths:
+
+- **Startup video (the same `OpenFileAsync` path used by the picker and drag-drop):** `capture --video testdata/clip_4k_h264.mp4 --out ...png` for a screenshot; `selftest --video testdata/clip_4k_h264.mp4 --name ...` for end-to-end assertions.
+- **Playback shortcuts (Space / ←/→ / button label sync):** selftest checks `空格暂停与按钮文案同步（焦点在画质下拉时仍生效）`, `←/→ 快捷键相对 seek ±5s`, `空格恢复播放与按钮文案同步`. It focuses the real `QualityBox` ComboBox and raises in-window routed `KeyDown` events so the window's tunnel handler and label sync are exercised; it does not inject OS-level keys.
+- **Timeline click/drag:** selftest checks `暂停态精确 seek`, `单击时间轴：精确 seek 并开始播放`, `拖拽 scrub：关键帧预览 seek 生效`, `拖拽 scrub：松手精确 seek`.
+- **Quality tiers:** selftest sets `QualityBox.SelectedItem` (the real ComboBox `SelectionChanged` path into `OnQualitySelected`) for 720p by default, or 1080p/480p with `--proxy-height`; checks on-demand generation, state-preserving switch, proxy file shape, playback, and switch-back.
+- **Proxy failure fallback:** `--scenario proxy-failure` points the proxy service at a non-existent ffmpeg path (failure injected only at the external process boundary); the real `EnsureProxyAsync` fails and `OnProxyJobCompleted` must fall back to the original.
+- **H.264 and HEVC Main10 clips:** test with both `testdata/clip_4k_h264.mp4` and `testdata/clip_4k_hevc10.mp4`.
+- **Packaged build:** append `--target dist` to any command; doctor/selftest log lines confirm bundled `dist/ClipVault/runtime/...` tools are used. Add `--root <dir>` to prove bundled tools still work while data/proxies/log go to an isolated root.
+- **Rebuild package:** `pack`.
+
+Feature recipes live in `features/` (start at `features/README.md`). The selftest and helper do not script: the `打开视频` file picker, drag-drop, real pointer events (clicking the play/pause button, opening or selecting in the ComboBox popup, mouse press, move, and release on the timeline), `config.json` `defaultQuality` values other than `source`, custom tool-path overrides, and copying the package to another machine. Never report those entry points as verified through a different path. Report them as unverified with the attempted path and reason.
+
+## Evidence
+
+Everything goes under `.artifacts/verify-clipvault/` (git-ignored). Evidence survives every cleanup.
+
+- **selftest** (`<name>/`): `command.txt`, `report.json` (`Passed`, `Checks[]` name/passed/detail, `Metrics`, `RelevantMpvLogs`), `stdout.txt` (the `[SELFTEST] PASS|FAIL | name | detail` lines), `stderr.txt`, `exitcode.txt`, `clipvault-log.txt` (only log lines appended during this run).
+- **GUI**: `<out>.png` (whole window including title bar and video area) plus `<out>.log.txt` (log lines appended since this launch).
+- **pack**: `.artifacts/verify-clipvault/pack/pack.log` and `pack.exit.txt`.
+
+Proof standards:
+
+- Drive the real path: the selftest report must come from the exe under test, and its `VideoPath`, `LibmpvPath`, and metrics must point at the target/root being verified (`startup: root=...` for isolated runs; bundled `runtime/...` paths for dist).
+- Require both the process exit code and `report.json` `Passed: true` with `Checks` all passing; the helper only exits 0 when both hold. A `RESULT PASS` stdout line without the JSON report is not proof.
+- Verify side effects alongside what is visible: proxy generation must be proven by the `<tier> 代理文件（H.264 High <height>）` and `代理与原片时长对齐` checks (ffprobe reads the file on disk at `metrics.proxy_path`, which must exist under the target root's `proxies/`); decode must be proven by `hwdec-current` being non-empty, not `no`, and not `sw*`; mpv errors by `mpv 运行日志无 error/fatal`.
+- Fallback proof: `代理生成失败自动回退原片` must show `档位=原始`, `下拉选中=source`, `代理状态="代理生成失败，已回退原片"`, `状态栏="代理生成失败：..."`, `播放源=原片`, `播放源文件未变=True`, `代理文件=未生成`; `回退后原片继续播放且保持硬解` must show advancing position, 3840×2160 render, hardware decode.
+- GUI proof: the PNG must show the ClipVault title bar, the loaded video frame, the time text, and the playback badge (`原片 · 3840×2160 · H.264 · D3D11VA 硬解`); state the check IDs/feature IDs with the artifact path.
+- Known gaps to state honestly: selftest delivers keyboard shortcuts as in-process routed `KeyDown` events on the window (no OS input injection); timeline checks still invoke the handlers `TimelineControl` raises directly (pointer press/move/release and capture are not synthesized); proxy selection sets `QualityBox.SelectedItem` rather than pointer-clicking the popup; the fallback scenario swaps the proxy service to a missing ffmpeg path at the process boundary. It replaces the requested tier's cached `<height>p.mp4` proxy before running so every run exercises a real FFmpeg encode. An empty-window PNG shows a light-gray host panel in the video area (the native host child window paints above the black border); that is real M0 behavior, not a capture failure.
+- A screenshot alone never proves playback progress; pair it with a selftest run or note that it is a single-frame snapshot.
+
+## Cleanup
+
+- `selftest` and `capture` always stop the instance they started (on failure too).
+- `launch` -> `stop`/`cleanup` stops only `state.json`'s PID after checking it is `ClipVault.exe`; if the file is missing, re-running `cleanup` prints `no recorded instance`.
+- Cleanup removes only scratch state (`state.json`). It never deletes `.artifacts/verify-clipvault/**` evidence. After cleanup, confirm the artifacts still exist, for example:
+  ```
+  ls .artifacts/verify-clipvault/<name>/report.json .artifacts/verify-clipvault/<name>/*.png
+  ```
+- Verification leaves cache/log side effects in the target app root: the clip's `proxies/<fingerprint>_<height>p.mp4` and lines in `data/clipvault.log`. With `--root`, those land in the isolated root dir instead (also under `.artifacts/verify-clipvault/roots/<label>/` when you follow the recipe). These roots are scratch cache/log, not evidence; leaving them is fine, deleting them forces a real re-encode next run, and `cleanup` does not remove them.
+- Isolation: without `--root`, dev uses the repo's `data/` and `proxies/`, dist uses `dist/ClipVault/data` and `dist/ClipVault/proxies/`. With `--root`, the app writes only to that root while still loading bundled tools. The helper refuses to launch or selftest while any `ClipVault.exe` is already running. Do not drive an instance you did not start.
+
+## Helpers
+
+- `scripts/control_clipvault.py` — the only helper. Invocation is shown above; requires only `python` (>= 3.9) on `PATH`. Key behaviors: resolves the bundle root by walking up to `runtime/libmpv` (mirrors `AppPaths.BundleRoot`), applies `--root` as `CLIPVAULT_ROOT` and reads config/log/proxies from it (mirrors `AppPaths.Root`), resolves tools in the same order as `MediaTools` (config override, bundle `runtime/ffmpeg`, `PATH`), detects staleness of the dev build, reads the log from an offset per run, captures windows with `PrintWindow` from `user32`/`gdi32` and writes PNG with `zlib` (no Pillow), refuses double-driving or killing a non-ClipVault PID, and runs `pack` via `bash scripts/pack.sh`.
+
+## Feature map
+
+- `features/README.md` — baseline preconditions, driving conventions, proof/skip reporting, entry contract, index.
+- `features/open-play-video.md` — open by startup argument (scripted) plus picker/drag-drop (unscripted), in-app 4K playback, hardware decode, badge/metadata, playback controls (Space / ←/→ / label sync scripted; mouse click on the button unscripted).
+- `features/timeline-seek.md` — click-anywhere seek + play, drag keyframe preview, release exact seek, keyframe ticks.
+- `features/proxy-quality.md` — default original with no auto proxy, on-demand 720p/1080p/480p proxy generation via ComboBox path, state preservation, proxy file and duration checks, failure fallback.
+- `features/portable-package.md` — green `dist/ClipVault` layout, bundled tools, packaged selftest and GUI capture, `pack` rebuild, isolated root with bundled tools.

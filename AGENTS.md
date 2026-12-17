@@ -1,0 +1,36 @@
+# ClipVault
+
+Windows 桌面端的本地视频媒体库和无损剪辑工具，技术栈为 .NET 10、Avalonia 11、libmpv、FFmpeg CLI 和 SQLite。当前完成 M0 技术验证，SQLite 与媒体库功能计划在 M1 接入。应用以绿色目录分发，免安装。
+
+## 项目文档
+
+- 项目说明与快速开始：`README.md`
+- 需求、技术选型、架构与里程碑：`docs/project-summary.md`
+- M0 验证结果与已知限制：`docs/m0-report.md`
+- libmpv 二进制放置说明：`runtime/libmpv/README.md`
+
+## 常用命令
+
+- 构建 Debug：`dotnet build src/ClipVault/ClipVault.csproj -c Debug`
+- 生成测试片：`bash scripts/make-testdata.sh`。产物为 `testdata/clip_4k_h264.mp4` 和 `testdata/clip_4k_hevc10.mp4`，视频文件不入库。
+- 运行应用：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe testdata/clip_4k_h264.mp4`
+- 默认自测：`src/ClipVault/bin/Debug/net10.0/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-h264.json`
+  - `--selftest-proxy-height 480|720|1080` 指定代理档位，默认 720。
+  - `--selftest-proxy-failure` 运行 6 项代理失败回退检查。
+  - `CLIPVAULT_ROOT=<目录>` 隔离可写数据目录，工具仍从捆绑目录、配置覆盖或 PATH 查找。
+- 绿色打包：`bash scripts/pack.sh`，产物为 `dist/ClipVault/`。
+- 验证技能：`.agents/skills/verify-clipvault/`。常用入口为 `python .agents/skills/verify-clipvault/scripts/control_clipvault.py doctor`，完整命令见 `.agents/skills/verify-clipvault/SKILL.md`。
+
+## Agent skills
+
+### Issue tracker
+
+问题与规格以本地 markdown 文件存放在 `.scratch/<feature>/`，不使用远程问题跟踪器。规则见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+本地工单使用五个状态标签：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`。它们作为工单文件的 `Status:` 值。含义见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单上下文布局：仓库根目录的 `GLOSSARY.md` 和 `docs/adr/`。它们只在术语或决策确定时创建。规则见 `docs/agents/domain.md`。
