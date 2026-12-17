@@ -124,7 +124,7 @@
     <!-- 播控 + 当前播放源徽标 -->
     <Border Grid.Row="3" Background="{StaticResource Bg.Panel}" Padding="16,4,16,10">
       <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-        <Button Grid.Column="0" Width="86" Content="{Binding PlayPauseLabel}" ToolTip.Tip="空格 播放/暂停 · ←/→ 快退/快进 5 秒"
+        <Button Grid.Column="0" x:Name="PlayPauseButton" Width="86" Content="{Binding PlayPauseLabel}" ToolTip.Tip="空格 播放/暂停 · ←/→ 快退/快进 5 秒"
                 HorizontalContentAlignment="Center"
                 Click="OnPlayPauseClick" IsEnabled="{Binding HasFile}" Focusable="False" />
         <TextBlock Grid.Column="1" Text="{Binding TimeText}" FontFamily="Consolas" FontSize="15"

@@ -21,8 +21,9 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 ## 常用命令
 
 - 构建 Debug：`dotnet build src/ClipVault/ClipVault.csproj -c Debug`
-- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`。合并进 `main` 或打包前跑 `-- --full`。每个档位包含哪些步骤，见 `--help`。
-- 单元测试：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`。这套是纯逻辑单测，端到端行为仍由 `--selftest` 覆盖。
+- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`。合并进 `main` 或打包前跑 `-- --full`（含 default/eof/proxy-failure 真实窗口端到端冒烟与性能阈值，需要桌面会话、runtime 工具与 testdata 测试片；library/m2/m3/m4/m5 窗口壳流程发布前用验证脚本全量执行）。每个档位包含哪些步骤，见 `--help`。
+- 单元测试（含无窗口流程）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`。覆盖纯逻辑单测，并直接驱动 `Verification/` 模块跑 M1–M3、媒体进程与批量压测的无窗口流程；缺测试素材或 ffmpeg 时流程用例跳过。
+- 界面测试（Headless）：`dotnet test tests/ClipVault.HeadlessTests/ClipVault.HeadlessTests.csproj -c Debug`。在内存中加载真实 XAML，覆盖编译绑定、播控派生状态、快捷键与文本输入，不需要窗口/libmpv/GPU。端到端窗口壳行为仍由 `--selftest*` 覆盖。
 - 生成测试片：`dotnet run scripts/make-testdata.cs`（产物视频不入库）。
 - 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证的命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（`.githooks/pre-commit` 自动跑；改动前也可手动跑）。

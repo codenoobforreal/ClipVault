@@ -59,6 +59,43 @@ public sealed class AppConfigTests
         }
     }
 
+    [TestMethod]
+    public void LoadOrCreateFallsBackOnEmptyOrWhitespaceFile()
+    {
+        string dir = NewTempDir();
+        string path = Path.Combine(dir, "config.json");
+        try
+        {
+            File.WriteAllText(path, "  \r\n\t ");
+            var config = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual("source", config.DefaultQuality);
+            Assert.IsNull(config.FfmpegPath);
+        }
+        finally
+        {
+            DeleteQuietly(dir);
+        }
+    }
+
+    [TestMethod]
+    public void LoadOrCreateAcceptsCommentsTrailingCommasAndUnknownFields()
+    {
+        string dir = NewTempDir();
+        string path = Path.Combine(dir, "config.json");
+        try
+        {
+            File.WriteAllText(path,
+                "{\n  // 自定义工具路径\n  \"ffmpegPath\": \"C:/tools/ffmpeg.exe\",\n  \"unknownField\": 42,\n}");
+            var config = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual("C:/tools/ffmpeg.exe", config.FfmpegPath);
+            Assert.AreEqual("source", config.DefaultQuality);
+        }
+        finally
+        {
+            DeleteQuietly(dir);
+        }
+    }
+
     private static string NewTempDir()
     {
         string dir = Path.Combine(Path.GetTempPath(), $"clipvault-cfg-{Guid.NewGuid():N}");

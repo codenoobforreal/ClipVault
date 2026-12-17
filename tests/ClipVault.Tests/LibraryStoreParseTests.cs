@@ -23,6 +23,14 @@ public sealed class LibraryStoreParseTests
     }
 
     [TestMethod]
+    public void ConsecutiveSeparatorsAndNewlinesAreIgnored()
+    {
+        var expected = new List<string> { "甲", "乙" };
+        var parsed = LibraryStore.ParseNameList("甲,,，、;\r\n\n乙 , 甲");
+        CollectionAssert.AreEqual(expected, parsed);
+    }
+
+    [TestMethod]
     public void BlankInputYieldsEmptyList()
     {
         Assert.AreEqual(0, LibraryStore.ParseNameList("   ").Count);

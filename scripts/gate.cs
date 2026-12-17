@@ -3,8 +3,8 @@
 // 收敛成一条命令。只依赖 .NET SDK。
 //
 //   dotnet run scripts/gate.cs -- --fast   规则检查 + 严格构建 + 格式校验（每次改动后跑）
-//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 单元测试 + 审计 + 锁文件 + 性能阈值
-//                                          （本地提交/打包前跑，需要桌面会话）
+//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 测试（纯逻辑/无窗口流程/Headless 界面）+ 端到端冒烟（default/eof/proxy-failure）+ 审计 + 锁文件 + 性能阈值
+//                                          （本地提交/打包前跑；端到端冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）
 //
 // 严格档来源：src/ClipVault/ClipVault.csproj 的 AnalysisMode=Recommended +
 // TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
@@ -20,6 +20,7 @@ Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : n
 string root = FindRepoRoot(Environment.CurrentDirectory);
 string csproj = Path.Combine(root, "src", "ClipVault", "ClipVault.csproj");
 string testProj = Path.Combine(root, "tests", "ClipVault.Tests", "ClipVault.Tests.csproj");
+string headlessProj = Path.Combine(root, "tests", "ClipVault.HeadlessTests", "ClipVault.HeadlessTests.csproj");
 string controlHelper = Path.Combine(root, ".agents", "skills", "verify-clipvault", "scripts", "control_clipvault.cs");
 string lockFile = Path.Combine(root, "src", "ClipVault", "packages.lock.json");
 
@@ -28,6 +29,9 @@ string lockFile = Path.Combine(root, "src", "ClipVault", "packages.lock.json");
 const double MaxReadyMs = 4000;
 const double MaxWorkingSetMib = 700;
 const double MaxPrivateMib = 500;
+const string SmokeVideo = "testdata/clip_4k_h264.mp4";
+const string SmokeFixHint = "先运行 dotnet run scripts/make-testdata.cs 生成 testdata/clip_4k_h264.mp4，并确认 runtime/ffmpeg、runtime/libmpv 与桌面会话可用";
+string[] smokeScenarios = ["default", "eof", "proxy-failure"];
 
 string tier = "fast";
 foreach (var arg in args)
@@ -37,7 +41,7 @@ foreach (var arg in args)
         case "-h" or "--help":
             Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--full]（默认 --fast）");
             Console.WriteLine("  --fast  规则检查 + 严格构建 + 格式校验");
-            Console.WriteLine("  --full  再叠加裁剪分析、单元测试、依赖漏洞审计、锁文件与性能阈值（需要桌面会话：会冷启动一次应用）");
+            Console.WriteLine("  --full  再叠加裁剪分析、测试（纯逻辑/无窗口流程 + Headless 界面）、端到端冒烟（default/eof/proxy-failure，真实窗口 + libmpv/FFmpeg）、依赖漏洞审计、锁文件与性能阈值（冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）");
             return 0;
         case "--fast":
             tier = "fast";
@@ -59,6 +63,12 @@ var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
     ("格式", () => RunStep("dotnet", root,
         ["format", csproj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
         "运行 dotnet format src/ClipVault/ClipVault.csproj whitespace 修复后重跑")),
+    ("格式（单元测试）", () => RunStep("dotnet", root,
+        ["format", testProj, "--verify-no-changes", "--verbosity", "minimal"],
+        "运行 dotnet format tests/ClipVault.Tests/ClipVault.Tests.csproj whitespace 修复后重跑")),
+    ("格式（界面测试）", () => RunStep("dotnet", root,
+        ["format", headlessProj, "--verify-no-changes", "--verbosity", "minimal"],
+        "运行 dotnet format tests/ClipVault.HeadlessTests/ClipVault.HeadlessTests.csproj whitespace 修复后重跑")),
 };
 if (tier == "full")
 {
@@ -66,8 +76,21 @@ if (tier == "full")
     // 而不是等到 pack 才发现（Avalonia + 裁剪对反射路径最敏感）。
     steps.Add(("裁剪分析", () => RunStep("dotnet", root,
         ["build", csproj, "-c", "Debug", "-p:EnableTrimAnalyzer=true", "-v", "minimal"])));
-    steps.Add(("单元测试", () => RunStep("dotnet", root,
+    steps.Add(("单元测试（纯逻辑 + 无窗口流程）", () => RunStep("dotnet", root,
         ["test", testProj, "-c", "Debug", "-v", "minimal"])));
+    steps.Add(("界面测试（Headless）", () => RunStep("dotnet", root,
+        ["test", headlessProj, "-c", "Debug", "-v", "minimal"])));
+    // 端到端冒烟只收高风险 + 低成本场景：default 守播放/快捷键/代理切换，eof 守片尾状态竞争，proxy-failure 守失败回退；
+    // library/m2/m3/m4/m5 的窗口壳流程依赖外部进程且耗时较长，逻辑已由 dotnet test 覆盖，留到发布前全量验证。
+    foreach (var scenario in smokeScenarios)
+    {
+        string label = "gate-smoke-" + scenario;
+        steps.Add(($"端到端冒烟（{scenario}）", () => RunStep("dotnet", root,
+            ["run", controlHelper, "--", "selftest", "--video", SmokeVideo,
+             "--name", label, "--scenario", scenario, "--target", "dev",
+             "--root", ".artifacts/verify-clipvault/roots/" + label],
+            SmokeFixHint)));
+    }
     steps.Add(("依赖审计", AuditDependencies));
     steps.Add(("锁文件", LockFileStep));
     steps.Add(("性能阈值", PerfThresholdStep));
@@ -76,8 +99,10 @@ if (tier == "full")
 Console.WriteLine($"[gate] {root}");
 string tierLabel = tier switch
 {
-    "full" => "full（规则 + 构建 + 格式 + 裁剪分析 + 单元测试 + 审计 + 锁文件 + 性能阈值）",
+    "full" => "full（规则 + 构建 + 格式 + 裁剪分析 + 单元测试与无窗口流程 + Headless 界面测试 + 端到端冒烟 default/eof/proxy-failure + 审计 + 锁文件 + 性能阈值）",
     _ => "fast（规则 + 构建 + 格式）",
+
+
 };
 Console.WriteLine($"[gate] 档位: {tierLabel}");
 
@@ -199,12 +224,19 @@ return allOk ? 0 : 1;
 
 (bool Ok, string Detail) LockFileStep()
 {
-    if (!File.Exists(lockFile))
+    string[] lockFiles =
+    [
+        lockFile,
+        Path.Combine(root, "tests", "ClipVault.Tests", "packages.lock.json"),
+        Path.Combine(root, "tests", "ClipVault.HeadlessTests", "packages.lock.json"),
+    ];
+    var missing = lockFiles.Where(f => !File.Exists(f)).Select(f => Path.GetRelativePath(root, f)).ToList();
+    if (missing.Count > 0)
     {
-        return (false, $"缺少 {Path.GetRelativePath(root, lockFile)}；运行 dotnet restore src/ClipVault/ClipVault.csproj 生成并入库");
+        return (false, $"缺少 {string.Join("、", missing)}；运行对应 csproj 的 dotnet restore 生成并入库");
     }
-    var info = new FileInfo(lockFile);
-    return (true, $"{Path.GetRelativePath(root, lockFile)}（{info.Length / 1024} KB）");
+    long totalKb = lockFiles.Sum(f => new FileInfo(f).Length / 1024);
+    return (true, $"{string.Join("、", lockFiles.Select(f => Path.GetRelativePath(root, f)))}（共 {totalKb} KB）");
 }
 
 (bool Ok, string Detail) PerfThresholdStep()

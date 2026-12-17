@@ -99,13 +99,18 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 ## 验证脚本
 
-静态门禁只有一条命令：`dotnet run scripts/gate.cs -- --fast`。它跑防复发规则、严格构建（`AnalysisMode=Recommended`，警告即错误）和 `dotnet format --verify-no-changes`。
+静态门禁只有一条命令：`dotnet run scripts/gate.cs -- --fast`。它跑防复发规则、严格构建（`AnalysisMode=Recommended`，警告即错误）和三个工程的 `dotnet format --verify-no-changes`。
 
-提交或打包前改用 `-- --full`。它在上面三步之外追加：裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、单元测试、依赖漏洞审计、`packages.lock.json` 锁文件检查、性能阈值（冷启动中位数与工作集，需要桌面会话）。
+提交或打包前改用 `-- --full`。它在上面基础上追加：裁剪分析（`EnableTrimAnalyzer`，对应打包的 `PublishTrimmed`）、测试（纯逻辑、无窗口流程与 Headless 界面）、真实窗口端到端冒烟（`--selftest` 的 default、eof、proxy-failure 三个高风险低成本场景）、依赖漏洞审计、`packages.lock.json` 锁文件检查、性能阈值（冷启动中位数与工作集）。端到端冒烟与性能阈值需要桌面会话、`runtime/` 工具和 `testdata/clip_4k_h264.mp4`（缺少测试片时先运行 `dotnet run scripts/make-testdata.cs`）。`library`、`m2`、`m3`、`m4`、`m5` 的窗口壳流程依赖外部播放器进程或耗时较长，留到发布前用验证脚本全量执行。
 
 `.githooks/` 里有两个 hook：`pre-commit` 跑防复发规则（秒级，只做静态检查），`commit-msg` 校验中文提交主题。克隆后启用一次：`git config core.hooksPath .githooks`。质量关口全部在本地：合并进 `main` 前跑 `-- --fast`，提交或打包前跑 `-- --full`，绿了才合。远端只做 `main` 的备份推送（SSH deploy key），连不上就第二天再试；GitHub 上没有任何自动化，断网不影响开发、合并与发布。
 
-单元测试在 `tests/ClipVault.Tests/`，用 MSTest 4，覆盖纯逻辑：ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件。测试工程与主工程同一严格档。端到端行为仍由下面的 `--selftest` 场景证明。
+测试分两层，均与主工程同一严格档：
+
+- `tests/ClipVault.Tests/`（MSTest 4）：纯逻辑单测（ffmpeg 进度解析、关键帧吸附校验、名称解析、内容指纹、config.json、搜索条件、主视图模型播控/反馈状态）加上无窗口流程验证（直接驱动 `Verification/` 模块跑媒体库核心、搜索重定位、备份导入、媒体进程与批量压测，独立临时库与目录，不启动窗口和 libmpv）。缺少 `testdata/clip_4k_h264.mp4` 或 `runtime/ffmpeg` 时流程测试标记为跳过。
+- `tests/ClipVault.HeadlessTests/`（xUnit v3 + `Avalonia.Headless.XUnit`）：在内存中加载真实 `App.axaml`、主窗口与媒体库视图，覆盖 XAML 编译绑定、播控按钮派生状态、Ctrl+L 快捷键、文本框双向输入与可见性绑定，不需要可见窗口、libmpv 或 GPU。
+
+需要窗口壳、真实播放器与真实外部进程的端到端行为仍由下面的 `--selftest` 场景证明。视觉回归（截图像素基线）按需再引入；Appium 真窗口 UI 测试不引入，避免与 `--selftest` 重复并增加 Node/驱动依赖。
 
 `.agents/skills/verify-clipvault/` 提供命令行的验证入口、窗口截图和特性地图。常用命令如下：
 
@@ -164,7 +169,8 @@ ClipVault/
 | `src/ClipVault/Views/` | 主窗口、媒体库视图、剪辑台与各里程碑 `--selftest*` 自测 |
 | `src/ClipVault/Config/` | `config.json` 读写 |
 | `scripts/` | 测试视频生成、绿色打包、取运行时、静态门禁与防复发规则脚本（均为 C# file-based app） |
-| `tests/` | MSTest 单元测试工程（纯逻辑；严格档与主工程一致） |
+| `tests/ClipVault.Tests/` | MSTest 纯逻辑单测与无窗口流程验证（严格档与主工程一致） |
+| `tests/ClipVault.HeadlessTests/` | Avalonia Headless 界面测试（真实 XAML 编译绑定、输入模拟，不依赖窗口/libmpv/GPU） |
 | `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |
