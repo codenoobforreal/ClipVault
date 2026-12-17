@@ -407,6 +407,258 @@ public sealed class LibraryStore
         return affected > 0;
     }
 
+    // ---------------------------------------------------------------- 搜索与筛选
+
+    public SearchResult Search(EntryQuery query, int limit = 200, int offset = 0)
+    {
+        if (limit <= 0) limit = 200;
+        if (limit > 10000) limit = 10000;
+        if (offset < 0) offset = 0;
+
+        var where = new List<string>();
+        var ps = new List<(string Name, object Value)>();
+        int pidx = 0;
+
+        string? keyword = (query.Keyword ?? "").Trim();
+        if (keyword.Length > 0)
+        {
+            var terms = keyword.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var term in terms)
+            {
+                string likeName = $"$kw{pidx}_like";
+                string likeVal = "%" + EscapeLike(term) + "%";
+                ps.Add((likeName, likeVal));
+                var ors = new List<string>
+                {
+                    $"e.code LIKE {likeName} ESCAPE '\\'",
+                    $"e.title LIKE {likeName} ESCAPE '\\'",
+                    $@"EXISTS (SELECT 1 FROM entry_people ep JOIN people p ON p.id = ep.person_id
+                                WHERE ep.entry_id = e.id AND p.name LIKE {likeName} ESCAPE '\')",
+                    $@"EXISTS (SELECT 1 FROM entry_categories ec JOIN categories c ON c.id = ec.category_id
+                                WHERE ec.entry_id = e.id AND c.name LIKE {likeName} ESCAPE '\')",
+                };
+                if (term.Any(char.IsLetterOrDigit))
+                {
+                    string ftsName = $"$kw{pidx}_fts";
+                    ps.Add((ftsName, QuoteFts(term)));
+                    ors.Add($"e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH {ftsName})");
+                }
+                where.Add("(" + string.Join(" OR ", ors) + ")");
+                pidx++;
+            }
+        }
+
+        void AddContains(string columnExpr, string? value)
+        {
+            var v = (value ?? "").Trim();
+            if (v.Length == 0) return;
+            string name = $"$p{pidx++}";
+            ps.Add((name, "%" + EscapeLike(v) + "%"));
+            where.Add($"{columnExpr} LIKE {name} ESCAPE '\\'");
+        }
+
+        AddContains("e.code", query.Code);
+        if (!string.IsNullOrWhiteSpace(query.Actor))
+        {
+            string name = $"$p{pidx++}";
+            ps.Add((name, "%" + EscapeLike(query.Actor.Trim()) + "%"));
+            where.Add($@"EXISTS (SELECT 1 FROM entry_people ep JOIN people p ON p.id = ep.person_id
+                                WHERE ep.entry_id = e.id AND p.role = 'actor' AND p.name LIKE {name} ESCAPE '\')");
+        }
+        if (!string.IsNullOrWhiteSpace(query.Director))
+        {
+            string name = $"$p{pidx++}";
+            ps.Add((name, "%" + EscapeLike(query.Director.Trim()) + "%"));
+            where.Add($@"EXISTS (SELECT 1 FROM entry_people ep JOIN people p ON p.id = ep.person_id
+                                WHERE ep.entry_id = e.id AND p.role = 'director' AND p.name LIKE {name} ESCAPE '\')");
+        }
+        if (!string.IsNullOrWhiteSpace(query.Category))
+        {
+            string name = $"$p{pidx++}";
+            ps.Add((name, "%" + EscapeLike(query.Category.Trim()) + "%"));
+            where.Add($@"EXISTS (SELECT 1 FROM entry_categories ec JOIN categories c ON c.id = ec.category_id
+                                WHERE ec.entry_id = e.id AND c.name LIKE {name} ESCAPE '\')");
+        }
+
+        if (query.MinDuration is double minDur)
+        {
+            ps.Add(("$minDur", minDur));
+            where.Add("e.duration >= $minDur");
+        }
+        if (query.MaxDuration is double maxDur)
+        {
+            ps.Add(("$maxDur", maxDur));
+            where.Add("e.duration <= $maxDur");
+        }
+
+        switch ((query.Resolution ?? "").Trim().ToLowerInvariant())
+        {
+            case "4k":
+                where.Add("e.width >= 3840 AND e.height >= 2160");
+                break;
+            case "1080p":
+                where.Add("e.width >= 1920 AND e.height >= 1080");
+                break;
+            case "720p":
+                where.Add("e.width >= 1280 AND e.height >= 720");
+                break;
+            case "sd":
+                where.Add("e.height > 0 AND e.height < 720");
+                break;
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.VideoCodec))
+        {
+            ps.Add(("$vcodec", query.VideoCodec.Trim().ToLowerInvariant()));
+            where.Add("LOWER(e.video_codec) = $vcodec");
+        }
+        if (!string.IsNullOrWhiteSpace(query.AudioCodec))
+        {
+            var ac = query.AudioCodec.Trim().ToLowerInvariant();
+            if (ac == "none")
+            {
+                where.Add("e.audio_codec = ''");
+            }
+            else
+            {
+                ps.Add(("$acodec", ac));
+                where.Add("LOWER(e.audio_codec) = $acodec");
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(query.FileStatus))
+        {
+            ps.Add(("$status", query.FileStatus.Trim().ToLowerInvariant()));
+            where.Add("e.file_status = $status");
+        }
+
+        string whereSql = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : "";
+
+        using var conn = Open();
+        int total, online, missing;
+        using (var stats = conn.CreateCommand())
+        {
+            stats.CommandText = $"""
+                SELECT COUNT(*),
+                       COALESCE(SUM(CASE WHEN e.file_status='online' THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN e.file_status='missing' THEN 1 ELSE 0 END), 0)
+                FROM entries e {whereSql}
+                """;
+            foreach (var (name, value) in ps) stats.Parameters.AddWithValue(name, value);
+            using var r = stats.ExecuteReader();
+            r.Read();
+            total = r.GetInt32(0);
+            online = r.GetInt32(1);
+            missing = r.GetInt32(2);
+        }
+
+        var entries = new List<LibraryEntry>();
+        if (total > 0 && offset < total)
+        {
+            using var page = conn.CreateCommand();
+            page.CommandText = $"""
+                SELECT e.* FROM entries e {whereSql}
+                ORDER BY e.updated_at DESC, e.id DESC
+                LIMIT $limit OFFSET $offset
+                """;
+            foreach (var (name, value) in ps) page.Parameters.AddWithValue(name, value);
+            page.Parameters.AddWithValue("$limit", limit);
+            page.Parameters.AddWithValue("$offset", offset);
+            entries = ReadEntriesFromCommand(page);
+            LoadRelations(conn, entries);
+        }
+
+        return new SearchResult
+        {
+            Entries = entries,
+            TotalCount = total,
+            OnlineCount = online,
+            MissingCount = missing,
+            Offset = offset,
+        };
+    }
+
+    // ---------------------------------------------------------------- 文件追踪与重定位
+
+    public List<LibraryEntry> GetMissingEntries(IReadOnlyCollection<long>? onlyIds = null)
+    {
+        using var conn = Open();
+        var list = new List<LibraryEntry>();
+        if (onlyIds != null && onlyIds.Count == 0) return list;
+        using var cmd = conn.CreateCommand();
+        if (onlyIds == null)
+        {
+            cmd.CommandText = "SELECT * FROM entries WHERE file_status='missing' ORDER BY id";
+        }
+        else
+        {
+            var names = new List<string>();
+            int i = 0;
+            foreach (var id in onlyIds)
+            {
+                string n = $"$id{i++}";
+                names.Add(n);
+                cmd.Parameters.AddWithValue(n, id);
+            }
+            cmd.CommandText = $"SELECT * FROM entries WHERE file_status='missing' AND id IN ({string.Join(",", names)}) ORDER BY id";
+        }
+        list = ReadEntriesFromCommand(cmd);
+        LoadRelations(conn, list);
+        return list;
+    }
+
+    public int CountMissing()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM entries WHERE file_status='missing'";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    /// <summary>媒体库中所有条目原片路径所在目录（去重，含已丢失条目的历史目录）。</summary>
+    public List<string> GetHistoricalDirectories()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT file_path FROM entries";
+        var dirs = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            var path = r.GetString(0);
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            string? dir;
+            try { dir = Path.GetDirectoryName(path); }
+            catch { dir = null; }
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            if (seen.Add(dir!)) dirs.Add(dir!);
+        }
+        return dirs;
+    }
+
+    /// <summary>重定位命中：把条目原片引用改到新路径并标记在线。</summary>
+    public void RelocateEntry(long id, string newPath)
+    {
+        newPath = Path.GetFullPath(newPath);
+        if (!File.Exists(newPath))
+            throw new FileNotFoundException("原片不存在", newPath);
+        var mtime = File.GetLastWriteTimeUtc(newPath).ToString("o");
+        var now = NowIso();
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE entries
+            SET file_path=$path, file_status='online', file_mtime_utc=$mtime, updated_at=$now
+            WHERE id=$id
+            """;
+        cmd.Parameters.AddWithValue("$path", newPath);
+        cmd.Parameters.AddWithValue("$mtime", mtime);
+        cmd.Parameters.AddWithValue("$now", now);
+        cmd.Parameters.AddWithValue("$id", id);
+        if (cmd.ExecuteNonQuery() == 0)
+            throw new InvalidOperationException("条目不存在或已被删除");
+    }
+
     // ---------------------------------------------------------------- 关联与 FTS
 
     private static void ReplaceLinks(SqliteConnection conn, SqliteTransaction tx, long entryId, string role, List<string> names)
@@ -543,11 +795,16 @@ public sealed class LibraryStore
 
     private static List<LibraryEntry> ReadEntries(SqliteConnection conn, string sql, params (string Name, object Value)[] args)
     {
-        var list = new List<LibraryEntry>();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
         foreach (var (name, value) in args)
             cmd.Parameters.AddWithValue(name, value);
+        return ReadEntriesFromCommand(cmd);
+    }
+
+    private static List<LibraryEntry> ReadEntriesFromCommand(SqliteCommand cmd)
+    {
+        var list = new List<LibraryEntry>();
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
@@ -640,6 +897,12 @@ public sealed class LibraryStore
         var parts = text.Split(new[] { ',', '，', '、', ';', '；', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
         return NormalizeNames(parts);
     }
+
+    private static string EscapeLike(string v)
+        => v.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
+    private static string QuoteFts(string term)
+        => "\"" + term.Replace("\"", "\"\"") + "\"";
 
     private static string NowIso() => DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
 
