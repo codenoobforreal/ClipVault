@@ -37,20 +37,17 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 | 阶段 | 做法 |
 |---|---|
 | 开发 | `git worktree add ../clipvault-dev/<分支名> -b <分支名>` 开工作树，主工作树保持在 `main`、始终干净 |
-| 提交 | hook 自动拦：`.githooks/pre-commit` 跑防复发规则，`.githooks/commit-msg` 校验中文主题 |
+| 提交 | hook 自动拦：`.githooks/pre-commit` 跑防复发规则，`.githooks/commit-msg` 校验中文主题；新机器先 `git config core.hooksPath .githooks`（漏配由规则 16 报错，错误信息给出命令） |
 | 合并前 | 在主工作树跑 `dotnet run scripts/gate.cs -- --fast`；合并进 `main` 前或打包前升级跑 `-- --full`，绿了才合 |
 | 合并 | 本地直接合并进 `main`（无 PR、无审批、无远端 required check） |
 | 备份 | `git push origin main`（SSH deploy key）；连不上就第二天再试，不回滚、不阻塞 |
 | 发布 | 本地完成，见下节「本地版本发布」 |
 
-- 禁止把 token 写进 `.git/config`（规则 17），禁止把私钥放进仓库（规则 18）。
 - `main` 不设分支保护、不设 ruleset、不开 auto-merge：安全由本地门禁与 hook 承担，远端不拦推送。
 - 远端只认 `main` 一个长期分支；特性分支合并后即可删除。
-- 推送用 SSH deploy key（单仓、只够推 `main` 与 tag）；连不上就第二天再试。
 - 远端历史只进不改：`git push --force*` 仅在操作者明确批准后执行；未获批准的历史整理只停留在本地分支。
 - 改写历史的固定顺序：先 `git bundle create ../clipvault-backups/<日期>-<tip>.bundle --all` 导出仓库外备份 → 本地改写 → `git diff` 新旧树为空 + gate 全绿 → 操作者批准 → `git push --force-with-lease`。
-- 断网或 GitHub 不可用：开发、合并、发布照常进行，唯一推迟的动作是备份推送（第二天再试）。
-- 启用 hook（每台机器一次）：`git config core.hooksPath .githooks`；漏了规则 16 直接报错，不会静默。
+- 断网或 GitHub 不可用：开发、合并、发布照常，唯一推迟的是备份推送。
 
 ## 本地版本发布
 
@@ -58,9 +55,9 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 1. `dotnet run scripts/gate.cs -- --full` 全绿（唯一权威档位）。
 2. `dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
-3. 写发布说明 `docs/releases/vX.Y.Z.md`：版本号、变更摘要、构建与校验方式（不写测量数字，见规则 15）。
+3. 写发布说明 `docs/releases/vX.Y.Z.md`：版本号、变更摘要、构建与校验方式。
 4. 提交发布说明，打本地 tag：`git tag -a vX.Y.Z -m "vX.Y.Z"`。
-5. 备份推送：`git push origin main` 与 `git push origin vX.Y.Z`；失败不回滚，第二天再试。
+5. 备份推送：`git push origin main` 与 `git push origin vX.Y.Z`。
 6. 清理冗余：删除 `dist/` 下旧版本产物与 `.artifacts/` 临时文件。
 
 ## Agent skills
