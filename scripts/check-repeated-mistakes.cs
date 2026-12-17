@@ -102,7 +102,16 @@
 //      produces a worktree without those ignored assets, so tests and selftests silently
 //      skip/fail there. Only scripts/worktree-add.cs itself may spell the raw command.
 //      Checked on both trees (working tree + --ref) so the historical hints can be used as proof.
-//      (rules 22-23 are checked on both trees)
+//  24. Trim-analysis builds isolate the NuGet lock file: any scripts/**.cs invocation that
+//      enables EnableTrimAnalyzer must also pass NuGetLockFilePath= pointing at an ignored
+//      path (.artifacts/ or temp), copying packages.lock.json there first when needed; the
+//      implicit ILLink.Tasks restore otherwise rewrites the tracked lock file. Checked on
+//      both trees so `--ref` proves it catches the original gate invocation.
+//  25. Real-window selftests justify literal fixed waits: a numeric Task.Delay(...) call in
+//      src/ClipVault/Views/MainWindow.SelfTest*.cs must end with `// 固定等待：<reason>`.
+//      State waits use WaitUntilAsync/polling; only observation windows or process settle
+//      earn a fixed delay. Checked on both trees so `--ref` catches the historical waits.
+//      (rules 22-25 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -191,6 +200,8 @@ try
     errors.AddRange(CheckVersions(root, gitRef));
     errors.AddRange(CheckZipVersionSource(root, gitRef));
     errors.AddRange(CheckWorktreeSingleWay(root, gitRef));
+    errors.AddRange(CheckTrimLockIsolation(root, gitRef));
+    errors.AddRange(CheckSelfTestFixedWaits(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckColors(root, gitRef));
     errors.AddRange(CheckAppResources(root, gitRef));
@@ -232,7 +243,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, worktree-single-way, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, worktree-single-way, trim-lock-isolation, selftest-wait-reason, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1122,6 +1133,82 @@ static List<string> CheckFeatureRecipeFormat(string root)
         {
             errors.Add($"{rel}: H2 标题顺序必须是 [{string.Join(" | ", required)}]（当前：[{string.Join(" | ", headings)}]）；" +
                        "按入口契约调整标题，不要改检查脚本迁就文档");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 24
+
+static List<string> CheckTrimLockIsolation(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    // 拼接触发串，避免检查器自身源码被这条规则命中。
+    string marker = "EnableTrimAnalyzer" + "=true";
+    foreach (var (rel, text) in LiveSurfaceFiles(root, gitRef))
+    {
+        if (!rel.StartsWith("scripts/", StringComparison.Ordinal) || !rel.EndsWith(".cs", StringComparison.Ordinal))
+        {
+            continue;
+        }
+        string[] lines = SplitLines(text);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (!lines[i].Contains(marker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            bool isolated = false;
+            for (int j = Math.Max(0, i - 2); j <= Math.Min(lines.Length - 1, i + 4); j++)
+            {
+                if (lines[j].Contains("NuGetLockFilePath=", StringComparison.Ordinal))
+                {
+                    isolated = true;
+                    break;
+                }
+            }
+            if (isolated)
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{i + 1}: 开启裁剪分析的构建未隔离锁文件；同一条命令补 `-p:NuGetLockFilePath=` " +
+                       "指向忽略目录（如 .artifacts/gate/ClipVault.trim.lock.json）并先复制原锁文件，" +
+                       "否则隐式 ILLink.Tasks 还原会改写已入库的 packages.lock.json");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 25
+
+static List<string> CheckSelfTestFixedWaits(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var delayRe = new Regex(@"Task\.Delay\(\s*\d+\s*\)");
+    const string marker = "固定等待：";
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.cs"]))
+    {
+        if (!rel.StartsWith("src/ClipVault/Views/MainWindow.SelfTest", StringComparison.Ordinal) ||
+            !rel.EndsWith(".cs", StringComparison.Ordinal))
+        {
+            continue;
+        }
+        string[] lines = SplitLines(text);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (!delayRe.IsMatch(lines[i]))
+            {
+                continue;
+            }
+            int commentAt = lines[i].IndexOf("//", StringComparison.Ordinal);
+            string comment = commentAt >= 0 ? lines[i][commentAt..] : "";
+            int markerAt = comment.IndexOf(marker, StringComparison.Ordinal);
+            if (markerAt >= 0 && comment[(markerAt + marker.Length)..].Trim().Length > 0)
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{i + 1}: 字面量 Task.Delay 没有理由；能轮询状态就改用 WaitUntilAsync 或状态循环，" +
+                       "确实需要固定观察窗口/等外部进程时在行尾注明 `// 固定等待：<理由>`");
         }
     }
     return errors;

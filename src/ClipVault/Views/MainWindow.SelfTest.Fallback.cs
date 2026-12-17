@@ -93,7 +93,7 @@ public partial class MainWindow
                       && QualityBox.SelectedItem is QualityOption q && q.Key == "source",
                 20000, 30);
             long fallbackMs = swFallback.ElapsedMilliseconds;
-            await Task.Delay(150);
+            await Task.Delay(150); // 固定等待：回退后的状态栏文本落定再取样
 
             bool statusProxyOk = _vm.ProxyStatusText == "代理生成失败，已回退原片";
             bool statusTextOk = _vm.StatusText.StartsWith("代理生成失败：", StringComparison.Ordinal);

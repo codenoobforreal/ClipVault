@@ -140,7 +140,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    await Task.Delay(900);
+                    await Task.Delay(900); // 固定等待：系统外部播放器进程起来后刷新枚举
                     ext.Refresh();
                     extPid = ext.Id;
                     extAlive = !ext.HasExited;

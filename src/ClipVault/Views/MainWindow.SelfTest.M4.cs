@@ -219,7 +219,7 @@ public partial class MainWindow
                       && _player != null && _player.CurrentPath.Contains("720p"),
                 90000, 100);
             long proxyMs = swProxy.ElapsedMilliseconds;
-            if (proxyReady) await Task.Delay(300);
+            if (proxyReady) await Task.Delay(300); // 固定等待：代理切换后的编辑态与时间轴重绘落定再取样
             bool editKept = _edit.IsEditing && _vm.IsEditing && EditPanel.IsVisible && Timeline.Height == 68
                             && Timeline.ThumbnailStrip != null && _vm.Segments.Count == 2;
             string proxyBadge = _vm.PlaybackBadge;
@@ -423,7 +423,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    await Task.Delay(900);
+                    await Task.Delay(900); // 固定等待：系统外部播放器进程起来后刷新枚举
                     ext.Refresh();
                     extPid = ext.Id;
                     extAlive = !ext.HasExited;

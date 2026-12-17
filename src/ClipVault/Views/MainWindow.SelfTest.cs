@@ -109,7 +109,7 @@ public partial class MainWindow
 
             // ---------- 2. 播放推进 ----------
             double p1 = player.Position;
-            await Task.Delay(1000);
+            await Task.Delay(1000); // 固定等待：测 1s 内播放位置推进量
             double p2 = player.Position;
             bool advanceOk = p2 > p1 + 0.35 && !player.IsPaused;
             report.Metrics["source_advance_1s"] = Math.Round(p2 - p1, 3);
@@ -153,7 +153,7 @@ public partial class MainWindow
             bool spacePausedOk = await WaitUntilAsync(() => player.IsPaused && _vm.IsPaused && _vm.PlayPauseLabel == "播放", 2500);
             long spacePauseMs = swToggle.ElapsedMilliseconds;
             double pausedPos = player.Position;
-            await Task.Delay(250);
+            await Task.Delay(250); // 固定等待：暂停后 250ms 内位置不得推进
             bool stayedPaused = Math.Abs(player.Position - pausedPos) <= 0.2;
             report.Metrics["play_pause_label_before_space"] = labelBeforeSpace;
             report.Metrics["keyboard_test_focus"] = focusName;
@@ -301,7 +301,7 @@ public partial class MainWindow
                     proxyFailed = true;
                     break;
                 }
-                await Task.Delay(50);
+                await Task.Delay(50); // 固定等待：轮询代理就绪的间隔
             }
             long proxyWaitMs = swProxyWait.ElapsedMilliseconds;
             report.Metrics["proxy_switch_wait_ms"] = proxyWaitMs;
@@ -361,9 +361,9 @@ public partial class MainWindow
             {
                 player.SetPaused(false);
                 await WaitUntilAsync(() => !player.IsPaused, 1500);
-                await Task.Delay(350);
+                await Task.Delay(350); // 固定等待：恢复播放后等位置开始推进再取起点
                 double q1 = player.Position;
-                await Task.Delay(900);
+                await Task.Delay(900); // 固定等待：测 0.9s 内代理播放位置推进量
                 double q2 = player.Position;
                 report.AddCheck("代理播放推进", q2 > q1 + 0.3,
                     $"1s 内 {q1:0.00}s → {q2:0.00}s，hwdec-current={player.HwdecCurrent}，渲染 {player.VideoWidth}×{player.VideoHeight}，codec={player.VideoCodec}");
@@ -521,7 +521,7 @@ public partial class MainWindow
             {
                 stable = 0;
             }
-            await Task.Delay(40);
+            await Task.Delay(40); // 固定等待：状态轮询间隔
         }
         return false;
     }
