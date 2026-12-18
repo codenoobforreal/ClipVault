@@ -1311,7 +1311,7 @@ static List<string> CheckEditorConfigFormat(string root)
         }
         string fix = expectsLf
             ? "另存为 UTF-8 无 BOM + LF（.editorconfig 的 scripts/**.cs、.agents/**.cs、.githooks/** 规则）"
-            : "另存为 UTF-8 无 BOM + CRLF（.editorconfig 默认规则），不要在 CRLF 文件上用 sed -i/重定向改写";
+            : "另存为 UTF-8 无 BOM + CRLF（.editorconfig 默认规则），不要在 CRLF 文件上用 sed -i/perl -pi/重定向改写（会改坏内容）";
         errors.Add($"{rel}:{badLine}: {problem}；{fix}；C# 工程可先运行 dotnet format <csproj> whitespace 修复");
     }
     return errors;
