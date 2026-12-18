@@ -143,7 +143,12 @@
 //      entry with File.Exists. Use the *Async counterparts (or AttachStore on startup);
 //      synchronous methods stay for SelfTest/, Validation/ and windowless Verification only.
 //      Checked on both trees.
-//      (rules 22-30 are checked on both trees)
+//  31. The WinUI app references Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer with
+//      PrivateAssets=all: without it WUI0xxx-WUI4xxx (x:Bind modes, AutomationId, UWP
+//      leftovers) build green — the first WinUI port had no analyzer and 6 OneTime x:Bind
+//      warnings appeared only after it was added. Checked on both trees so `--ref` proves
+//      the historical gap.
+//      (rules 22-31 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -240,6 +245,7 @@ try
     errors.AddRange(CheckXamlAccessibility(root, gitRef));
     errors.AddRange(CheckXamlTypography(root, gitRef));
     errors.AddRange(CheckUiAsyncStoreCalls(root, gitRef));
+    errors.AddRange(CheckWinUiAnalyzer(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckReleaseNotes(root, gitRef));
     errors.AddRange(CheckColors(root, gitRef));
@@ -282,7 +288,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1460,6 +1466,33 @@ static List<string> CheckUiAsyncStoreCalls(string root, string? gitRef)
             errors.Add($"{rel}:{lineno}: UI 生产代码调用了同步 Workspace.{method}(...)（界面线程会做全库 File.Exists/查询/写入而卡死）；" +
                        $"改用 {replacement}；同步方法只留给 SelfTest/、Validation/ 与无窗口 Verification");
         }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 31
+
+static List<string> CheckWinUiAnalyzer(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    string csproj = gitRef is not null
+        ? RunGit(root, ["show", $"{gitRef}:{Csproj}"], throwOnError: false)
+        : (File.Exists(Path.Combine(root, Csproj)) ? File.ReadAllText(Path.Combine(root, Csproj)) : "");
+    if (string.IsNullOrWhiteSpace(csproj))
+    {
+        return errors;
+    }
+    string package = "Microsoft.Windows.SDK.BuildTools." + "WinUIAnalyzer";
+    var reference = Regex.Match(csproj,
+        $@"<PackageReference\s+Include=""{Regex.Escape(package)}""[\s\S]*?(?:/>|</PackageReference>)");
+    if (!reference.Success)
+    {
+        errors.Add($"{Csproj}: 缺少 {package} 引用；没有它 WUI0xxx-WUI4xxx（x:Bind 模式、AutomationId 等）构建全绿却运行时踩坑。" +
+                   $"执行 `dotnet add {Csproj} package {package}` 并保留 PrivateAssets=all");
+    }
+    else if (!Regex.IsMatch(reference.Value, @"(?:<PrivateAssets>\s*all\s*</PrivateAssets>|PrivateAssets=""all"")"))
+    {
+        errors.Add($"{Csproj}: {package} 必须保留 PrivateAssets=all（分析器只随本工程构建运行，不传递到 Core/测试工程）");
     }
     return errors;
 }
