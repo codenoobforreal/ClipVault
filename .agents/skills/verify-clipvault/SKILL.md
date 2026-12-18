@@ -58,6 +58,7 @@ Helper (C# file-based app, Win32 via P/Invoke; never sends synthetic input). Com
 
 - `selftest --scenario m5` defaults to 1000 synthetic entries; `--benchmark-count 10000` covers the large-batch duplicate-ingest regression.
 - `capture` is one-shot launch+ready+screenshot+stop; `launch`/`screenshot`/`status`/`stop`/`cleanup` share `state.json`.
+- OS shell association is a manual check, not an automated one: drive the system-player button through the `SystemOpenLauncherOverride` launcher seam (`SystemPlayer.Open(path, override, started)`) and assert the exact path plus status/feedback. Never call `SystemPlayer.Open` with a null launcher from a selftest or `Core.Verification`. A real `.mp4` ShellExecute on a clean machine can pop Windows Media Player's first-run dialog and return no `Process`; the repo checker enforces this boundary (rule 38).
 - `pack` refuses while a launched instance is running; `bench` times cold start and working set on fresh isolated roots.
 - Per-feature handles, check names, commands and known unscripted/scripted limits: `features/README.md` and the matching `features/*.md` recipe.
 - Code-change gate: `scripts/gate.cs`（档位见 `AGENTS.md`）。
@@ -74,6 +75,7 @@ Everything goes under `.artifacts/verify-clipvault/` (git-ignored). Evidence sur
 Proof standards:
 
 - Drive the real path: the selftest report must come from the exe under test, and its `VideoPath`, `LibmpvPath`, and metrics must point at the target/root being verified (`startup: root=...` for isolated runs; bundled `runtime/...` paths for dist).
+- Baseline triage for real-window checks: when a check fails, rerun the same scenario on unmodified `main` with a fresh `--root` before calling it a regression. If baseline fails identically, report it as an environment limitation with both report paths; fix only failures introduced by the change under test.
 - Require both the process exit code and `report.json` `Passed: true` with `Checks` all passing; the helper only exits 0 when both hold. A `RESULT PASS` stdout line without the JSON report is not proof.
 - Verify side effects alongside what is visible: proxy generation must be proven by the `<tier> 代理文件（H.264 High <height>）` and `代理与原片时长对齐` checks (ffprobe reads the file on disk at `metrics.proxy_path`, which must exist under the target root's `proxies/`); decode must be proven by `hwdec-current` being non-empty, not `no`, and not `sw*`; mpv errors by `mpv 运行日志无 error/fatal`.
 - Fallback proof: `代理生成失败自动回退原片` must show `档位=原始`, `下拉选中=source`, `代理状态="代理生成失败，已回退原片"`, `状态栏="代理生成失败：..."`, `播放源=原片`, `播放源文件未变=True`, `代理文件=未生成`; `回退后原片继续播放且保持硬解` must show advancing position, 3840×2160 render, hardware decode.
