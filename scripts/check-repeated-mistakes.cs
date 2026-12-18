@@ -16,9 +16,11 @@
 //      untranslated. Scans the last 20 subjects of HEAD. `--commit-msg <file>` applies the same
 //      check to one message file, so .githooks/commit-msg rejects a bad subject before it lands
 //      instead of leaving it for the next scan.
-//   6. Hex color literals live only in Theme/Tokens.xaml. Views reference alias tokens
-//      ({StaticResource}/{DynamicResource}); C# custom-drawn controls load the same
-//      ResourceDictionary (ms-appx:///Theme/Tokens.xaml) — no second palette in code.
+//   6. Color literals live only in Theme/Tokens.xaml: views and C# code carry no hex colors or
+//      named color values (Background="Black" evaded a hex-only check twice), and brush token
+//      references in XAML use {ThemeResource Key} so theme changes re-evaluate them (styles
+//      stay {StaticResource StyleKey}). C# custom-drawn controls load the merged
+//      Theme/Tokens.xaml dictionary; no second palette in code.
 //   7. App.xaml only merges resource dictionaries (no StaticResource lookups): tokens live in
 //      Theme/Tokens.xaml and must resolve after the merged dictionaries load.
 //   8. FFmpeg shared runtime in runtime/ffmpeg/ is replaced as a set. If any avcodec-*.dll
@@ -473,12 +475,21 @@ static List<string> CheckColors(string root, string? gitRef)
 {
     var errors = new List<string>();
     var hexRe = new Regex("#[0-9A-Fa-f]{6}\\b");
+    var namedColorRe = new Regex(@"\b(Background|Foreground|BorderBrush|Fill|Stroke|Color)=""\s*([A-Za-z]+)\s*""");
+    var staticTokenRe = new Regex(@"\{StaticResource\s+([A-Za-z0-9_.]+)\}");
+    string tokensText = gitRef is not null
+        ? RunGit(root, ["show", $"{gitRef}:{TokensFile}"], throwOnError: false)
+        : (File.Exists(Path.Combine(root, TokensFile)) ? File.ReadAllText(Path.Combine(root, TokensFile)) : "");
+    var tokenKeys = new HashSet<string>(
+        Regex.Matches(tokensText, "x:Key=\"([^\"]+)\"").Select(m => m.Groups[1].Value),
+        StringComparer.Ordinal);
     foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.xaml", "*.cs"]))
     {
         if (rel == TokensFile)
         {
             continue;
         }
+        bool isXaml = rel.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase);
         int lineno = 0;
         foreach (var line in SplitLines(text))
         {
@@ -488,7 +499,28 @@ static List<string> CheckColors(string root, string? gitRef)
             {
                 errors.Add($"{rel}:{lineno}: hardcoded color literal '{m.Value}'; " +
                            $"add an alias token in {TokensFile} and reference it with " +
-                           "{StaticResource Key} (XAML) or the merged Theme/Tokens.xaml ResourceDictionary (C#)");
+                           "{{ThemeResource Key}} (XAML) or the merged Theme/Tokens.xaml ResourceDictionary (C#)");
+                continue;
+            }
+            if (!isXaml)
+            {
+                continue;
+            }
+            var named = namedColorRe.Match(line);
+            if (named.Success)
+            {
+                errors.Add($"{rel}:{lineno}: 视图直接写了颜色值 {named.Value}；在 {TokensFile} 加别名 token（如 Bg.Video），" +
+                           "XAML 用 {ThemeResource Key} 引用，不要写 Black/White 等颜色名");
+            }
+            foreach (Match sm in staticTokenRe.Matches(line))
+            {
+                string key = sm.Groups[1].Value;
+                if (!tokenKeys.Contains(key))
+                {
+                    continue; // 文本样式等非颜色资源允许 StaticResource
+                }
+                errors.Add($"{rel}:{lineno}: 颜色/刷子 token '{key}' 用了 {{StaticResource}}；改 {{ThemeResource {key}}}，" +
+                           "主题变化时才会重新求值（TextBlockStyle 等样式仍用 StaticResource）");
             }
         }
     }
