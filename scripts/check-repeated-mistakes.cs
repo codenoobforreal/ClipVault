@@ -131,7 +131,12 @@
 //      none, so keyboard/screen-reader automation could not address them; new controls copy
 //      the nearest example, so the check names the tag and the attribute to add.
 //      Checked on both trees.
-//      (rules 22-28 are checked on both trees)
+//  29. XAML views use the built-in text styles, not FontSize literals: a TextBlock picks
+//      CaptionTextBlockStyle / BodyTextBlockStyle / BodyStrongTextBlockStyle /
+//      SubtitleTextBlockStyle via Style="{StaticResource ...}". The first WinUI port carried
+//      40+ raw FontSize values (11/12/14/15/16) across MainWindow, LibraryView and dialogs,
+//      which cannot follow the Fluent type ramp or theme scaling. Checked on both trees.
+//      (rules 22-29 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -226,6 +231,7 @@ try
     errors.AddRange(CheckSelfTestFixedWaits(root, gitRef));
     errors.AddRange(CheckVideoFormatSource(root, gitRef));
     errors.AddRange(CheckXamlAccessibility(root, gitRef));
+    errors.AddRange(CheckXamlTypography(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckReleaseNotes(root, gitRef));
     errors.AddRange(CheckColors(root, gitRef));
@@ -258,17 +264,17 @@ string where = gitRef is null ? "working tree" : $"ref {gitRef}";
 if (errors.Count > 0)
 {
     Console.WriteLine($"FAIL [{where}] {errors.Count} repeated-mistake violation(s):");
-    foreach (var err in errors.Take(60))
+    foreach (var err in errors.Take(300))
     {
         Console.WriteLine("  " + err);
     }
     if (errors.Count > 60)
     {
-        Console.WriteLine($"  ... and {errors.Count - 60} more");
+        Console.WriteLine($"  ... and {errors.Count - 300} more");
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1379,6 +1385,30 @@ static List<string> CheckXamlAccessibility(string root, string? gitRef)
             string tag = m.Groups[1].Value;
             errors.Add($"{rel}:{line}: <{tag}> 缺少非空 AutomationProperties.AutomationId；" +
                        $"给交互控件补 AutomationProperties.AutomationId=\"<稳定英文标识>\"（键盘、读屏与 UI 自动化都靠它定位）");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 29
+
+static List<string> CheckXamlTypography(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var fontSizeRe = new Regex(@"\bFontSize=""[^""]+""");
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.xaml"]))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            var m = fontSizeRe.Match(line);
+            if (!m.Success)
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{lineno}: 视图写了 {m.Value} 字面量；改用内置文本样式 " +
+                       "Style=\"{StaticResource CaptionTextBlockStyle}\" / BodyTextBlockStyle / BodyStrongTextBlockStyle / SubtitleTextBlockStyle");
         }
     }
     return errors;
