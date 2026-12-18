@@ -1580,7 +1580,7 @@ static class Ctx
     // or silently-extended scenario cannot pass unnoticed.
     public static readonly Dictionary<string, int> ExpectedChecks = new()
     {
-        ["default"] = 21,
+        ["default"] = 22,
         ["proxy-failure"] = 6,
         ["library"] = 23,
         ["m2"] = 22,

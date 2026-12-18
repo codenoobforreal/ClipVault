@@ -173,6 +173,13 @@
 //      Choosing/keeping MSTest took several operator rounds; an untagged class slips into the
 //      default fast suite and can silently reintroduce runtime/testdata dependencies or skips.
 //      Working tree only.
+//  36. Keyframe parsing is scoped to the edit desk: a KeyframeSession may only be created in
+//      src/ClipVault.Win/MainWindow.Edit.cs (enter-edit orchestration; exit/dispose cancels its
+//      background scan and window probes). Open/playback paths must not start keyframe parsing:
+//      operators corrected this twice (playback-only viewing needs no parsing; the background
+//      track must stop when leaving edit). Enforced by the selftest guards too: default scenario
+//      asserts no session/keyframes in playback, M4 asserts the session exists in edit and is
+//      gone after exit.
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -278,6 +285,7 @@ try
     errors.AddRange(CheckColors(root, gitRef));
     errors.AddRange(CheckAppResources(root, gitRef));
     errors.AddRange(CheckWarningPragmas(root, gitRef));
+    errors.AddRange(CheckKeyframeSessionScope(root, gitRef));
     if (gitRef is null)
     {
         errors.AddRange(CheckFfmpegRuntime(root));
@@ -318,7 +326,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, and test-layering rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, and keyframe-session-scope rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -2007,3 +2015,31 @@ static List<string> CheckPrivateKeys(string root)
     return errors;
 }
 
+
+// --------------------------------------------------------------------------- rule 36
+
+static List<string> CheckKeyframeSessionScope(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    const string editOwner = WinSrc + "/MainWindow.Edit.cs";
+    string marker = "new " + "KeyframeSession(";
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.cs"]))
+    {
+        if (!rel.StartsWith(WinSrc + "/", StringComparison.Ordinal) || rel == editOwner)
+        {
+            continue;
+        }
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            if (!line.Contains(marker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{lineno}: 关键帧会话只能在剪辑台编排文件 {editOwner} 中创建（进入剪辑台启动，退出/换片/关窗即释放并取消后台扫描与窗口探针）；" +
+                       "打开/播放流程不得启动关键帧解析——播放态不解析，退出剪辑必须停下后台轨");
+        }
+    }
+    return errors;
+}

@@ -68,7 +68,7 @@ public sealed partial class MainWindow
             // 进入剪辑台后关键帧才开始渐进解析：等后台补齐（短测试片为毫秒级）
             bool kfReady = entered && await WaitUntilAsync(() => _vm.KeyframesReady, 8000, 20);
             bool panelOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
-                           && _vm.EditButtonLabel == "退出剪辑" && kfReady;
+                           && _vm.EditButtonLabel == "退出剪辑" && kfReady && _keyframeSession is not null;
             var kfs = _vm.Keyframes;
             bool kfOk = kfs.Count >= 6 && kfs[0] <= 0.01 && kfs.Any(k => Math.Abs(k - 2.0) < 0.01)
                         && kfs.Any(k => Math.Abs(k - 10.0) < 0.01);
@@ -80,7 +80,7 @@ public sealed partial class MainWindow
                               && Math.Abs(endVal - sourceDuration) < 0.002
                               && _vm.Segments.Count == 0 && Timeline.Segments != null && Timeline.Segments!.Count == 0;
             report.AddCheck("进入剪辑台：面板/关键帧列表/默认裁剪点", panelOk && kfOk && defaultsOk,
-                $"进入={entered}，关键帧就绪={kfReady}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；起点={_vm.EditStartText}，终点={_vm.EditEndText}，时长={sourceDuration:0.000}s；{_vm.EditSourceText}");
+                $"进入={entered}，关键帧就绪={kfReady}，会话已启动={_keyframeSession is not null}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；起点={_vm.EditStartText}，终点={_vm.EditEndText}，时长={sourceDuration:0.000}s；{_vm.EditSourceText}");
 
             // ---------- 2. 缩略图条预抽与缓存 ----------
             bool thumbLoaded = await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);
@@ -460,9 +460,10 @@ public sealed partial class MainWindow
             bool exitOk = !_edit.IsEditing && !_vm.IsEditing && EditPanel.Visibility != Visibility.Visible && Timeline.Height == 40
                           && !Timeline.HasThumbnailStrip && Timeline.Segments == null
                           && _vm.Segments.Count == 0 && !_vm.HasSegments && _vm.EditButtonLabel == "剪辑"
-                          && _vm.Keyframes.Count >= 6 && _vm.HasFile;
+                          && _vm.Keyframes.Count >= 6 && _vm.HasFile
+                          && _keyframeSession is null && !_vm.KeyframesReady;
             report.AddCheck("退出剪辑台：面板隐藏、时间轴恢复、片段清空、关键帧保留", exitOk,
-                $"编辑中={_edit.IsEditing}，Panel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，缩略图条={(!Timeline.HasThumbnailStrip ? "清空" : "残留")}，片段数={_vm.Segments.Count}，按钮={_vm.EditButtonLabel}，关键帧数={_vm.Keyframes.Count}，播放器仍有文件={_vm.HasFile}");
+                $"编辑中={_edit.IsEditing}，Panel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，缩略图条={(!Timeline.HasThumbnailStrip ? "清空" : "残留")}，片段数={_vm.Segments.Count}，按钮={_vm.EditButtonLabel}，关键帧数={_vm.Keyframes.Count}，播放器仍有文件={_vm.HasFile}，关键帧会话已停={_keyframeSession is null}");
 
             // ---------- 14. 应用内播放失败 → 系统默认播放器兜底 ----------
             string? launchedPath = null;

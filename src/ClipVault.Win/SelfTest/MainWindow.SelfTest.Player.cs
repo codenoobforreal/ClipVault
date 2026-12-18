@@ -75,6 +75,11 @@ public sealed partial class MainWindow
             report.AddCheck("打开后焦点落在时间轴而非「打开视频」按钮", timelineFocused && openButtonPassive,
                 $"打开后焦点={report.Metrics["focus_after_open"]}（期望 Timeline）；OpenButton.AllowFocusOnInteraction={OpenButton.AllowFocusOnInteraction}（期望 False，点击不抢焦点）");
 
+            // ---------- 1c. 播放态不解析关键帧（仅剪辑台解析） ----------
+            bool noKeyframesInPlayback = _keyframeSession is null && _vm.Keyframes.Count == 0 && !_vm.KeyframesReady;
+            report.AddCheck("播放态不解析关键帧（仅剪辑台解析）", noKeyframesInPlayback,
+                $"keyframeSession={(_keyframeSession is null ? "无" : "存在")}，Keyframes={_vm.Keyframes.Count}，KeyframesReady={_vm.KeyframesReady}（期望均无/0/False）");
+
             // ---------- 2. 播放推进 ----------
             double p1 = player.Position;
             await Task.Delay(1000); // 固定等待：测 1s 内播放位置推进量
