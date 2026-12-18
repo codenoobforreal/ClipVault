@@ -35,7 +35,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `dotnet run scripts/fetch-runtime.cs`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
 2. 构建 Debug 版本。
 
-   多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 创建 `../clipvault-dev/<分支名>` 并自动链接主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链，不必复制二进制。
+   多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 创建 `../clipvault-dev/<分支名>` 并自动链接主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链，不必复制二进制。合并后清理用 `dotnet run scripts/worktree-remove.cs -- <分支名>`。
 
    ```bash
    dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug
@@ -62,11 +62,11 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    「新建条目」可在没有视频文件时只录入元数据：标题留空会写入「未知视频001」形式的占位标题，编号全库递增、至少三位、溢出扩位、删除后不回收，状态为待关联。原片标题乱码/无意义时也会先入库并写占位标题，原文件名单独保留，之后在详情页改成真实标题即可。拿到文件后用详情页「关联本地文件…」回填技术参数；占位条目随 `.mblib` 一并备份还原。筛选栏「条目标记」可只看无原片或标题待补全的条目。
 
-   打开视频后窗口按原片播放。工具栏的 **打开视频** 按钮和 **画质档位** 下拉框控制打开与预览档位。视频区下方是时间轴，单击任意位置会精确跳转并开始播放，拖拽会按关键帧预览，松手后精确跳转。空格切换播放和暂停，← 和 → 分别后退或前进 5 秒。播放到片尾时停在最后一帧，按钮变为「重播」、徽标追加「已播放完毕」、进度显示总时长；点击「重播」或按空格从头重新播放。
+   打开视频后窗口按原片播放。工具栏的 **打开视频** 按钮和 **画质档位** 下拉框控制打开与预览档位。视频区下方是时间轴，单击任意位置会精确跳转并开始播放，拖拽会按关键帧预览，松手后精确跳转。空格切换播放和暂停，← 和 → 按快进步长（默认 5 秒）后退或前进；工具栏「设置」可调整默认画质、快进步长、关键帧窗口与线程、缓存条数与保留天数及工具路径。播放到片尾时停在最后一帧，按钮变为「重播」、徽标追加「已播放完毕」、进度显示总时长；点击「重播」或按空格从头重新播放。
 
    点击工具栏 **剪辑**（或媒体库条目详情的 **剪辑**）进入剪辑台：时间轴变为带缩略图条的关键帧时间轴，右侧面板用「起点 = 播放头（吸附）」「终点 = 播放头（吸附）」设置裁剪点并「添加片段」；片段按列表顺序导出，单段走无损裁剪，多段参数一致走无损合并；参数不一致时拒绝合并并反馈差异字段，提示先统一参数。剪辑中仍可切换 720p/1080p/480p 代理预览；「系统播放器打开原片」或应用内播放失败时使用系统默认播放器兜底。
 
-5. 运行自测。每个场景的检查项数量由 helper 的 `EXPECTED_CHECKS` 在运行时断言并打印（`selftest: PASS checks=N/M`），本文不复述具体条数；M5 的合成条目数用 `--selftest-m5-count N` 调整（默认值见 `--help`）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
+5. 运行自测。每个场景的检查项数量由验证助手在运行时断言并打印（`selftest: PASS checks=N/M`），本文不复述具体条数；M5 的合成条目数用 `--selftest-m5-count N` 调整（默认值见 `--help`）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
 
    ```bash
    src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
@@ -140,14 +140,7 @@ ClipVault/
 └─ config.json
 ```
 
-`config.json` 的字段如下。路径字段为 `null` 时按捆绑目录和 `PATH` 查找工具。`defaultQuality` 可设为 `source`、`1080p`、`720p` 或 `480p`。
-
-| 字段 | 含义 |
-|---|---|
-| `ffmpegPath` | 自定义 `ffmpeg.exe` 路径 |
-| `ffprobePath` | 自定义 `ffprobe.exe` 路径 |
-| `libmpvPath` | 自定义 `libmpv-2.dll` 路径 |
-| `defaultQuality` | 启动时的预览档位 |
+`config.json` 的字段、默认值与合法范围以 `src/ClipVault.Core/Config/AppConfig.cs` 为唯一来源（也可通过工具栏「设置」修改）；路径字段为 `null` 时按捆绑目录和 `PATH` 查找工具。
 
 ## 目录说明
 

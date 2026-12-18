@@ -56,7 +56,7 @@
 3. `MediaTempFile.Beside` 原子提交（目标内容一致、无 `.part` 残留）与未提交释放清理；`MediaFiles.IsUsable` 阈值、文件与目录清理。
 4. `MediaProbe.ProbeAsync` 经 fake adapter：ffprobe JSON 解析为 `MediaInfo`（1920×1080 H.264 + AAC、12.5 s）；非零退出错误含 `ffprobe 失败（退出码 2）`。
 5. `ClipProbe.ProbeAsync` 经 fake adapter：解析出完整剪辑签名（`h264|high|1920|1080|yuv420p|24/1|1/12288|1:1|a|aac|lc|48000|2|stereo`）与失败错误。
-6. `KeyframeService` 经 fake adapter：关键帧 CSV 去重/递增解析（`[0,2,4]`）、参数含 `-skip_frame nokey`、纯 `Parse` 检查、非零退出返回空。
+6. `KeyframeService` 经 fake adapter：packet 关键帧 csv（pts_time,flags）去重排序解析（`[0,2,4]`）、`-show_entries packet=pts_time,flags` 与解码回退参数、纯 `Parse` 检查、非零退出返回空；渐进会话与缓存见 `KeyframeSessionTests`、`KeyframeCacheTests`。
 7. `ProxyService` 经 fake adapter：命令参数（`-progress pipe:1 -nostats`、`scale=-2:480`）、进度映射 `0.20/0.50/0.90/1.00`、临时输出→原子提交、二次调用缓存命中不再触发 runner。
 8. `ProxyService` 经 fake adapter：非零退出错误含 `ffmpeg 失败（退出码 7）` 与 stderr 尾部；失败与取消后均无最终文件与 `.part` 残留；取消抛 `OperationCanceledException`。
 9. `ThumbnailService` 经 fake adapter：抽帧滤镜含 `tile=10x1`、`-frames:v 1`、临时 `.jpg`→原子提交、缓存命中不再调用 runner。

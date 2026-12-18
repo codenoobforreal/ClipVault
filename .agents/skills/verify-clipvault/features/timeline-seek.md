@@ -1,6 +1,6 @@
 # Seek with the timeline
 
-Timeline seek lets a user jump anywhere in the current video: a single click on the timeline seeks exactly there and starts playback, dragging previews at keyframes for responsiveness and commits an exact seek on release, and the bar draws keyframe tick marks.
+Timeline seek lets a user jump anywhere in the current video: a single click on the timeline seeks exactly there and starts playback, dragging previews at keyframes for responsiveness and commits an exact seek on release; the bar draws keyframe tick marks when a keyframe list is loaded (entering the edit desk — plain playback does not parse keyframes).
 
 ## Sub-features
 
@@ -8,13 +8,13 @@ Timeline seek lets a user jump anywhere in the current video: a single click on 
 - `seek-click-anywhere` left-clicks anywhere on the timeline: exact seek plus playback starts even if the player was paused.
 - `seek-drag-preview` dragging along the timeline issues throttled keyframe seeks (lands on the nearest keyframe) while the pointer is down.
 - `seek-drag-release` releasing the drag issues an exact seek to the release position.
-- `seek-ticks` the timeline draws keyframe ticks, progress fill, and knob from the clip's keyframe list.
+- `seek-ticks` once keyframes are loaded (entering the edit desk), the timeline draws keyframe ticks, progress fill, and knob from that list; in plain playback the keyframe list stays empty on a fresh open.
 
 ## How to get to it (user POV)
 
 - Play or pause a video so the timeline is populated and then click any point on the bar below the video area.
 - Press the left mouse button on the timeline, drag left or right (the knob follows the pointer), and release at the desired position.
-- Look at the small vertical ticks on the timeline for keyframe positions; they come from FFprobe's keyframe scan of the clip.
+- After opening the edit desk (`剪辑`), look at the small vertical ticks on the timeline for keyframe positions; they come from the edit desk's progressive FFprobe keyframe scan.
 
 ## Driving it with control-clipvault
 
@@ -29,7 +29,7 @@ Preconditions:
 - **Drag preview lands on keyframes.** In the same run, check `拖拽 scrub：关键帧预览 seek 生效` passes: forward preview target ~7.0 s lands at the `6.0s` keyframe, backward preview target ~5.0 s lands at the `4.0s` keyframe; `metrics.scrub_preview_forward_landed_s` / `scrub_preview_back_landed_s` show the landing positions.
 - **Release performs an exact seek.** In the same run, check `拖拽 scrub：松手精确 seek` passes: release target `6.500s` lands within 0.45 s, `metrics.scrub_release_to_exact_ms` recorded.
 - **HEVC clip timeline.** Run `... control_clipvault.cs selftest --video testdata/clip_4k_hevc10.mp4 --name timeline-hevc10`. Exit code `0`; the four timeline checks above pass on the 8 s clip as well.
-- **Keyframe ticks are drawn.** Run `... control_clipvault.cs capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/timeline-gui/ticks.png --settle 1.0`. The PNG timeline row shows evenly spaced tick marks (every 2 s for the test clip), a blue progress fill ending at the knob, and the time text matching the knob position.
+- **Keyframe ticks are drawn in the edit desk.** Run `... control_clipvault.cs capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/timeline-gui/ticks.png --settle 1.0 --edit` (enters the edit desk so keyframes load). The PNG timeline row shows evenly spaced tick marks (every 2 s for the test clip), a blue progress fill ending at the knob, and the time text matching the knob position. A plain `capture` without `--edit` intentionally shows no ticks.
 - **Unscripted pointer path.** Real mouse press/move/release, pointer capture, and click coordinates are not synthesized by the helper. Selftest calls `HandleTimelineScrubStarted/Preview/Completed` (the handlers `TimelineCanvas` raises). If the task is specifically about mouse hit-testing or pointer capture, report it as `not verified: no scripted pointer entry point`.
 
 ## Gotchas

@@ -149,7 +149,7 @@
 
 ### 5.7 无损裁剪与合并（核心）
 
-- **关键帧列表**：`ffprobe -select_streams v:0 -skip_frame nokey -show_entries frame=pts_time`；时间轴只允许裁剪点吸附关键帧，切点不在关键帧时提示
+- **关键帧列表**：仅进入剪辑台后渐进解析（播放头附近窗口优先，后台低优先级补齐，退出剪辑即停）；优先读 packet 关键帧标志，首关键帧偏晚或无结果、窗口时间戳异常时回退解码路径；结果进缓存（条数上限 + 保留天数滚动过期，均可设置）；时间轴只允许裁剪点吸附关键帧，切点不在关键帧时提示
 - **单段裁剪**：`ffmpeg -ss <start> -to <end> -i in -map 0 -c copy -avoid_negative_ts make_zero -movflags +faststart out`
 - **合并**：先探测所有片段（编码、分辨率、像素格式、帧率、时间基、音频参数）
   - 参数一致 → concat demuxer + `-c copy` 无损拼接
