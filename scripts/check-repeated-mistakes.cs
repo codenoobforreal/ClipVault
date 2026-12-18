@@ -185,6 +185,14 @@
 //      of writing numeric literals, and the media layer must not declare a second `Default*`
 //      numeric constant. Operators asked for time-bounded cache retention plus user-adjustable
 //      window radius/threads/capacity; duplicated literals drift and silently ignore settings.
+//  38. Automated selftests never launch the OS shell association: Core.Verification and
+//      src/ClipVault.Win/SelfTest must pass a launcher callback to SystemPlayer.Open (never a
+//      literal null), and an M4-style button check must set SystemOpenLauncherOverride before
+//      calling OpenCurrentInSystemPlayer. The WinUI button itself must pass the override seam,
+//      not null. A real .mp4 ShellExecute popped Windows Media Player's first-run dialog on a
+//      clean machine, returned no Process, and failed the check on baseline too; production's
+//      user-initiated shell open stays intact, so a lint is the enforcement point. Checked on
+//      both trees.
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -292,6 +300,7 @@ try
     errors.AddRange(CheckWarningPragmas(root, gitRef));
     errors.AddRange(CheckKeyframeSessionScope(root, gitRef));
     errors.AddRange(CheckKeyframeSettingsSource(root, gitRef));
+    errors.AddRange(CheckSelftestShellBoundary(root, gitRef));
     if (gitRef is null)
     {
         errors.AddRange(CheckFfmpegRuntime(root));
@@ -332,7 +341,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, and keyframe-settings-source rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, and keyframe-settings-source rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -2090,6 +2099,69 @@ static List<string> CheckKeyframeSettingsSource(string root, string? gitRef)
             {
                 errors.Add($"{rel}:{lineno}: 设置参数范围写死了数字字面量；引用 AppConfig.Min*/Max* 常量（唯一来源），" +
                            "设置窗口、媒体层与范围提示共用同一套上下限");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 38
+
+static List<string> CheckSelftestShellBoundary(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    const string editOwner = WinSrc + "/MainWindow.Edit.cs";
+    const string openMarker = "SystemPlayer.Open(";
+    const string overrideMarker = "SystemOpenLauncherOverride";
+    const string buttonMarker = "OpenCurrentInSystemPlayer()";
+    var nullLauncherRe = new Regex(@"SystemPlayer\.Open\([^,]+,\s*null\b");
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.cs"]))
+    {
+        bool isAutomated = rel.StartsWith(WinSrc + "/SelfTest/", StringComparison.Ordinal)
+                           || rel.StartsWith(CoreSrc + "/Verification/", StringComparison.Ordinal);
+        bool isEditOwner = rel == editOwner;
+        if (!isAutomated && !isEditOwner)
+        {
+            continue;
+        }
+        string[] lines = SplitLines(text);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            if (line.Contains(openMarker, StringComparison.Ordinal))
+            {
+                if (isAutomated && nullLauncherRe.IsMatch(line))
+                {
+                    errors.Add($"{rel}:{i + 1}: 自动化流程向 SystemPlayer.Open 传了 null launcher，会触发 ShellExecute 与外部播放器首次运行弹窗；" +
+                               "传入 launcher 回调（Core.Verification）或先设置 SystemOpenLauncherOverride 再调用 OpenCurrentInSystemPlayer（窗口自测）");
+                }
+                if (isEditOwner && !line.Contains(overrideMarker, StringComparison.Ordinal))
+                {
+                    errors.Add($"{rel}:{i + 1}: 剪辑台「系统播放器打开原片」必须把 SystemOpenLauncherOverride 作为 launcher 参数传给 SystemPlayer.Open，" +
+                               "不能写 null；生产环境 override 为空时仍走 ShellExecute，自测可注入而不污染桌面");
+                }
+            }
+            if (isAutomated && line.Contains(buttonMarker, StringComparison.Ordinal))
+            {
+                bool injected = false;
+                for (int j = i - 1; j >= Math.Max(0, i - 8); j--)
+                {
+                    string previous = lines[j];
+                    if (previous.Contains(overrideMarker + " = null", StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+                    if (previous.Contains(overrideMarker + " =", StringComparison.Ordinal))
+                    {
+                        injected = true;
+                        break;
+                    }
+                }
+                if (!injected)
+                {
+                    errors.Add($"{rel}:{i + 1}: 自测调用 OpenCurrentInSystemPlayer() 前必须先设置 SystemOpenLauncherOverride（最多 8 行内）；" +
+                               "否则会 ShellExecute 打开 .mp4，触发 Windows Media Player 首次运行弹窗且拿不到 Process");
+                }
             }
         }
     }
