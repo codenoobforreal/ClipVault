@@ -1,4 +1,5 @@
 using System.Globalization;
+using ClipVault.Config;
 
 namespace ClipVault.Media;
 
@@ -47,7 +48,8 @@ public static class KeyframeService
         "-skip_frame", "nokey", "-show_entries", "frame=pts_time", "-of", "csv=p=0", file,
     ];
 
-    private static string ThreadsText(int threads) => Math.Clamp(threads, 1, 8).ToString(CultureInfo.InvariantCulture);
+    private static string ThreadsText(int threads) =>
+        Math.Clamp(threads, AppConfig.MinKeyframeThreads, AppConfig.MaxKeyframeThreads).ToString(CultureInfo.InvariantCulture);
 
     private static string ReadIntervals(double startSeconds, double durationSeconds)
     {

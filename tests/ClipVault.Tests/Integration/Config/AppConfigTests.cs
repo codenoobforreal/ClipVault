@@ -86,11 +86,14 @@ public sealed class AppConfigTests
     public void DefaultsCoverKeyframeCacheAndSeekSettings()
     {
         var cfg = new AppConfig();
-        Assert.AreEqual(15, cfg.KeyframeWindowSeconds);
-        Assert.AreEqual(1, cfg.KeyframeThreads);
-        Assert.AreEqual(200, cfg.KeyframeCacheCapacity);
-        Assert.AreEqual(7, cfg.KeyframeCacheTtlDays);
-        Assert.AreEqual(5, cfg.SeekStepSeconds);
+        Assert.AreEqual(AppConfig.DefaultKeyframeWindowSeconds, cfg.KeyframeWindowSeconds);
+        Assert.AreEqual(AppConfig.DefaultKeyframeThreads, cfg.KeyframeThreads);
+        Assert.AreEqual(AppConfig.DefaultKeyframeCacheCapacity, cfg.KeyframeCacheCapacity);
+        Assert.AreEqual(AppConfig.DefaultKeyframeCacheTtlDays, cfg.KeyframeCacheTtlDays);
+        Assert.AreEqual(AppConfig.DefaultSeekStepSeconds, cfg.SeekStepSeconds);
+        // 媒体层默认参数必须与 AppConfig（唯一来源）一致
+        var defaults = new AppConfig();
+        Assert.AreEqual(ClipVault.Media.KeyframeSession.WindowRadiusSeconds, (double)defaults.KeyframeWindowSeconds);
     }
 
     [TestMethod]

@@ -180,6 +180,11 @@
 //      track must stop when leaving edit). Enforced by the selftest guards too: default scenario
 //      asserts no session/keyframes in playback, M4 asserts the session exists in edit and is
 //      gone after exit.
+//  37. Keyframe/cache tuning defaults and ranges live only in AppConfig (Default*/Min*/Max*
+//      constants): media-layer code and the settings dialog must reference those constants instead
+//      of writing numeric literals, and the media layer must not declare a second `Default*`
+//      numeric constant. Operators asked for time-bounded cache retention plus user-adjustable
+//      window radius/threads/capacity; duplicated literals drift and silently ignore settings.
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -286,6 +291,7 @@ try
     errors.AddRange(CheckAppResources(root, gitRef));
     errors.AddRange(CheckWarningPragmas(root, gitRef));
     errors.AddRange(CheckKeyframeSessionScope(root, gitRef));
+    errors.AddRange(CheckKeyframeSettingsSource(root, gitRef));
     if (gitRef is null)
     {
         errors.AddRange(CheckFfmpegRuntime(root));
@@ -326,7 +332,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, and keyframe-session-scope rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, and keyframe-settings-source rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -2039,6 +2045,52 @@ static List<string> CheckKeyframeSessionScope(string root, string? gitRef)
             }
             errors.Add($"{rel}:{lineno}: 关键帧会话只能在剪辑台编排文件 {editOwner} 中创建（进入剪辑台启动，退出/换片/关窗即释放并取消后台扫描与窗口探针）；" +
                        "打开/播放流程不得启动关键帧解析——播放态不解析，退出剪辑必须停下后台轨");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 37
+
+static List<string> CheckKeyframeSettingsSource(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    string[] targets =
+    [
+        CoreSrc + "/Media/KeyframeSession.cs",
+        CoreSrc + "/Media/KeyframeCache.cs",
+        CoreSrc + "/Media/KeyframeService.cs",
+        WinSrc + "/Views/SettingsDialog.xaml.cs",
+    ];
+    string[] defaultOwners =
+    [
+        CoreSrc + "/Media/KeyframeSession.cs",
+        CoreSrc + "/Media/KeyframeCache.cs",
+        CoreSrc + "/Media/KeyframeService.cs",
+    ];
+    var clampLiteralRe = new Regex(@"Math\.Clamp\([^)]*(?<![A-Za-z0-9_])\d+(?![A-Za-z0-9_])");
+    var duplicateDefaultRe = new Regex(@"public\s+const\s+(?:int|double)\s+\w*Default\w*\s*=\s*\d");
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.cs"]))
+    {
+        if (!targets.Contains(rel))
+        {
+            continue;
+        }
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            string code = CodeOnly(line);
+            if (defaultOwners.Contains(rel) && duplicateDefaultRe.IsMatch(code))
+            {
+                errors.Add($"{rel}:{lineno}: 关键帧/缓存默认值只能在 AppConfig（Default* 常量），媒体层不要另立默认常量；" +
+                           "改引用 AppConfig.Default*，否则默认值与用户设置各说各话");
+            }
+            if (clampLiteralRe.IsMatch(code))
+            {
+                errors.Add($"{rel}:{lineno}: 设置参数范围写死了数字字面量；引用 AppConfig.Min*/Max* 常量（唯一来源），" +
+                           "设置窗口、媒体层与范围提示共用同一套上下限");
+            }
         }
     }
     return errors;

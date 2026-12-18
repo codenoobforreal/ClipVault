@@ -29,7 +29,7 @@
                     </ComboBox>
                 </StackPanel>
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="←/→ 快进步长（秒，1–60）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBlock x:Name="SeekStepLabel" Text="←/→ 快进步长（秒）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
                     <TextBox x:Name="SeekStepBox" AutomationProperties.AutomationId="SeekStepBox" Height="30" />
                 </StackPanel>
             </Grid>
@@ -41,11 +41,11 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="播放头附近优先解析半径（±秒，1–120）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBlock x:Name="KeyframeWindowLabel" Text="播放头附近优先解析半径（±秒）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
                     <TextBox x:Name="KeyframeWindowBox" AutomationProperties.AutomationId="KeyframeWindowBox" Height="30" />
                 </StackPanel>
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="解析线程数（1–8）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBlock x:Name="KeyframeThreadsLabel" Text="解析线程数" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
                     <TextBox x:Name="KeyframeThreadsBox" AutomationProperties.AutomationId="KeyframeThreadsBox" Height="30" />
                 </StackPanel>
             </Grid>
@@ -57,11 +57,11 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="条数上限（1–2000）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBlock x:Name="KeyframeCacheCapacityLabel" Text="条数上限" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
                     <TextBox x:Name="KeyframeCacheCapacityBox" AutomationProperties.AutomationId="KeyframeCacheCapacityBox" Height="30" />
                 </StackPanel>
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="保留天数（1–90，按最近使用滚动过期）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBlock x:Name="KeyframeCacheTtlLabel" Text="保留天数（按最近使用滚动过期）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
                     <TextBox x:Name="KeyframeCacheTtlBox" AutomationProperties.AutomationId="KeyframeCacheTtlBox" Height="30" />
                 </StackPanel>
             </Grid>

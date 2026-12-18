@@ -1,4 +1,5 @@
 using System.Globalization;
+using ClipVault.Config;
 using ClipVault.Media;
 using ClipVault.Verification;
 
@@ -37,7 +38,7 @@ public sealed class KeyframeSessionTests
         {
             string ffprobe = TestPaths.NewFile(dir, "ffprobe.exe");
             string video = TestPaths.NewFile(dir, "video.mp4");
-            var cache = new KeyframeCache(Path.Combine(dir, "library.db"));
+            var cache = new KeyframeCache(Path.Combine(dir, "library.db"), AppConfig.DefaultKeyframeCacheCapacity, AppConfig.DefaultKeyframeCacheTtlDays);
             var snapshots = new List<IReadOnlyList<double>>();
             var fake = new FakeMediaProcess
             {
@@ -161,7 +162,7 @@ public sealed class KeyframeSessionTests
         {
             string ffprobe = TestPaths.NewFile(dir, "ffprobe.exe");
             string video = TestPaths.NewFile(dir, "video.mp4");
-            var cache = new KeyframeCache(Path.Combine(dir, "library.db"));
+            var cache = new KeyframeCache(Path.Combine(dir, "library.db"), AppConfig.DefaultKeyframeCacheCapacity, AppConfig.DefaultKeyframeCacheTtlDays);
             var fi = new FileInfo(video);
 
             var failed = new FakeMediaProcess
@@ -268,7 +269,7 @@ public sealed class KeyframeSessionTests
         try
         {
             string ffprobe = TestPaths.NewFile(dir, "ffprobe.exe");
-            var cache = new KeyframeCache(Path.Combine(dir, "library.db"));
+            var cache = new KeyframeCache(Path.Combine(dir, "library.db"), AppConfig.DefaultKeyframeCacheCapacity, AppConfig.DefaultKeyframeCacheTtlDays);
 
             // 情形 A：packet 路径首个关键帧明显偏晚（5s）→ 解码路径重扫出 0/2/4
             string videoA = TestPaths.NewFile(dir, "late.mp4");

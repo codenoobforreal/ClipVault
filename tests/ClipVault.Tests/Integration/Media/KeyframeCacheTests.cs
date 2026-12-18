@@ -1,3 +1,4 @@
+using ClipVault.Config;
 using ClipVault.Media;
 
 namespace ClipVault.Tests;
@@ -13,7 +14,7 @@ public sealed class KeyframeCacheTests
         string dir = TestPaths.NewDirectory("kfcache");
         try
         {
-            var cache = new KeyframeCache(Path.Combine(dir, "data", "library.db"));
+            var cache = new KeyframeCache(Path.Combine(dir, "data", "library.db"), AppConfig.DefaultKeyframeCacheCapacity, AppConfig.DefaultKeyframeCacheTtlDays);
             string file = Path.Combine(dir, "a.mp4");
             var kfs = new double[] { 0, 1.5, 3.25 };
 
@@ -45,7 +46,7 @@ public sealed class KeyframeCacheTests
         string dir = TestPaths.NewDirectory("kflru");
         try
         {
-            var cache = new KeyframeCache(Path.Combine(dir, "kf.db"), capacity: 2);
+            var cache = new KeyframeCache(Path.Combine(dir, "kf.db"), capacity: 2, ttlDays: AppConfig.DefaultKeyframeCacheTtlDays);
             string a = Path.Combine(dir, "a.mp4");
             string b = Path.Combine(dir, "b.mp4");
             string c = Path.Combine(dir, "c.mp4");
@@ -73,7 +74,7 @@ public sealed class KeyframeCacheTests
             // 用同名目录占住 db 路径：SQLite 无法打开文件，缓存必须静默降级
             string dbPath = Path.Combine(dir, "library.db");
             Directory.CreateDirectory(dbPath);
-            var cache = new KeyframeCache(dbPath);
+            var cache = new KeyframeCache(dbPath, AppConfig.DefaultKeyframeCacheCapacity, AppConfig.DefaultKeyframeCacheTtlDays);
             cache.Put(Path.Combine(dir, "a.mp4"), 1, 1, [0, 2]);
             Assert.IsFalse(cache.TryGet(Path.Combine(dir, "a.mp4"), 1, 1, out var kfs));
             Assert.AreEqual(0, kfs.Count);
@@ -91,7 +92,7 @@ public sealed class KeyframeCacheTests
         try
         {
             var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-            var cache = new KeyframeCache(Path.Combine(dir, "kf.db"), capacity: 10, ttlDays: 7, clock: () => now);
+            var cache = new KeyframeCache(Path.Combine(dir, "kf.db"), capacity: 10, ttlDays: AppConfig.DefaultKeyframeCacheTtlDays, clock: () => now);
             string a = Path.Combine(dir, "a.mp4");
             string b = Path.Combine(dir, "b.mp4");
             double[] kfs = [0, 2, 4];

@@ -13,8 +13,6 @@ namespace ClipVault.Media;
 /// </summary>
 public sealed class KeyframeCache
 {
-    public const int DefaultCapacity = 200;
-    public const int DefaultTtlDays = 7;
     private const long MillisecondsPerDay = 86_400_000L;
 
     private readonly Func<DateTimeOffset> _clock;
@@ -27,8 +25,8 @@ public sealed class KeyframeCache
 
     public KeyframeCache(
         string dbPath,
-        int capacity = DefaultCapacity,
-        int ttlDays = DefaultTtlDays,
+        int capacity,
+        int ttlDays,
         Func<DateTimeOffset>? clock = null)
     {
         DbPath = Path.GetFullPath(dbPath);

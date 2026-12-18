@@ -19,6 +19,11 @@ public sealed class AppConfig
     public const int MaxKeyframeCacheTtlDays = 90;
     public const int MinSeekStepSeconds = 1;
     public const int MaxSeekStepSeconds = 60;
+    public const int DefaultKeyframeWindowSeconds = 15;
+    public const int DefaultKeyframeThreads = 1;
+    public const int DefaultKeyframeCacheCapacity = 200;
+    public const int DefaultKeyframeCacheTtlDays = 7;
+    public const int DefaultSeekStepSeconds = 5;
 
     /// <summary>自定义 ffmpeg.exe 路径；为空时使用 runtime/ffmpeg/ 或 PATH。</summary>
     public string? FfmpegPath { get; set; }
@@ -33,19 +38,19 @@ public sealed class AppConfig
     public string DefaultQuality { get; set; } = "source";
 
     /// <summary>关键帧优先窗口半径（秒）：播放头前后各解析这么多。</summary>
-    public int KeyframeWindowSeconds { get; set; } = 15;
+    public int KeyframeWindowSeconds { get; set; } = DefaultKeyframeWindowSeconds;
 
     /// <summary>关键帧扫描线程数（ffprobe -threads）。</summary>
-    public int KeyframeThreads { get; set; } = 1;
+    public int KeyframeThreads { get; set; } = DefaultKeyframeThreads;
 
     /// <summary>关键帧缓存条数上限（超出按最近使用淘汰）。</summary>
-    public int KeyframeCacheCapacity { get; set; } = 200;
+    public int KeyframeCacheCapacity { get; set; } = DefaultKeyframeCacheCapacity;
 
     /// <summary>关键帧缓存保留天数（按最近使用时间滚动过期）。</summary>
-    public int KeyframeCacheTtlDays { get; set; } = 7;
+    public int KeyframeCacheTtlDays { get; set; } = DefaultKeyframeCacheTtlDays;
 
     /// <summary>←/→ 快捷键快进/快退步长（秒）。</summary>
-    public int SeekStepSeconds { get; set; } = 5;
+    public int SeekStepSeconds { get; set; } = DefaultSeekStepSeconds;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

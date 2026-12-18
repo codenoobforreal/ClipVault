@@ -1,3 +1,5 @@
+using ClipVault.Config;
+
 namespace ClipVault.Media;
 
 /// <summary>
@@ -11,8 +13,8 @@ namespace ClipVault.Media;
 /// </summary>
 public sealed class KeyframeSession : IDisposable
 {
-    /// <summary>优先窗口的默认半径（秒）：播放头前后各取这么多。</summary>
-    public const double WindowRadiusSeconds = 15;
+    /// <summary>优先窗口的默认半径（秒）：播放头前后各取这么多；默认值唯一来源为 AppConfig。</summary>
+    public const double WindowRadiusSeconds = AppConfig.DefaultKeyframeWindowSeconds;
     /// <summary>窗口探测比目标窗口多读的时长（秒），抵消 ffprobe seek 落在前一个关键帧造成的起点偏移。</summary>
     public const double WindowProbeExtraSeconds = 10;
     /// <summary>全片首个关键帧晚于该秒数时，判定 packet 结果可疑并触发解码路径兜底重扫。</summary>
@@ -53,8 +55,8 @@ public sealed class KeyframeSession : IDisposable
         KeyframeCache? cache = null,
         IMediaProcess? process = null,
         IMediaStreamProcess? streamProcess = null,
-        double windowRadiusSeconds = WindowRadiusSeconds,
-        int threads = 1)
+        double windowRadiusSeconds = AppConfig.DefaultKeyframeWindowSeconds,
+        int threads = AppConfig.DefaultKeyframeThreads)
     {
         _ffprobePath = ffprobePath ?? "";
         _filePath = string.IsNullOrWhiteSpace(filePath) ? "" : Path.GetFullPath(filePath);
@@ -62,9 +64,9 @@ public sealed class KeyframeSession : IDisposable
         _process = process ?? SystemMediaProcess.Instance;
         _streamProcess = streamProcess ?? SystemMediaProcess.Instance;
         _windowRadiusSeconds = double.IsNaN(windowRadiusSeconds) || double.IsInfinity(windowRadiusSeconds)
-            ? WindowRadiusSeconds
-            : Math.Clamp(windowRadiusSeconds, 1, 120);
-        _threads = Math.Clamp(threads, 1, 8);
+            ? AppConfig.DefaultKeyframeWindowSeconds
+            : Math.Clamp(windowRadiusSeconds, AppConfig.MinKeyframeWindowSeconds, AppConfig.MaxKeyframeWindowSeconds);
+        _threads = Math.Clamp(threads, AppConfig.MinKeyframeThreads, AppConfig.MaxKeyframeThreads);
     }
 
     public bool IsComplete

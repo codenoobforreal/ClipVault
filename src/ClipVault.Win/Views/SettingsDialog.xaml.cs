@@ -20,8 +20,19 @@ public sealed partial class SettingsDialog : Window
     {
         InitializeComponent();
         _clearCache = clearCache;
+        SetRangeLabels();
         Populate(current.Clone());
         CacheCountTextBlock.Text = $"当前缓存 {cacheCount} 条";
+    }
+
+    /// <summary>范围提示由 AppConfig 常量生成（与校验共用唯一来源，改范围不会让界面文案漂移）。</summary>
+    private void SetRangeLabels()
+    {
+        SeekStepLabel.Text = $"←/→ 快进步长（秒，{AppConfig.MinSeekStepSeconds}–{AppConfig.MaxSeekStepSeconds}）";
+        KeyframeWindowLabel.Text = $"播放头附近优先解析半径（±秒，{AppConfig.MinKeyframeWindowSeconds}–{AppConfig.MaxKeyframeWindowSeconds}）";
+        KeyframeThreadsLabel.Text = $"解析线程数（{AppConfig.MinKeyframeThreads}–{AppConfig.MaxKeyframeThreads}）";
+        KeyframeCacheCapacityLabel.Text = $"条数上限（{AppConfig.MinKeyframeCacheCapacity}–{AppConfig.MaxKeyframeCacheCapacity}）";
+        KeyframeCacheTtlLabel.Text = $"保留天数（{AppConfig.MinKeyframeCacheTtlDays}–{AppConfig.MaxKeyframeCacheTtlDays}，按最近使用滚动过期）";
     }
 
     private void Populate(AppConfig cfg)
