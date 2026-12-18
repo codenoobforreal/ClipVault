@@ -8,6 +8,7 @@ using ClipVault.Verification;
 namespace ClipVault.Tests;
 
 /// <summary>常跑备份核心：旧包兼容、坏包校验、合并去重/元数据并集与清空重建（不依赖 ffprobe）。</summary>
+[TestCategory("Integration")]
 [TestClass]
 public sealed class BackupServiceTests
 {
@@ -19,7 +20,7 @@ public sealed class BackupServiceTests
     [TestMethod]
     public void LegacyArchiveWithoutNewFieldsReadsDefaultsAndImportsAsPending()
     {
-        string archive = TempPath("legacy.mblib");
+        string archive = ArchivePath("legacy.mblib");
         string manifest = """
             {"format":"ClipVault.mblib","schemaVersion":1,"appVersion":"0.1.0","exportedAt":"2026-01-01T00:00:00Z","entryCount":1,"peopleCount":0,"categoryCount":0}
             """;
@@ -34,7 +35,7 @@ public sealed class BackupServiceTests
         Assert.AreEqual(0L, legacy.PlaceholderNo);
         Assert.IsFalse(legacy.TitleIsPlaceholder);
 
-        var store = NewStore();
+        var store = TestPaths.NewStore("backup-legacy");
         var import = BackupService.Import(store, archive, ImportMode.Replace);
         Assert.AreEqual(1, import.Created);
         var restored = store.GetAll().Single();
@@ -51,27 +52,27 @@ public sealed class BackupServiceTests
             """;
         string validLibrary = """{"schemaVersion":1,"entries":[],"people":[],"categories":[]}""";
 
-        string missingLibrary = TempPath("missing-library.mblib");
+        string missingLibrary = ArchivePath("missing-library.mblib");
         WriteZip(missingLibrary, validManifest, null);
         AssertReadError(missingLibrary, "缺少 library.json");
 
-        string higherSchema = TempPath("higher-schema.mblib");
+        string higherSchema = ArchivePath("higher-schema.mblib");
         WriteZip(higherSchema,
             validManifest.Replace("\"schemaVersion\":1", "\"schemaVersion\":2", StringComparison.Ordinal),
             validLibrary);
         AssertReadError(higherSchema, "高于当前支持版本");
 
-        string countMismatch = TempPath("count-mismatch.mblib");
+        string countMismatch = ArchivePath("count-mismatch.mblib");
         WriteZip(countMismatch,
             validManifest.Replace("\"entryCount\":0", "\"entryCount\":2", StringComparison.Ordinal),
             validLibrary);
         AssertReadError(countMismatch, "清单不一致");
 
-        string corruptManifest = TempPath("corrupt-manifest.mblib");
+        string corruptManifest = ArchivePath("corrupt-manifest.mblib");
         WriteZip(corruptManifest, "{ this is not json", validLibrary);
         AssertReadError(corruptManifest, "manifest.json 无法解析");
 
-        string notZip = TempPath("not-zip.mblib");
+        string notZip = ArchivePath("not-zip.mblib");
         File.WriteAllText(notZip, "not a zip archive");
         AssertReadError(notZip, "备份包损坏");
     }
@@ -79,10 +80,8 @@ public sealed class BackupServiceTests
     [TestMethod]
     public void MergeImportsByCodeAndFingerprintThenReplaceClearsOldLibrary()
     {
-        string tempDir = Path.Combine(TestEnvironment.Root, "backup-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDir);
-        var source = new LibraryStore(Path.Combine(tempDir, "source.db"));
-        source.Initialize();
+        string tempDir = TestPaths.NewDirectory("backup-merge");
+        var source = TestPaths.NewStoreIn(tempDir, "source.db");
 
         string sourceDir = Path.Combine(tempDir, "source-media");
         Directory.CreateDirectory(sourceDir);
@@ -107,8 +106,7 @@ public sealed class BackupServiceTests
             Assert.IsTrue(zip.Entries.Any(e => e.FullName == "library.json"));
         }
 
-        var local = new LibraryStore(Path.Combine(tempDir, "local.db"));
-        local.Initialize();
+        var local = TestPaths.NewStoreIn(tempDir, "local.db");
         var localA = local.CreateManual("SRC-A", "本地标题A",
             LibraryStore.ParseNameList("本地演员、演员甲"), [], LibraryStore.ParseNameList("本地类别"));
 
@@ -188,15 +186,6 @@ public sealed class BackupServiceTests
         }
     }
 
-    private static string TempPath(string name)
-        => Path.Combine(TestEnvironment.Root, "zip-" + Guid.NewGuid().ToString("N") + "-" + name);
-
-    private static LibraryStore NewStore()
-    {
-        string dir = Path.Combine(TestEnvironment.Root, "backupstore-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var store = new LibraryStore(Path.Combine(dir, "library.db"));
-        store.Initialize();
-        return store;
-    }
+    private static string ArchivePath(string name)
+        => Path.Combine(TestPaths.NewDirectory("archive"), name);
 }

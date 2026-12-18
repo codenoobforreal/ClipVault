@@ -10,6 +10,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisMode>Recommended</AnalysisMode>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- 默认只跑快速套件（Unit + Integration）；真实媒体工具集用 filter 参数显式运行 -->
+    <RunSettingsFilePath>$(MSBuildThisFileDirectory)ClipVault.Tests.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 
   <ItemGroup>

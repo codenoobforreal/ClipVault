@@ -5,13 +5,14 @@ using ClipVault.Verification;
 namespace ClipVault.Tests;
 
 /// <summary>常跑媒体库核心：入库回填、元数据/FTS、编号唯一、状态追踪、搜索组合与目录重定位（不依赖 ffprobe）。</summary>
+[TestCategory("Integration")]
 [TestClass]
 public sealed class LibraryStoreCoreTests
 {
     [TestMethod]
     public void IngestUpdateMetadataSyncsFtsAndRejectsDuplicateCode()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("core");
         string path = Path.Combine(Path.GetDirectoryName(store.DbPath)!, "core.mp4");
         File.WriteAllBytes(path, SelfTestSupport.MakeBytes(4096, 3));
         var info = SelfTestSupport.FakeMediaInfo(90, 1920, 1080, "h264", "High", "yuv420p", "aac", 48000, 2, 5_000_000);
@@ -59,7 +60,7 @@ public sealed class LibraryStoreCoreTests
     [TestMethod]
     public void SearchCombinesFiltersAndPaginatesWithCounts()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("core");
         AddSyntheticEntry(store, "a.mp4", 5000, 1, 60, 1280, 720, "h264", "aac", "A-001", "Alpha 720");
         AddSyntheticEntry(store, "b.mp4", 6000, 2, 90, 1920, 1080, "hevc", "", "B-002", "Bravo 1080");
         AddSyntheticEntry(store, "c.mp4", 7000, 3, 30, 854, 480, "av1", "opus", "C-003", "Charlie SD");
@@ -93,7 +94,7 @@ public sealed class LibraryStoreCoreTests
     [TestMethod]
     public void RelocationMatchesByFingerprintAndRejectsSameSizeDecoy()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("core");
         string mediaDir = Path.Combine(Path.GetDirectoryName(store.DbPath)!, "media");
         Directory.CreateDirectory(mediaDir);
         var r1 = AddSyntheticEntry(store, "r1.mp4", 8000, 11, 20, 640, 360, "h264", "aac", "R-001", "R1", mediaDir);
@@ -108,7 +109,7 @@ public sealed class LibraryStoreCoreTests
         var wrongDir = Path.Combine(Path.GetDirectoryName(store.DbPath)!, "wrong");
         Directory.CreateDirectory(wrongDir);
         File.WriteAllBytes(Path.Combine(wrongDir, "r2-decoy.mp4"), SelfTestSupport.MakeBytes(9000, 88));
-        var wrong = store.RelocateMissing(new[] { wrongDir });
+        var wrong = store.RelocateMissing([wrongDir]);
         Assert.AreEqual(0, wrong.Relocated.Count);
         Assert.AreEqual(2, wrong.MissingRemaining);
         Assert.IsFalse(store.GetById(r2.EntryId)!.IsOnline);
@@ -125,7 +126,7 @@ public sealed class LibraryStoreCoreTests
     [TestMethod]
     public void IngestBatchDeduplicatesByPathThenFingerprintWithinOneTransaction()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("core");
         string dir = Path.GetDirectoryName(store.DbPath)!;
         string a = Path.Combine(dir, "dup-a.mp4");
         string b = Path.Combine(dir, "dup-b.mp4");
@@ -138,11 +139,11 @@ public sealed class LibraryStoreCoreTests
         string fpC = Fingerprint.ComputeQuick(c);
 
         // 同一批内同路径重复：第一条新建，第二条复用
-        var sameBatch = store.IngestBatch(new[]
-        {
+        var sameBatch = store.IngestBatch(
+        [
             new IngestBatchItem { Path = a, Info = info, Fingerprint = fpA },
             new IngestBatchItem { Path = a, Info = info, Fingerprint = fpA },
-        });
+        ]);
         Assert.AreEqual(2, sameBatch.Count);
         Assert.IsTrue(sameBatch[0].Created);
         Assert.IsFalse(sameBatch[1].Created);
@@ -150,20 +151,20 @@ public sealed class LibraryStoreCoreTests
         Assert.AreEqual(1, store.CountEntries());
 
         // 同指纹不同路径：复用已有条目并把路径更新到新文件
-        var byFingerprint = store.IngestBatch(new[]
-        {
+        var byFingerprint = store.IngestBatch(
+        [
             new IngestBatchItem { Path = b, Info = info, Fingerprint = fpA },
-        });
+        ]);
         Assert.IsFalse(byFingerprint[0].Created);
         Assert.AreEqual(sameBatch[0].EntryId, byFingerprint[0].EntryId);
         Assert.AreEqual(1, store.CountEntries());
         Assert.AreEqual(Path.GetFullPath(b), store.GetById(sameBatch[0].EntryId)!.FilePath);
 
         // 新路径 + 新指纹：新建条目
-        var distinct = store.IngestBatch(new[]
-        {
+        var distinct = store.IngestBatch(
+        [
             new IngestBatchItem { Path = c, Info = info, Fingerprint = fpC },
-        });
+        ]);
         Assert.IsTrue(distinct[0].Created);
         Assert.AreNotEqual(sameBatch[0].EntryId, distinct[0].EntryId);
         Assert.AreEqual(2, store.CountEntries());
@@ -183,14 +184,5 @@ public sealed class LibraryStoreCoreTests
         var ingest = store.Ingest(path, info, Fingerprint.ComputeQuick(path));
         store.UpdateMetadata(ingest.EntryId, code, title, [], [], []);
         return (ingest.EntryId, path);
-    }
-
-    private static LibraryStore NewStore()
-    {
-        string dir = Path.Combine(TestEnvironment.Root, "core-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var store = new LibraryStore(Path.Combine(dir, "library.db"));
-        store.Initialize();
-        return store;
     }
 }

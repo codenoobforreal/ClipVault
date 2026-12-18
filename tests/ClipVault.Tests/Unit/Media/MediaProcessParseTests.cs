@@ -3,6 +3,7 @@ using ClipVault.Media;
 namespace ClipVault.Tests;
 
 /// <summary>ffmpeg -progress 输出解析：out_time_us / out_time_ms 都按微秒，speed 按倍速。</summary>
+[TestCategory("Unit")]
 [TestClass]
 public sealed class MediaProcessParseTests
 {

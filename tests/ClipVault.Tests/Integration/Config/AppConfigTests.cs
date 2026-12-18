@@ -3,13 +3,14 @@ using ClipVault.Config;
 namespace ClipVault.Tests;
 
 /// <summary>config.json：缺失时落默认值、camelCase 可读、坏文件回退默认。</summary>
+[TestCategory("Integration")]
 [TestClass]
 public sealed class AppConfigTests
 {
     [TestMethod]
     public void LoadOrCreateWritesDefaultsWhenMissing()
     {
-        string dir = NewTempDir();
+        string dir = TestPaths.NewDirectory("cfg");
         string path = Path.Combine(dir, "config.json");
         try
         {
@@ -20,14 +21,14 @@ public sealed class AppConfigTests
         }
         finally
         {
-            DeleteQuietly(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
     [TestMethod]
     public void LoadOrCreateReadsCamelCaseFields()
     {
-        string dir = NewTempDir();
+        string dir = TestPaths.NewDirectory("cfg");
         string path = Path.Combine(dir, "config.json");
         try
         {
@@ -38,7 +39,7 @@ public sealed class AppConfigTests
         }
         finally
         {
-            DeleteQuietly(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
@@ -47,7 +48,7 @@ public sealed class AppConfigTests
     [DataRow("  \r\n\t ")]
     public void LoadOrCreateFallsBackOnCorruptOrWhitespaceFile(string content)
     {
-        string dir = NewTempDir();
+        string dir = TestPaths.NewDirectory("cfg");
         string path = Path.Combine(dir, "config.json");
         try
         {
@@ -58,14 +59,14 @@ public sealed class AppConfigTests
         }
         finally
         {
-            DeleteQuietly(dir);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
     [TestMethod]
     public void LoadOrCreateAcceptsCommentsTrailingCommasAndUnknownFields()
     {
-        string dir = NewTempDir();
+        string dir = TestPaths.NewDirectory("cfg");
         string path = Path.Combine(dir, "config.json");
         try
         {
@@ -77,26 +78,7 @@ public sealed class AppConfigTests
         }
         finally
         {
-            DeleteQuietly(dir);
-        }
-    }
-
-    private static string NewTempDir()
-    {
-        string dir = Path.Combine(Path.GetTempPath(), $"clipvault-cfg-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
-
-    private static void DeleteQuietly(string dir)
-    {
-        try
-        {
-            Directory.Delete(dir, recursive: true);
-        }
-        catch (IOException)
-        {
-            // 临时目录清理失败不影响断言
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 }

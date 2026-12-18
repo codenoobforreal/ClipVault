@@ -2,12 +2,12 @@ using ClipVault.Backup;
 using ClipVault.Library;
 using ClipVault.Media;
 using ClipVault.Verification;
-using ClipVault.ViewModels;
 using Microsoft.Data.Sqlite;
 
 namespace ClipVault.Tests;
 
 /// <summary>无原片占位条目：手工建条目、占位编号、乱码标题、关联原片与备份还原。</summary>
+[TestCategory("Integration")]
 [TestClass]
 public sealed class PlaceholderEntryTests
 {
@@ -18,7 +18,7 @@ public sealed class PlaceholderEntryTests
     [TestMethod]
     public void ManualEntryWithoutTitleGetsSequentialPlaceholderThatIsNotReused()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("placeholder");
         var first = store.CreateManual("", "", [], [], []);
         Assert.AreEqual(PlaceholderTitle.Format(1), first.Title);
         Assert.IsTrue(first.TitleIsPlaceholder);
@@ -44,7 +44,7 @@ public sealed class PlaceholderEntryTests
     [TestMethod]
     public void PlaceholderNumberExpandsBeyondThreeDigits()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("placeholder");
         using (var conn = new SqliteConnection($"Data Source={store.DbPath}"))
         {
             conn.Open();
@@ -60,7 +60,7 @@ public sealed class PlaceholderEntryTests
     [TestMethod]
     public void GarbledFileNameIngestUsesPlaceholderAndKeepsOriginalName()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("placeholder");
         string garbled = "\u00e5\u00bd\u00b1\u00e5\u00bd\u00a2.mp4";
         string path = Path.Combine(Path.GetDirectoryName(store.DbPath)!, garbled);
         File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4, 5 });
@@ -83,7 +83,7 @@ public sealed class PlaceholderEntryTests
     [TestMethod]
     public void LinkFileToPendingEntryFillsTechnicalsAndRejectsDuplicate()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("placeholder");
         var pending = store.CreateManual("", "", [], [], []);
         string path = Path.Combine(Path.GetDirectoryName(store.DbPath)!, "linked.mp4");
         File.WriteAllBytes(path, new byte[4096]);
@@ -120,12 +120,12 @@ public sealed class PlaceholderEntryTests
     [TestMethod]
     public void BackupRoundTripPreservesPendingAndPlaceholderState()
     {
-        var source = NewStore();
+        var source = TestPaths.NewStore("placeholder");
         var pending = source.CreateManual("", "无原片电影", ["演员甲"], ["导演甲"], ["剧情"]);
         var archive = Path.Combine(Path.GetDirectoryName(source.DbPath)!, "pending.mblib");
         BackupService.Export(source, archive);
 
-        var target = NewStore();
+        var target = TestPaths.NewStore("placeholder");
         var import = BackupService.Import(target, archive, ImportMode.Replace);
         Assert.AreEqual(1, import.Created);
         var restored = target.GetAll().Single();
@@ -140,7 +140,7 @@ public sealed class PlaceholderEntryTests
     [TestMethod]
     public void EntryFlagFiltersAndCountsIncludePendingAndPlaceholder()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("placeholder");
         var untitled = store.CreateManual("", "", [], [], []);
         var titled = store.CreateManual("", "有标题条目", [], [], []);
         string path = Path.Combine(Path.GetDirectoryName(store.DbPath)!, "online.mp4");
@@ -167,7 +167,7 @@ public sealed class PlaceholderEntryTests
     [TestMethod]
     public void RefreshFileStatusesDoesNotTurnPendingIntoMissing()
     {
-        var store = NewStore();
+        var store = TestPaths.NewStore("placeholder");
         var pending = store.CreateManual("", "无原片", [], [], []);
         Assert.AreEqual(0, store.RefreshFileStatuses());
         var after = store.GetById(pending.Id)!;
@@ -177,26 +177,14 @@ public sealed class PlaceholderEntryTests
     }
 
     [TestMethod]
-    [DataRow("clip_4k_h264.mp4", false)]
-    [DataRow("电影 2024 高清.mp4", false)]
-    [DataRow("Movie.Name.1080p.mp4", false)]
-    [DataRow("坏\uFFFD名.mp4", true)]
-    [DataRow("\u00e5\u00bd\u00b1\u00e5\u00bd\u00a2.mp4", true)]
-    [DataRow("中文\u00e5\u00bd\u00b1.mp4", false)]
-    public void TitleQualityDetectsOnlyLikelyGarbledFileNames(string name, bool expected)
-    {
-        Assert.AreEqual(expected, TitleQuality.LooksGarbled(name));
-    }
-
-    [TestMethod]
     public void BackupRoundTripPreservesPlaceholderTitleFlag()
     {
-        var source = NewStore();
+        var source = TestPaths.NewStore("placeholder");
         source.CreateManual("", "", [], [], []);
         string archive = Path.Combine(Path.GetDirectoryName(source.DbPath)!, "placeholder.mblib");
         BackupService.Export(source, archive);
 
-        var target = NewStore();
+        var target = TestPaths.NewStore("placeholder");
         var result = BackupService.Import(target, archive, ImportMode.Replace);
         Assert.AreEqual(1, result.Created);
         var restored = target.GetAll().Single();
@@ -204,81 +192,5 @@ public sealed class PlaceholderEntryTests
         Assert.IsTrue(restored.TitleIsPlaceholder);
         Assert.AreEqual(LibraryStore.StatusPending, restored.FileStatus);
         Assert.AreEqual(PlaceholderTitle.Format(2), target.CreateManual("", "", [], [], []).Title);
-    }
-
-    [TestMethod]
-    public async Task WorkspaceLinksFileThroughFakeIntakeAndRejectsDuplicate()
-    {
-        var store = NewStore();
-        string dir = Path.GetDirectoryName(store.DbPath)!;
-        var pending = store.CreateManual("", "", [], [], []);
-        var second = store.CreateManual("", "第二条", [], [], []);
-        string fakeProbe = Path.Combine(dir, "ffprobe.exe");
-        File.WriteAllText(fakeProbe, "fake");
-        string linkPath = Path.Combine(dir, "linked.mp4");
-        File.WriteAllBytes(linkPath, new byte[4096]);
-        const string probeJson = """
-            {"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"3.0","size":"4096","bit_rate":"800000"},
-             "streams":[{"codec_type":"video","codec_name":"h264","profile":"High","width":1280,"height":720,"avg_frame_rate":"30/1","r_frame_rate":"30/1","pix_fmt":"yuv420p"}]}
-            """;
-        var fakeProcess = new FakeMediaProcess
-        {
-            Handler = (_, _, _) => Task.FromResult(new MediaProcessResult
-            {
-                ToolName = "ffprobe",
-                ExitCode = 0,
-                Stdout = probeJson,
-            }),
-        };
-        var ui = new FakeLibraryWorkspaceUi();
-        var workspace = new LibraryWorkspace(ui, fakeProbe, s => new LibraryIntake(s, fakeProbe, fakeProcess));
-        workspace.UseStore(store);
-        workspace.ReloadSelecting(pending.Id);
-
-        ui.OnPickLinkFile = () => Task.FromResult<string?>(null);
-        Assert.IsFalse(await workspace.LinkSelectedFileAsync(), "取消选择文件应不关联");
-        Assert.AreEqual(LibraryStore.StatusPending, store.GetById(pending.Id)!.FileStatus);
-
-        ui.OnPickLinkFile = () => Task.FromResult<string?>(linkPath);
-        Assert.IsTrue(await workspace.LinkSelectedFileAsync());
-        var linked = store.GetById(pending.Id)!;
-        Assert.AreEqual(LibraryStore.StatusOnline, linked.FileStatus);
-        Assert.AreEqual(1280, linked.Width);
-        Assert.AreEqual("linked.mp4", linked.OriginalFileName);
-        Assert.AreEqual("", workspace.ViewModel.DetailMessage);
-        Assert.IsTrue(workspace.ViewModel.StatusText.Contains("已关联原片"));
-
-        workspace.ReloadSelecting(second.Id);
-        Assert.IsFalse(await workspace.LinkSelectedFileAsync(), "同一原片不得关联到两条条目");
-        Assert.IsTrue(workspace.ViewModel.DetailMessage.Contains("其他条目"));
-    }
-
-    [TestMethod]
-    public async Task WorkspaceCreatesManualEntryThroughUiSeam()
-    {
-        var store = NewStore();
-        var ui = new FakeLibraryWorkspaceUi
-        {
-            OnCreateManualEntry = () => Task.FromResult<ManualEntryInput?>(
-                new ManualEntryInput("", "", "演员乙", "导演乙", "")),
-        };
-        var workspace = new LibraryWorkspace(ui, "");
-        workspace.UseStore(store);
-        await workspace.CreateManualEntryAsync();
-
-        Assert.AreEqual(1, workspace.ViewModel.Entries.Count);
-        Assert.AreEqual(PlaceholderTitle.Format(1), workspace.ViewModel.SelectedEntry?.Title);
-        Assert.AreEqual("演员乙", workspace.ViewModel.SelectedEntry?.Actors.Single());
-        Assert.IsFalse(workspace.ViewModel.HasOriginalFile);
-        Assert.IsTrue(workspace.ViewModel.StatusText.Contains("待关联原片"));
-    }
-
-    private static LibraryStore NewStore()
-    {
-        string dir = Path.Combine(TestEnvironment.Root, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var store = new LibraryStore(Path.Combine(dir, "library.db"));
-        store.Initialize();
-        return store;
     }
 }

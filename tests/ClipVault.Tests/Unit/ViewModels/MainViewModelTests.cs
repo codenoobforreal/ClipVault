@@ -1,9 +1,9 @@
-using System.ComponentModel;
 using ClipVault.ViewModels;
 
 namespace ClipVault.Tests;
 
 /// <summary>播控 UI 状态单所有者：PlayPauseLabel 只由 IsPaused/IsEnded 派生，综合状态一次写入。</summary>
+[TestCategory("Unit")]
 [TestClass]
 public sealed class MainViewModelTests
 {

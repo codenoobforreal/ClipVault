@@ -3,6 +3,7 @@ using ClipVault.Editing;
 namespace ClipVault.Tests;
 
 /// <summary>剪辑规划 module：片段增删重排、裁剪点校验、片尾规范化、导出前置校验与快照独立性。</summary>
+[TestCategory("Unit")]
 [TestClass]
 public sealed class EditPlanTests
 {
@@ -100,7 +101,7 @@ public sealed class EditPlanTests
         Assert.AreEqual(0.0, plan.SnapStart(double.NaN)!.Value.Time, 1e-9);
         Assert.AreEqual(0.0, plan.SnapEnd(double.NaN)!.Value.Time, 1e-9);
 
-        plan.SetKeyframes(Array.Empty<double>());
+        plan.SetKeyframes([]);
         Assert.IsNull(plan.SnapStart(1));
         Assert.IsNull(plan.SnapEnd(1));
     }

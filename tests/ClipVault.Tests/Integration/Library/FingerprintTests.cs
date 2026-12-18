@@ -3,53 +3,55 @@ using ClipVault.Media;
 namespace ClipVault.Tests;
 
 /// <summary>快速内容指纹：大小 + 首尾各 1MB 的 XxHash64；同内容稳定，长度或内容变则指纹变。</summary>
+[TestCategory("Integration")]
 [TestClass]
 public sealed class FingerprintTests
 {
     [TestMethod]
     public void SameContentProducesSameFingerprint()
     {
-        string a = WriteTempFile(8192, 251);
-        string b = WriteTempFile(8192, 251);
+        string dir = TestPaths.NewDirectory("fp");
         try
         {
+            string a = WriteFile(dir, "same-a.bin", 8192, 251);
+            string b = WriteFile(dir, "same-b.bin", 8192, 251);
             Assert.AreEqual(Fingerprint.ComputeQuick(a), Fingerprint.ComputeQuick(b));
         }
         finally
         {
-            DeleteQuietly(a);
-            DeleteQuietly(b);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
     [TestMethod]
     public void DifferentContentChangesFingerprint()
     {
-        string a = WriteTempFile(8192, 251);
-        string b = WriteTempFile(8192, 241);
+        string dir = TestPaths.NewDirectory("fp");
         try
         {
+            string a = WriteFile(dir, "diff-a.bin", 8192, 251);
+            string b = WriteFile(dir, "diff-b.bin", 8192, 241);
             Assert.AreNotEqual(Fingerprint.ComputeQuick(a), Fingerprint.ComputeQuick(b));
         }
         finally
         {
-            DeleteQuietly(a);
-            DeleteQuietly(b);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
     [TestMethod]
     public void FingerprintStartsSizePrefix()
     {
-        string path = WriteTempFile(4096, 7);
+        string dir = TestPaths.NewDirectory("fp");
         try
         {
+            string path = WriteFile(dir, "prefix.bin", 4096, 7);
             string fingerprint = Fingerprint.ComputeQuick(path);
-            Assert.IsTrue(fingerprint.StartsWith("1000-", StringComparison.Ordinal), fingerprint);
+            StringAssert.StartsWith(fingerprint, "1000-");
         }
         finally
         {
-            DeleteQuietly(path);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
@@ -57,22 +59,22 @@ public sealed class FingerprintTests
     public void MiddleOfLargeFileIsOutsideTheSampledWindow()
     {
         // 只采样首尾各 1MB 是有意取舍：大文件中间变化不改变指纹，锁定该行为防止口径漂移
-        string a = WriteLargeTempFile(3 * Fingerprint.ChunkSize, middleByte: 0x11);
-        string b = WriteLargeTempFile(3 * Fingerprint.ChunkSize, middleByte: 0x22);
+        string dir = TestPaths.NewDirectory("fp");
         try
         {
+            string a = WriteLargeFile(dir, "large-a.bin", 3 * Fingerprint.ChunkSize, middleByte: 0x11);
+            string b = WriteLargeFile(dir, "large-b.bin", 3 * Fingerprint.ChunkSize, middleByte: 0x22);
             Assert.AreEqual(Fingerprint.ComputeQuick(a), Fingerprint.ComputeQuick(b));
         }
         finally
         {
-            DeleteQuietly(a);
-            DeleteQuietly(b);
+            TestPaths.TryDeleteDirectory(dir);
         }
     }
 
-    private static string WriteTempFile(int length, int seed)
+    private static string WriteFile(string dir, string name, int length, int seed)
     {
-        string path = Path.Combine(Path.GetTempPath(), $"clipvault-fp-{Guid.NewGuid():N}.bin");
+        string path = Path.Combine(dir, name);
         var bytes = new byte[length];
         for (int i = 0; i < bytes.Length; i++)
         {
@@ -82,27 +84,14 @@ public sealed class FingerprintTests
         return path;
     }
 
-    private static string WriteLargeTempFile(int length, byte middleByte)
+    private static string WriteLargeFile(string dir, string name, int length, byte middleByte)
     {
         var bytes = new byte[length];
         Array.Fill(bytes, (byte)0x5A);
         // 只改中间 1 字节区间（首尾采样窗口之外）
-        int middle = length / 2;
-        bytes[middle] = middleByte;
-        string path = Path.Combine(Path.GetTempPath(), $"clipvault-fp-{Guid.NewGuid():N}.bin");
+        bytes[length / 2] = middleByte;
+        string path = Path.Combine(dir, name);
         File.WriteAllBytes(path, bytes);
         return path;
-    }
-
-    private static void DeleteQuietly(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-            // 临时文件清理失败不影响断言
-        }
     }
 }

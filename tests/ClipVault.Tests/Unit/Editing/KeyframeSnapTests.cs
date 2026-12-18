@@ -3,6 +3,7 @@ using ClipVault.Editing;
 namespace ClipVault.Tests;
 
 /// <summary>裁剪点吸附与校验：起点必须是关键帧，终点允许关键帧或片尾。</summary>
+[TestCategory("Unit")]
 [TestClass]
 public sealed class KeyframeSnapTests
 {
@@ -42,7 +43,7 @@ public sealed class KeyframeSnapTests
     [TestMethod]
     public void SnapWithoutKeyframesKeepsTime()
     {
-        var snapped = KeyframeSnap.SnapNearest(3.0, Array.Empty<double>(), Duration, isEnd: false);
+        var snapped = KeyframeSnap.SnapNearest(3.0, [], Duration, isEnd: false);
         Assert.AreEqual(3.0, snapped.Time, 1e-9);
         Assert.IsFalse(snapped.Snapped);
     }
@@ -72,7 +73,7 @@ public sealed class KeyframeSnapTests
     [TestMethod]
     public void ValidateRejectsMissingKeyframes()
     {
-        var result = KeyframeSnap.Validate(1.0, 2.0, Array.Empty<double>(), Duration);
+        var result = KeyframeSnap.Validate(1.0, 2.0, [], Duration);
         Assert.IsFalse(result.Ok);
         StringAssert.Contains(result.Error, "关键帧");
     }

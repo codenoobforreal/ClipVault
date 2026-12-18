@@ -4,14 +4,14 @@ using Microsoft.Data.Sqlite;
 namespace ClipVault.Tests;
 
 /// <summary>旧版（schema v1）媒体库升级：补列、空路径旧条目转待关联、初始化占位编号表，且可重复执行。</summary>
+[TestCategory("Integration")]
 [TestClass]
 public sealed class LibraryStoreMigrationTests
 {
     [TestMethod]
     public void InitializeMigratesV1DatabaseAndConvertsEmptyPathToPending()
     {
-        string dir = Path.Combine(TestEnvironment.Root, "mig-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        string dir = TestPaths.NewDirectory("mig");
         string db = Path.Combine(dir, "library.db");
 
         using (var conn = new SqliteConnection($"Data Source={db}"))

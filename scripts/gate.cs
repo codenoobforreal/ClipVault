@@ -2,9 +2,9 @@
 // ClipVault 静态门禁：把 Rust 的 cargo check / clippy / cargo fmt --check 三件套
 // 收敛成一条命令。只依赖 .NET SDK。
 //
-//   dotnet run scripts/gate.cs -- --fast   规则检查 + 严格构建 + 格式校验（每次改动后跑）
-//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 测试（纯逻辑/无窗口流程）+ 端到端冒烟（default/eof/proxy-failure）+ 审计 + 锁文件 + 性能阈值
-//                                          （本地提交/打包前跑；端到端冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）
+//   dotnet run scripts/gate.cs -- --fast   规则检查 + 严格构建 + 格式校验 + 单元测试（快速：Unit + Integration，零外部依赖/零跳过）
+//   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 真实媒体集成（EndToEnd：ffmpeg/libmpv/testdata）+ 端到端冒烟（default/eof/proxy-failure）+ 审计 + 锁文件 + 性能阈值
+//                                          （本地提交/打包前跑；真实媒体集成、冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）
 //
 // 严格档来源：src/ClipVault.Win/ClipVault.Win.csproj 的 AnalysisMode=Recommended +
 // TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
@@ -14,6 +14,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
@@ -21,12 +22,19 @@ string root = FindRepoRoot(Environment.CurrentDirectory);
 string winProj = Path.Combine(root, "src", "ClipVault.Win", "ClipVault.Win.csproj");
 string coreProj = Path.Combine(root, "src", "ClipVault.Core", "ClipVault.Core.csproj");
 string testProj = Path.Combine(root, "tests", "ClipVault.Tests", "ClipVault.Tests.csproj");
+string testFastSettings = Path.Combine(root, "tests", "ClipVault.Tests", "ClipVault.Tests.runsettings");
+string testEndToEndSettings = Path.Combine(root, "tests", "ClipVault.Tests", "ClipVault.Tests.e2e.runsettings");
 string controlHelper = Path.Combine(root, ".agents", "skills", "verify-clipvault", "scripts", "control_clipvault.cs");
 string coreLockFile = Path.Combine(root, "src", "ClipVault.Core", "packages.lock.json");
 string winLockFile = Path.Combine(root, "src", "ClipVault.Win", "packages.lock.json");
 
 // 性能阈值（冷启动中位数与工作集）：回归护栏，不是微基准。
 // 阈值刻意留出数倍余量；当前实测值由「性能阈值」步骤每次运行打印，这里不写基线数字（会漂移）。
+// 快速套件时间阈值：基线 gate --full 的测试步骤 10.5s（102 用例、全部含真实媒体验证同跑），
+// 分层后快速套件（Unit + Integration，97 用例）目标降幅 ≥ 50%，阈值取 5.0s（实测约 2–3s，含 dotnet test 启动与 TRX 落盘）。
+const double MaxFastTestStepSeconds = 5.0;
+// 真实媒体集成（EndToEnd，5 用例）单独成步：基线整步 10.5s 中约 5s 来自该层；阈值留余量防环境抖动。
+const double MaxEndToEndTestSeconds = 12.0;
 const double MaxReadyMs = 4000;
 const double MaxWorkingSetMib = 700;
 const double MaxPrivateMib = 500;
@@ -41,8 +49,8 @@ foreach (var arg in args)
     {
         case "-h" or "--help":
             Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--full]（默认 --fast）");
-            Console.WriteLine("  --fast  规则检查 + 严格构建 + 格式校验");
-            Console.WriteLine("  --full  再叠加裁剪分析、测试（纯逻辑/无窗口流程）、端到端冒烟（default/eof/proxy-failure，真实窗口 + libmpv/FFmpeg）、依赖漏洞审计、锁文件与性能阈值（冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）");
+            Console.WriteLine("  --fast  规则检查 + 严格构建 + 格式校验 + 单元测试（快速：Unit + Integration，零外部依赖/零跳过）");
+            Console.WriteLine("  --full  再叠加裁剪分析、真实媒体集成（EndToEnd：ffmpeg/libmpv/testdata 流程验证）、端到端冒烟（default/eof/proxy-failure，真实窗口 + libmpv/FFmpeg）、依赖漏洞审计、锁文件与性能阈值（真实媒体集成、冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）");
             return 0;
         case "--fast":
             tier = "fast";
@@ -87,6 +95,9 @@ var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
     ("格式（WinUI 壳）", () => FormatStep(0)),
     ("格式（核心层）", () => FormatStep(1)),
     ("格式（单元测试）", () => FormatStep(2)),
+    // 快速套件默认只含 Unit + Integration（TestCategory!=EndToEnd，runsettings：ClipVault.Tests.runsettings）：
+    // 纯逻辑 + 本地 SQLite/文件/假 adapter，不接触 runtime 与 testdata，要求零跳过；耗时阈值见 MaxFastTestStepSeconds。
+    ("单元测试（快速：Unit + Integration，零跳过）", FastTestStep),
 };
 if (tier == "full")
 {
@@ -125,7 +136,9 @@ if (tier == "full")
             ["build", winProj, "-c", "Debug", "--no-restore", "-p:EnableTrimAnalyzer=true",
              $"-p:NuGetLockFilePath={trimLockFile}", "-v", "minimal"]);
     }));
-    steps.Add(("单元测试（纯逻辑 + 无窗口流程）", () => TestStep(0)));
+    // 真实媒体工具流程验证：需要 runtime/ffmpeg、runtime/libmpv 与 testdata 测试片；缺资源直接失败并提示修复命令（不跳过）。
+    // 与快速套件分步运行，避免它们的真实进程耗时掩盖纯逻辑回归的耗时信号。
+    steps.Add(("真实媒体集成（EndToEnd，零跳过）", EndToEndTestStep));
     // 端到端冒烟只收高风险 + 低成本场景：default 守播放/快捷键/代理切换，eof 守片尾状态竞争，proxy-failure 守失败回退；
     // library/m2/m3/m4/m5 的窗口壳流程依赖外部进程且耗时较长，逻辑已由 dotnet test 覆盖，留到发布前全量验证。
     // 冒烟按串行独占运行，且开始前确认后台审计已落地，避免 CPU/网络负载污染真实播放与性能断言。
@@ -150,7 +163,7 @@ if (tier == "full")
 Console.WriteLine($"[gate] {root}");
 string tierLabel = tier switch
 {
-    "full" => "full（规则 + 构建 + 格式 + 裁剪分析 + 单元测试与无窗口流程 + 端到端冒烟 default/eof/proxy-failure + 审计 + 锁文件 + 性能阈值）",
+    "full" => "full（规则 + 构建 + 格式 + 单元测试快速套件 + 裁剪分析 + 真实媒体集成 EndToEnd + 端到端冒烟 default/eof/proxy-failure + 审计 + 锁文件 + 性能阈值）",
     _ => "fast（规则 + 构建 + 格式）",
 
 
@@ -321,13 +334,83 @@ string EnsureAuditSettled()
     return (res.Ok, res.Detail);
 }
 
-(bool Ok, string Detail) TestStep(int index)
+(bool Ok, string Detail) FastTestStep()
+    => RunTests("fast", testFastSettings, MaxFastTestStepSeconds,
+        "快速套件应只跑 Unit + Integration（TestCategory!=EndToEnd）；若测试误依赖 runtime/testdata 或耗时超标，先看上面的失败用例与筛选输出");
+
+(bool Ok, string Detail) EndToEndTestStep()
+    => RunTests("e2e", testEndToEndSettings, MaxEndToEndTestSeconds,
+        "先运行 dotnet run scripts/make-testdata.cs 生成 testdata/clip_4k_h264.mp4，并确认 runtime/ffmpeg 与 runtime/libmpv 可用");
+
+(bool Ok, string Detail) RunTests(string label, string settingsFile, double maxSeconds, string fixHint)
 {
-    var res = RunCaptured("dotnet", root,
-        ["test", testProj, "-c", "Debug", "--no-build", "--no-restore", "-v", "minimal"]);
+    if (!File.Exists(settingsFile))
+    {
+        return (false, $"缺少测试运行设置文件：{Path.GetRelativePath(root, settingsFile)}");
+    }
+    string resultsDir = Path.Combine(root, ".artifacts", "gate", "trx");
+    Directory.CreateDirectory(resultsDir);
+    string trxName = label + ".trx";
+    string trxPath = Path.Combine(resultsDir, trxName);
+    try
+    {
+        if (File.Exists(trxPath)) File.Delete(trxPath);
+    }
+    catch (IOException)
+    {
+        return (false, $"无法清理旧 TRX：{Path.GetRelativePath(root, trxPath)}");
+    }
+
+    var args = new List<string>
+    {
+        "test", testProj, "-c", "Debug", "--no-build", "--no-restore", "-v", "minimal",
+        "--settings", settingsFile,
+        "--logger", "trx;LogFileName=" + trxName,
+        "--results-directory", resultsDir,
+    };
+    var sw = Stopwatch.StartNew();
+    var res = RunCaptured("dotnet", root, args.ToArray(), fixHint);
+    sw.Stop();
     PrintCaptured(res.Lines);
-    return index == 0 ? (res.Ok, res.Detail) : (false, "unexpected test step index");
+    if (!res.Ok)
+    {
+        return (false, res.Detail + $"（耗时 {sw.Elapsed.TotalSeconds:0.0}s）");
+    }
+    if (!File.Exists(trxPath))
+    {
+        return (false, $"测试进程退出 0 但未生成 TRX：{Path.GetRelativePath(root, trxPath)}");
+    }
+
+    // TRX Counters 是语言无关的唯一口径：全部用例必须 Passed，且 skipped/inconclusive/failed/error 均为 0（零跳过）。
+    var counters = XDocument.Load(trxPath).Descendants()
+        .FirstOrDefault(e => e.Name.LocalName == "Counters");
+    if (counters is null)
+    {
+        return (false, $"TRX 缺少 Counters：{Path.GetRelativePath(root, trxPath)}");
+    }
+    int total = Counter(counters, "total");
+    int passed = Counter(counters, "passed");
+    int failed = Counter(counters, "failed");
+    int error = Counter(counters, "error");
+    int notExecuted = Counter(counters, "notExecuted");
+    int inconclusive = Counter(counters, "inconclusive");
+    int timeout = Counter(counters, "timeout");
+    int aborted = Counter(counters, "aborted");
+    string counts = $"{passed}/{total} 通过";
+    if (total <= 0 || passed != total || failed + error + notExecuted + inconclusive + timeout + aborted > 0)
+    {
+        return (false, $"{counts}，失败 {failed}，错误 {error}，跳过/未执行 {notExecuted}，不确定 {inconclusive}，超时 {timeout}，中止 {aborted}（要求全部通过且零跳过）");
+    }
+    if (sw.Elapsed.TotalSeconds > maxSeconds)
+    {
+        return (false, $"{counts}，跳过 0，耗时 {sw.Elapsed.TotalSeconds:0.0}s 超过阈值 {maxSeconds:0.0}s");
+    }
+    return (true, $"{counts}，跳过 0，耗时 {sw.Elapsed.TotalSeconds:0.0}s（阈值 {maxSeconds:0.0}s）");
 }
+
+static int Counter(XElement counters, string name)
+    => int.TryParse(counters.Attribute(name)?.Value, System.Globalization.NumberStyles.Integer,
+        System.Globalization.CultureInfo.InvariantCulture, out int value) ? value : 0;
 
 static void PrintCaptured(string[] lines)
 {

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <RunConfiguration>
+    <!-- 真实媒体工具集成层：需要 runtime/ffmpeg、runtime/libmpv 与 testdata/clip_4k_h264.mp4。
+         显式用 settings 参数指向本文件运行（见 README 与 gate full 档的真实媒体集成步骤）。 -->
+    <TestCaseFilter>TestCategory=EndToEnd</TestCaseFilter>
+  </RunConfiguration>
+</RunSettings>

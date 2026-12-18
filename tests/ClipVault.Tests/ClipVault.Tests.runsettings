@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <RunConfiguration>
+    <!-- 默认快速套件：只跑 Unit + Integration（纯逻辑与无窗口假 adapter/本地库），不依赖 runtime 与 testdata。
+         真实媒体工具集成层显式用 settings 参数指向 ClipVault.Tests.e2e.runsettings 运行。 -->
+    <TestCaseFilter>TestCategory!=EndToEnd</TestCaseFilter>
+  </RunConfiguration>
+</RunSettings>

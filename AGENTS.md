@@ -6,13 +6,15 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 - 快速开始与命令：`README.md`
 - 需求、架构与里程碑：`docs/project-summary.md`
+- 测试架构、分层、覆盖对照与基线：`docs/test-architecture.md`
 - 历史里程碑报告在 `docs/`，只反映各自时间点；libmpv 放置见 `runtime/libmpv/README.md`。
 
 ## 常用命令
 
 - 构建 Debug：`dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug`
-- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`；合并进 `main` 或打包前跑 `-- --full`（步骤见 `--help`）。
-- 单元测试：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`
+- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`（含快速套件 97 用例与 TRX 零跳过校验）；合并进 `main` 或打包前跑 `-- --full`（再叠加真实媒体集成、裁剪分析、真实窗口冒烟、审计与性能阈值；步骤见 `--help`）。
+- 快速单元测试（默认：Unit + Integration，零外部依赖/零跳过）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`
+- 真实媒体集成（EndToEnd：ffmpeg/libmpv/testdata，显式运行）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug --settings tests/ClipVault.Tests/ClipVault.Tests.e2e.runsettings`
 - 测试片：`dotnet run scripts/make-testdata.cs`
 - 工作树：`dotnet run scripts/worktree-add.cs -- <分支名>`；已有工作树补链：`dotnet run scripts/link-assets.cs`
 - 验证助手：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`（场景与取证见 `.agents/skills/verify-clipvault/SKILL.md`）。

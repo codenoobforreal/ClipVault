@@ -84,7 +84,7 @@ internal sealed class ImportBenchmarkVerification
             var realPaths = Enumerable.Range(0, realCount)
                 .Select(i => Path.Combine(realDir, $"real_{i:00}.mp4"))
                 .ToList();
-            using (var gate = new SemaphoreSlim(4))
+            using (var gate = new SemaphoreSlim(Math.Min(realCount, Math.Max(4, Environment.ProcessorCount))))
             {
                 await Task.WhenAll(realPaths.Select((path, i) => Task.Run(async () =>
                 {

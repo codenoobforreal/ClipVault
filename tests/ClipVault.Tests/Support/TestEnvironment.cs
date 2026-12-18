@@ -1,5 +1,3 @@
-using ClipVault.Media;
-
 namespace ClipVault.Tests;
 
 /// <summary>
@@ -47,31 +45,6 @@ public sealed class TestEnvironment
         {
             // 同上
         }
-    }
-
-    /// <summary>测试素材：仓库 testdata 下的 4K H.264 样本（由 scripts/make-testdata.cs 生成，不入库）。</summary>
-    public static string? FindVideo()
-    {
-        var path = Path.Combine(AppPaths.BundleRoot, "testdata", "clip_4k_h264.mp4");
-        return File.Exists(path) ? path : null;
-    }
-
-    /// <summary>外部工具与视频素材齐备时返回工具集，否则返回 null 并给出跳过原因。</summary>
-    public static MediaTools? TryTools(out string skipReason)
-    {
-        var tools = MediaTools.Create(new ClipVault.Config.AppConfig());
-        if (FindVideo() == null)
-        {
-            skipReason = "缺少 testdata/clip_4k_h264.mp4（先运行 dotnet run scripts/make-testdata.cs）";
-            return null;
-        }
-        if (tools.FfmpegPath.Length == 0 || tools.FfprobePath.Length == 0)
-        {
-            skipReason = "缺少 runtime/ffmpeg 或 PATH 中的 ffmpeg.exe / ffprobe.exe";
-            return null;
-        }
-        skipReason = "";
-        return tools;
     }
 
     public static string NewReportPath(string name)

@@ -9,8 +9,8 @@ ClipVault runs every FFmpeg / FFprobe call through one module (`src/ClipVault.Co
 - MP-3 Cancellation: cancelling the token kills the process tree, throws `OperationCanceledException`, and lets callers' `using MediaTempFile` delete the partial output.
 - MP-4 Atomic output: `MediaTempFile.Beside(target)` creates `<stem>.part-<guid><ext>` in the target directory, `Commit()` moves it over the target, `Dispose()` deletes uncommitted temp files.
 - MP-5 Caller seams: `MediaProbe.ProbeAsync`, `ClipProbe.ProbeAsync`, `KeyframeService.GetKeyframesAsync`, `ThumbnailService.EnsureStripAsync`, and `EditService.ExportSegmentsAsync` accept an optional `IMediaProcess`; `ProxyService` accepts it in the constructor; `KeyframeService.Parse` is a pure stdout parser.
-- MP-6 Fake-adapter coverage (always-run `tests/ClipVault.Tests/MediaModuleTests.cs`): probe JSON → MediaInfo/ClipTechInfo, keyframe CSV parsing, proxy args/progress/atomic commit/cache hit/failure/cancel cleanup, thumbnail filter/commit/cache hit, edit single-cut using fake ffmpeg + fake ffprobe, unified probe parse, `MediaTempFile`/`MediaFiles` boundaries.
-- MP-7 Playback source machine coverage (fake player + fake proxy in `MediaModuleTests` / `PlaybackSourceMachineTests`): on-demand proxy generation/switch with position+pause restore and switch-back, proxy generation failure rolls quality back to source, proxy load failure falls back to original and resumes loader state.
+- MP-6 Fake-adapter coverage (always-run fast suite: `tests/ClipVault.Tests/Integration/Media/*`): probe JSON → MediaInfo/ClipTechInfo, keyframe CSV parsing, proxy args/progress/atomic commit/cache hit/failure/cancel cleanup, thumbnail filter/commit/cache hit, edit single-cut using fake ffmpeg + fake ffprobe, unified probe parse, `MediaTempFile`/`MediaFiles` boundaries.
+- MP-7 Playback source machine coverage (fake player + fake proxy in `Integration/Playback/PlaybackSourceMachineTests.cs` / `PlaybackSourceMachineProxyTests.cs`): on-demand proxy generation/switch with position+pause restore and switch-back, proxy generation failure rolls quality back to source, proxy load failure falls back to original and resumes loader state.
 
 ## How to get to it (user POV)
 
@@ -18,7 +18,7 @@ This is an internal module checked through the app's selftest entry; users see i
 
 - Run `ClipVault.exe --selftest-media <video> --selftest-report <json>` (or the helper `selftest --scenario media`).
 - Real adapter checks exercise a tiny lavfi encode, a missing-input ffmpeg failure, and cancelling a 1080p 60 s encode.
-- Fake adapter checks live in `dotnet test tests/ClipVault.Tests` and never launch ffmpeg/ffprobe; `--selftest-media` only runs the three real-adapter checks.
+- Fake adapter checks live in the default fast `dotnet test` suite and never launch ffmpeg/ffprobe; `--selftest-media` only runs the three real-adapter checks. Default `dotnet test` excludes `TestCategory=EndToEnd`; run the real-media flows explicitly with `--settings tests/ClipVault.Tests/ClipVault.Tests.e2e.runsettings` (missing tools fail with a fix hint, never skip).
 
 ## Driving it with control-clipvault
 
@@ -38,7 +38,7 @@ Preconditions: build the target (`dotnet build src/ClipVault.Win/ClipVault.Win.c
 
 ## Gotchas
 
-- The 3 real-adapter checks need a working ffmpeg (`_tools.FfmpegPath`); all fake-adapter, unified probe parse and playback-source checks run in `dotnet test` without launching real media tools.
+- The 3 real-adapter checks need a working ffmpeg (`_tools.FfmpegPath`); all fake-adapter, unified probe parse and playback-source checks run in the default fast `dotnet test` suite without launching real media tools.
 - The media selftest writes unique proxy/thumbnail fingerprints under the target root's `proxies/` and `thumbs/` and deletes them plus its temp directory in `finally`; use `--root` to keep the repo root clean.
 - `ProxyService`/`ThumbnailService` pre-check that the exe path exists before calling the injected runner; tests pass the real resolved path and let the fake intercept.
 - Error wording changed from `ffmpeg 退出码 X：…` to `ffmpeg 失败（退出码 X）：…` with a uniform 400-character stderr tail; thumbnail errors are wrapped with `缩略图条生成失败：`.

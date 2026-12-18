@@ -4,10 +4,11 @@ using ClipVault.Playback;
 namespace ClipVault.Tests;
 
 /// <summary>
-/// 播放源状态机纯逻辑单测：画质/有效高度映射、缓存代理切换与位置暂停恢复、代理加载失败回退原片，
+/// 播放源状态机集成测试：画质/有效高度映射、缓存代理切换与位置暂停恢复、代理加载失败回退原片，
 /// 全程使用假播放器/假宿主与临时缓存文件，不启动 ffmpeg、libmpv 或窗口。
 /// </summary>
 [TestClass]
+[TestCategory("Integration")]
 public sealed class PlaybackSourceMachineTests
 {
     private const string OriginalPath = @"C:\media\unit-source.mp4";
@@ -15,62 +16,7 @@ public sealed class PlaybackSourceMachineTests
     private static readonly string[] SourceOnly = [PlaybackSourceMachine.SourceKey];
     private static readonly double[] ExpectedSeek = [5.25];
 
-    private sealed class FakePlayer : IPlaybackSourcePlayer
-    {
-        public string CurrentPath { get; private set; } = "";
-        public double Position { get; set; }
-        public bool IsPaused { get; set; }
-        public bool EofReached { get; set; }
-        public List<string> Loaded { get; } = [];
-        public List<double> Seeks { get; } = [];
-
-        public void LoadFile(string path)
-        {
-            CurrentPath = path;
-            Loaded.Add(path);
-        }
-
-        public void SeekExact(double seconds) => Seeks.Add(seconds);
-
-        public void SetPaused(bool paused) => IsPaused = paused;
-    }
-
-    private sealed class FakeHost : IPlaybackSourceHost
-    {
-        public bool IsClosing { get; set; }
-        public bool HasFile { get; set; }
-        public string SelectedQualityKey { get; set; } = PlaybackSourceMachine.SourceKey;
-        public List<string> ProxyStatuses { get; } = [];
-        public List<string> Statuses { get; } = [];
-        public List<string> SilentQualitySelections { get; } = [];
-        public List<(bool Paused, bool Ended, double? Position)> UiStates { get; } = [];
-        public int BadgeUpdates { get; private set; }
-
-        public void PostToUi(Action action) => action();
-
-        public void SetSelectedQualitySilently(string key)
-        {
-            SilentQualitySelections.Add(key);
-            SelectedQualityKey = key;
-        }
-
-        public void SetProxyStatus(string text) => ProxyStatuses.Add(text);
-
-        public void SetStatus(string text) => Statuses.Add(text);
-
-        public void SetHasFile(bool hasFile) => HasFile = hasFile;
-
-        public void ApplyPlaybackUi(bool paused, bool ended, double? positionSeconds = null)
-            => UiStates.Add((paused, ended, positionSeconds));
-
-        public void RefreshPlaybackBadge() => BadgeUpdates++;
-
-        public void Log(string message)
-        {
-        }
-    }
-
-    private static PlaybackSourceMachine CreateMachine(FakeHost host, FakePlayer player, string ffmpegPath = "")
+    private static PlaybackSourceMachine CreateMachine(FakeSourceHost host, FakeSourcePlayer player, string ffmpegPath = "")
         => new(host, () => throw new InvalidOperationException("本用例不应生成代理"), ffmpegPath)
         {
             Player = player,
@@ -85,8 +31,8 @@ public sealed class PlaybackSourceMachineTests
         Assert.AreEqual(720, PlaybackSourceMachine.QualityToHeight("720p"));
         Assert.AreEqual(480, PlaybackSourceMachine.QualityToHeight("480p"));
 
-        var host = new FakeHost();
-        var machine = CreateMachine(host, new FakePlayer());
+        var host = new FakeSourceHost();
+        var machine = CreateMachine(host, new FakeSourcePlayer());
         machine.SetOpenedMedia(OriginalPath, "fp", 10, 2160);
         Assert.AreEqual(1080, machine.EffectiveProxyHeight(1080));
         Assert.AreEqual(1080, machine.EffectiveProxyHeight(1081));
@@ -103,8 +49,8 @@ public sealed class PlaybackSourceMachineTests
     [TestMethod]
     public void InitialLoadStartsOriginalAndPublishesPlaybackState()
     {
-        var host = new FakeHost();
-        var player = new FakePlayer();
+        var host = new FakeSourceHost();
+        var player = new FakeSourcePlayer();
         var machine = CreateMachine(host, player);
 
         int seq = machine.BeginOpen();
@@ -135,8 +81,8 @@ public sealed class PlaybackSourceMachineTests
         File.WriteAllBytes(proxyPath, new byte[2048]);
         try
         {
-            var host = new FakeHost();
-            var player = new FakePlayer();
+            var host = new FakeSourceHost();
+            var player = new FakeSourcePlayer();
             var machine = CreateMachine(host, player);
             machine.BeginOpen();
             machine.SetOpenedMedia(OriginalPath, fingerprint, 12.0, 2160);
@@ -176,8 +122,8 @@ public sealed class PlaybackSourceMachineTests
         File.WriteAllBytes(proxyPath, new byte[2048]);
         try
         {
-            var host = new FakeHost();
-            var player = new FakePlayer();
+            var host = new FakeSourceHost();
+            var player = new FakeSourcePlayer();
             var machine = CreateMachine(host, player);
             machine.BeginOpen();
             machine.SetOpenedMedia(OriginalPath, fingerprint, 12.0, 2160);
@@ -214,8 +160,8 @@ public sealed class PlaybackSourceMachineTests
     [TestMethod]
     public void NonProxyLoadFailureIsNotHandled()
     {
-        var host = new FakeHost();
-        var player = new FakePlayer();
+        var host = new FakeSourceHost();
+        var player = new FakeSourcePlayer();
         var machine = CreateMachine(host, player);
         machine.BeginOpen();
         machine.SetOpenedMedia(OriginalPath, "fp-failure", 12.0, 2160);
@@ -228,8 +174,8 @@ public sealed class PlaybackSourceMachineTests
     [TestMethod]
     public void ProxySelectionWithoutFfmpegReportsMissingTool()
     {
-        var host = new FakeHost();
-        var player = new FakePlayer();
+        var host = new FakeSourceHost();
+        var player = new FakeSourcePlayer();
         var machine = CreateMachine(host, player, ffmpegPath: "");
         machine.BeginOpen();
         machine.SetOpenedMedia(OriginalPath, "pstest-" + Guid.NewGuid().ToString("N"), 12.0, 2160);
@@ -247,8 +193,8 @@ public sealed class PlaybackSourceMachineTests
     [TestMethod]
     public void BeginOpenInvalidatesPreviousSequenceAndDurationBackfillOnlyOnce()
     {
-        var host = new FakeHost();
-        var machine = CreateMachine(host, new FakePlayer());
+        var host = new FakeSourceHost();
+        var machine = CreateMachine(host, new FakeSourcePlayer());
 
         int first = machine.BeginOpen();
         int second = machine.BeginOpen();

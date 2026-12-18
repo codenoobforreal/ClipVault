@@ -1,8 +1,10 @@
+using System.Globalization;
 using ClipVault.Library;
 
 namespace ClipVault.Tests;
 
 /// <summary>搜索条件：任意一项非空即视为有筛选，用于决定是否走空查询短路。</summary>
+[TestCategory("Unit")]
 [TestClass]
 public sealed class EntryQueryTests
 {
@@ -35,8 +37,8 @@ public sealed class EntryQueryTests
             case "actor": query.Actor = value; break;
             case "director": query.Director = value; break;
             case "category": query.Category = value; break;
-            case "minDuration": query.MinDuration = double.Parse(value, System.Globalization.CultureInfo.InvariantCulture); break;
-            case "maxDuration": query.MaxDuration = double.Parse(value, System.Globalization.CultureInfo.InvariantCulture); break;
+            case "minDuration": query.MinDuration = double.Parse(value, CultureInfo.InvariantCulture); break;
+            case "maxDuration": query.MaxDuration = double.Parse(value, CultureInfo.InvariantCulture); break;
             case "resolution": query.Resolution = value; break;
             case "videoCodec": query.VideoCodec = value; break;
             case "audioCodec": query.AudioCodec = value; break;

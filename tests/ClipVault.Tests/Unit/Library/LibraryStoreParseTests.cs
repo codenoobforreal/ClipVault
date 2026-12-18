@@ -3,6 +3,7 @@ using ClipVault.Library;
 namespace ClipVault.Tests;
 
 /// <summary>演员/导演/类别文本解析：多种分隔符、去空白、大小写不敏感去重。</summary>
+[TestCategory("Unit")]
 [TestClass]
 public sealed class LibraryStoreParseTests
 {

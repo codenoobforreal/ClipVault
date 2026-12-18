@@ -88,7 +88,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    | `--selftest-m4 <视频>` | M4 自测（剪辑台、关键帧吸附与校验、缩略图条缓存、片段增删、剪辑中 720p 代理预览、单段无损裁剪、参数一致无损合并、参数不一致拒绝合并并反馈差异、导出取消、剪辑规划导出前置校验、真实外部播放器进程、退出剪辑台、系统播放器自动兜底） |
    | `--selftest-m5 <视频>` | M5 压测自测（1000 条合成批量入库/去重、元数据与 FTS、搜索与分页、状态刷新、备份导出/重建导入、20 个真实小视频界面批量入库） |
    | `--selftest-m5-count <N>` | 调整 M5 压测合成条目数（默认 1000，允许 100–20000） |
-   | `--selftest-media <视频>` | 媒体进程 module 真实 adapter 集成冒烟（ffmpeg 进度解析/非零退出/取消杀进程树与临时输出清理；fake adapter、探测/关键帧/代理/缩略图/剪辑命令与播放源状态机已下沉到常跑单测 `MediaModuleTests`） |
+   | `--selftest-media <视频>` | 媒体进程 module 真实 adapter 集成冒烟（ffmpeg 进度解析/非零退出/取消杀进程树与临时输出清理；fake adapter、探测/关键帧/代理/缩略图/剪辑命令与播放源状态机已下沉到默认快速套件 `tests/ClipVault.Tests/Integration/Media/*` 与 `Integration/Playback/*`） |
    | `--selftest-eof <视频>` | 片尾状态与重播自测（片尾停在末帧并显示「重播 / 已播放完毕」、进度 12.00/12.00、片尾按空格重播、片尾点击播放按钮重播、mpv 日志无错误） |
    | `--start-edit` | 与启动视频参数一起使用：打开视频并自动进入剪辑台（GUI 截图用） |
    | `--selftest-proxy-height <高度>` | 指定自测的代理档位，取值为 480、720 或 1080，默认 720 |
@@ -164,7 +164,7 @@ ClipVault/
 | `src/ClipVault.Core/Verification/` | 无窗口流程自测与验证模块 |
 | `src/ClipVault.Core/ViewModels/` | 视图模型与工作台编排（无界面框架依赖） |
 | `scripts/` | 测试视频生成、绿色打包、取运行时、静态门禁与防复发规则脚本（均为 C# file-based app） |
-| `tests/ClipVault.Tests/` | MSTest 纯逻辑单测与无窗口流程验证（严格档与主工程一致） |
+| `tests/ClipVault.Tests/` | MSTest 4.5.2 分层测试：Unit（纯逻辑）+ Integration（本地库/文件/假 adapter）默认运行；EndToEnd（真实 ffmpeg/libmpv/testdata）用专用 settings 显式运行；细节见 `docs/test-architecture.md`（严格档与主工程一致） |
 | `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |
