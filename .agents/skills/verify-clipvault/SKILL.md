@@ -54,27 +54,13 @@ Troubleshooting: a dev selftest that fails across every scenario with a bare exi
 
 ## Drive
 
-Helper (C# file-based app, Win32 via P/Invoke; never sends synthetic input):
+Helper (C# file-based app, Win32 via P/Invoke; never sends synthetic input). Commands, flags and defaults: `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- --help`.
 
-```
-dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- <command> ...
-```
-
-| Command | What it does |
-|---|---|
-| `doctor [--target dev\|dist] [--root <dir>]` | read-only health check |
-| `selftest --video <clip> --name <label> [--target dev\|dist] [--root <dir>] [--proxy-height 480\|720\|1080] [--scenario default\|proxy-failure\|library\|m2\|m3\|m4\|m5\|media\|eof] [--benchmark-count N]` | runs the matching `--selftest*` entry with `--selftest-report <artifact>/report.json`; archives stdout, stderr, exit code, report, and the log lines appended during the run; exits 0 only if exit code is 0, the report passed, and the check count matches `EXPECTED_CHECKS`. `--scenario m5` defaults to 1000 synthetic entries; `--benchmark-count N` changes it (pagination offsets derive from N; use `--benchmark-count 10000` for the large-batch duplicate-ingest regression, plus 20 real small clips) |
-| `launch [--video <clip>] [--target dev\|dist] [--root <dir>]` | starts the GUI detached with an optional startup video; waits ready; records pid/hwnd/root in `.artifacts/verify-clipvault/state.json` |
-| `screenshot --out <png>` | PrintWindow (`PW_RENDERFULLCONTENT`, flag 2) capture of the recorded window; writes `<png>.log.txt` from the recorded root |
-| `status` | shows recorded PID, liveness, window title |
-| `stop` | terminates only the recorded PID (verifies its image name is `ClipVault.exe`), clears state |
-| `capture [--video <clip>] --out <png> [--settle <s>] [--target dev\|dist] [--root <dir>]` | one-shot: launch + ready + settle (default 2.5 s) + screenshot + stop; robust across tool calls |
-| `pack` | runs `dotnet run scripts/pack.cs` (rebuilds `dist/ClipVault/`), archives output to `.artifacts/verify-clipvault/pack/pack.log`; refuses while a launched instance is running. Only the .NET SDK is required — there is no bash resolution step any more |
-| `bench [--target dev\|dist] [--runs N] [--video <clip>] [--out <json>]` | cold-start + working-set benchmark: N runs per mode (library; plus video mode when `--video` is given), each run on a fresh isolated root under `.artifacts/verify-clipvault/roots/bench-*`, timing to the `library ready:` / `mpv initialized:` log marker then sampling working set/private bytes via `GetProcessMemoryInfo`; prints per-run rows and medians, writes JSON evidence to `.artifacts/verify-clipvault/bench/` |
-| `cleanup` | stops the recorded instance and removes scratch state; keeps all evidence |
-
+- `selftest --scenario m5` defaults to 1000 synthetic entries; `--benchmark-count 10000` covers the large-batch duplicate-ingest regression.
+- `capture` is one-shot launch+ready+screenshot+stop; `launch`/`screenshot`/`status`/`stop`/`cleanup` share `state.json`.
+- `pack` refuses while a launched instance is running; `bench` times cold start and working set on fresh isolated roots.
 - Per-feature handles, check names, commands and known unscripted/scripted limits: `features/README.md` and the matching `features/*.md` recipe.
-- Code-change verification runs `scripts/gate.cs` (`--fast` after changes, `--full` before merge/package) as documented in `AGENTS.md`.
+- Code-change gate: `scripts/gate.cs`（档位见 `AGENTS.md`）。
 
 ## Evidence
 

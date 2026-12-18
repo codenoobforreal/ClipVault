@@ -1,12 +1,12 @@
 # ClipVault verification map
 
-This directory is the maintained source for verifying the user-facing behavior of ClipVault (M0). Read this index before driving the app, then use the matching feature file as the recipe. ClipVault is a Windows desktop GUI app (WinUI 3 + Windows App SDK 2.7 + libmpv + FFmpeg CLI) with one window and no HTTP/CLI/service surface.
+This directory is the maintained source for verifying ClipVault's user-facing behavior (M0). Read this index before driving the app, then use the matching feature file as the recipe. The app has one GUI window and no HTTP/CLI/service surface.
 
 ## Baseline preconditions
 
 Start from `../SKILL.md` (Launch / Doctor): repository root, helper invocation, dev|dist target, isolated root, build, doctor gate, teardown, and ready/pass rules. Feature-specific preconditions:
 
-- Seed media: `testdata/clip_4k_h264.mp4` (3840×2160, 30 fps, H.264 High, 12.00 s, AAC) and `testdata/clip_4k_hevc10.mp4` (3840×2160, HEVC Main10, 8.00 s). Regenerate with `dotnet run scripts/make-testdata.cs` if missing; doctor validates their shape.
+- Seed media: `testdata/clip_4k_h264.mp4` and `testdata/clip_4k_hevc10.mp4`; regenerate with `dotnet run scripts/make-testdata.cs` if missing; doctor validates their shape.
 - `config.json` in the app root must have `"defaultQuality": "source"` (if the root is fresh, the app creates the defaults on launch).
 - An interactive, unlocked Windows desktop is required: selftest and GUI capture create a real window and libmpv child HWND. A headless/locked session is an environment failure, not a product failure.
 - Each run writes evidence to `.artifacts/verify-clipvault/` (git-ignored); proof artifacts survive cleanup. Isolated root dirs under `.artifacts/verify-clipvault/roots/` are scratch cache/log, not evidence.
