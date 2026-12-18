@@ -39,6 +39,7 @@ Last, keep a table in the agent instruction file that pairs each rule with what 
 ## 本仓库专有规则（ClipVault）
 
 - **证明行尾/编码类规则**：检查器不要用 `git diff` / `git status` 枚举待检文件——Git 会归一化 CRLF↔LF，只改行尾会显示无改动而假通过；要直接遍历约定路径读字节并报出行号。临时改坏用 `git checkout -- <file>` 恢复，不留探针文件。规则 20 的证明在 `main` 上临时改动（预期只报主工作树脏或分支不对）并立即还原，其他规则的证明在 linked worktree 的特性分支上做，避免两类失败混在一起。
+- **用改写前的旧提交证明规则**：证明对象被 amend/rebase 改写后，只要对象仍在对象库（`git cat-file -e <旧提交>` 可读），`dotnet run scripts/check-repeated-mistakes.cs -- --ref <旧提交>` 仍可用来证明新规则拦得住真实历史失误（即使它已不在任何分支上）；先在 linked worktree/当前树确认工作区 PASS，再用 `--ref <旧提交>` 确认报出预期错误。
 - **检查器自身是 live surface**：`scripts/**.cs` 属于 live surface，`scripts/check-repeated-mistakes.cs` 的注释、错误文案与规则描述若原样写出被禁模式会自命中（曾使工作树多报 3 行）。把被禁片段拆开写（如「git 的 worktree add」），或用字符串拼接构造匹配串；改完同时跑工作树（期望 PASS）与 `--ref <引入前提交>`（期望 FAIL）。
 - **运行时不变量的证明**：规则守护的是运行时行为（如 gate 不得改写已入库文件）时，不要只造合成坏文件；临时撤掉保护参数/隔离（如 `-p:NuGetLockFilePath=`）跑真实命令，确认新检查 FAIL 并列出被改写文件，收尾同时还原脚本与被改写的受跟踪文件（`git checkout -- <file>`），再确认 PASS。
 - **提交正文**：以中文为主，允许英文标识符、路径与代码片段；正文语言不可靠判定，不做检查。提交主题语言与 Conventional 前缀已由规则 5 强制，不在此重复。
