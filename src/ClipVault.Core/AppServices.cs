@@ -32,7 +32,7 @@ public static class AppServices
         Tools = MediaTools.Create(Config);
 
         Library = new LibraryStore(AppPaths.LibraryDbPath);
-        Keyframes = new KeyframeCache(AppPaths.LibraryDbPath);
+        Keyframes = new KeyframeCache(AppPaths.LibraryDbPath, Config.KeyframeCacheCapacity, Config.KeyframeCacheTtlDays);
         try
         {
             Library.Initialize();
@@ -46,6 +46,8 @@ public static class AppServices
             LibraryError = "媒体库数据库初始化失败：" + ex.Message;
             DiagLog.Write("library init failed: " + ex);
         }
+        // 启动时顺带清理超过保留天数的关键帧缓存
+        Keyframes.PruneExpired();
 
         DiagLog.Write($"startup: root={AppPaths.Root}; ffmpeg={Tools.FfmpegPath}; ffprobe={Tools.FfprobePath}; libmpv={Tools.LibmpvPath}; db={AppPaths.LibraryDbPath}");
     }

@@ -65,8 +65,10 @@ public sealed partial class MainWindow
 
             // ---------- 1. 进入剪辑台 ----------
             bool entered = await EnterEditModeAsync();
+            // 进入剪辑台后关键帧才开始渐进解析：等后台补齐（短测试片为毫秒级）
+            bool kfReady = entered && await WaitUntilAsync(() => _vm.KeyframesReady, 8000, 20);
             bool panelOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
-                           && _vm.EditButtonLabel == "退出剪辑";
+                           && _vm.EditButtonLabel == "退出剪辑" && kfReady;
             var kfs = _vm.Keyframes;
             bool kfOk = kfs.Count >= 6 && kfs[0] <= 0.01 && kfs.Any(k => Math.Abs(k - 2.0) < 0.01)
                         && kfs.Any(k => Math.Abs(k - 10.0) < 0.01);
@@ -78,7 +80,7 @@ public sealed partial class MainWindow
                               && Math.Abs(endVal - sourceDuration) < 0.002
                               && _vm.Segments.Count == 0 && Timeline.Segments != null && Timeline.Segments!.Count == 0;
             report.AddCheck("进入剪辑台：面板/关键帧列表/默认裁剪点", panelOk && kfOk && defaultsOk,
-                $"进入={entered}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；起点={_vm.EditStartText}，终点={_vm.EditEndText}，时长={sourceDuration:0.000}s；{_vm.EditSourceText}");
+                $"进入={entered}，关键帧就绪={kfReady}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；起点={_vm.EditStartText}，终点={_vm.EditEndText}，时长={sourceDuration:0.000}s；{_vm.EditSourceText}");
 
             // ---------- 2. 缩略图条预抽与缓存 ----------
             bool thumbLoaded = await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);

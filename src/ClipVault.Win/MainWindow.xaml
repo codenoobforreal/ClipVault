@@ -38,6 +38,9 @@
                     <TextBlock x:Name="ProxyStatusTextBlock" Foreground="{ThemeResource Status.Warning}"
                                VerticalAlignment="Center" Margin="8,0,0,0" MaxWidth="280" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
+                <Button x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Grid.Column="4" Content="设置" Padding="16,8"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" AllowFocusOnInteraction="False"
+                        ToolTipService.ToolTip="应用设置（关键帧解析、缓存、快进、工具路径）" Click="OnSettingsClick" />
                 <TextBlock x:Name="NoticeTextBlock" Grid.Column="5" Foreground="{ThemeResource Status.Danger}"
                            VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="430" TextAlignment="Right"
                            Visibility="Collapsed" />

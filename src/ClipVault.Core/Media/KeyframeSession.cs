@@ -1,19 +1,22 @@
 namespace ClipVault.Media;
 
 /// <summary>
-/// 单个视频的关键帧渐进加载会话：
-///  - 优先轨：按播放头/跳转位置探测 ±<see cref="WindowRadiusSeconds"/> 窗口（正常优先级，秒回，供时间轴刻度与拖拽预览参考）；
-///  - 后台轨：打开后即以 Low 优先级、单线程顺序扫全片（只读 packet 标志、不解码），逐条补齐并按节流发布；
-///  - 缓存：打开先查 <see cref="KeyframeCache"/>，全量完成后写回；半成品只留在内存，进程退出不保留；
+/// 单个视频的关键帧渐进加载会话（仅在剪辑台内创建并运行，退出剪辑即释放取消）：
+///  - 优先轨：按播放头/跳转位置探测 ±<see cref="WindowRadiusSeconds"/> 窗口（正常优先级，供时间轴刻度与拖拽预览参考）；
+///  - 后台轨：以 BelowNormal 优先级、可配置线程数顺序扫全片（只读 packet 标志、不解码），逐条补齐并按节流发布；
+///  - 兜底：packet 路径全片无关键帧或首关键帧明显偏晚时改用解码路径重扫；窗口遇到 N/A/负时间戳时改用解码路径重探；
+///  - 缓存：打开先查 <see cref="KeyframeCache"/>，全量完成后写回；半成品只留在内存，退出或换片即丢弃；
 ///  - 进入剪辑台：<see cref="EnsureCompleteAsync"/> 等后台轨补齐，保证裁剪点校验基于全量列表。
 /// <see cref="Changed"/> 可能来自后台线程，界面侧需自行切回 UI 线程。
 /// </summary>
 public sealed class KeyframeSession : IDisposable
 {
-    /// <summary>优先窗口的半径（秒）：播放头前后各取这么多。</summary>
+    /// <summary>优先窗口的默认半径（秒）：播放头前后各取这么多。</summary>
     public const double WindowRadiusSeconds = 15;
     /// <summary>窗口探测比目标窗口多读的时长（秒），抵消 ffprobe seek 落在前一个关键帧造成的起点偏移。</summary>
     public const double WindowProbeExtraSeconds = 10;
+    /// <summary>全片首个关键帧晚于该秒数时，判定 packet 结果可疑并触发解码路径兜底重扫。</summary>
+    public const double FirstKeyframeLateSeconds = 1.0;
     private const int PublishEveryCount = 200;
     private const int PublishIntervalMs = 250;
 
@@ -22,6 +25,8 @@ public sealed class KeyframeSession : IDisposable
     private readonly KeyframeCache? _cache;
     private readonly IMediaProcess _process;
     private readonly IMediaStreamProcess _streamProcess;
+    private readonly double _windowRadiusSeconds;
+    private readonly int _threads;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly object _gate = new();
     private readonly SortedSet<double> _times = new();
@@ -47,13 +52,19 @@ public sealed class KeyframeSession : IDisposable
         string filePath,
         KeyframeCache? cache = null,
         IMediaProcess? process = null,
-        IMediaStreamProcess? streamProcess = null)
+        IMediaStreamProcess? streamProcess = null,
+        double windowRadiusSeconds = WindowRadiusSeconds,
+        int threads = 1)
     {
         _ffprobePath = ffprobePath ?? "";
         _filePath = string.IsNullOrWhiteSpace(filePath) ? "" : Path.GetFullPath(filePath);
         _cache = cache;
         _process = process ?? SystemMediaProcess.Instance;
         _streamProcess = streamProcess ?? SystemMediaProcess.Instance;
+        _windowRadiusSeconds = double.IsNaN(windowRadiusSeconds) || double.IsInfinity(windowRadiusSeconds)
+            ? WindowRadiusSeconds
+            : Math.Clamp(windowRadiusSeconds, 1, 120);
+        _threads = Math.Clamp(threads, 1, 8);
     }
 
     public bool IsComplete
@@ -88,7 +99,7 @@ public sealed class KeyframeSession : IDisposable
     }
 
     /// <summary>
-    /// 请求优先解析 center 附近 ±<see cref="WindowRadiusSeconds"/> 的窗口。
+    /// 请求优先解析 center 附近 ±窗口半径的窗口。
     /// 已覆盖区间或后台扫描已越过时不重复探测；新的不相邻请求会取消上一个窗口探针。
     /// </summary>
     public void RequestWindow(double centerSeconds)
@@ -102,10 +113,10 @@ public sealed class KeyframeSession : IDisposable
         {
             if (_disposed || !_started || _complete || _done) return;
             if (string.IsNullOrEmpty(_ffprobePath) || !File.Exists(_ffprobePath) || !File.Exists(_filePath)) return;
-            start = Math.Max(0, centerSeconds - WindowRadiusSeconds);
-            end = centerSeconds + WindowRadiusSeconds;
+            start = Math.Max(0, centerSeconds - _windowRadiusSeconds);
+            end = centerSeconds + _windowRadiusSeconds;
             if (IsCoveredLocked(start, end)) return;
-            if (!double.IsNaN(_windowCenter) && Math.Abs(_windowCenter - centerSeconds) < WindowRadiusSeconds * 0.5) return;
+            if (!double.IsNaN(_windowCenter) && Math.Abs(_windowCenter - centerSeconds) < _windowRadiusSeconds * 0.5) return;
             try
             {
                 _windowCts?.Cancel();
@@ -205,12 +216,21 @@ public sealed class KeyframeSession : IDisposable
                 return Snapshot();
             }
 
-            var args = KeyframeService.BuildFullScanArgs(_filePath);
-            var res = await _streamProcess
-                .RunStreamAsync(_ffprobePath, args, OnScanLine, MediaProcessPriority.BelowNormal, ct)
-                .ConfigureAwait(false);
-            bool ok = res.ExitCode == 0;
+            bool ok = await RunFullStreamScanAsync(KeyframeService.BuildFullScanArgs(_filePath, _threads), ct).ConfigureAwait(false);
             var snapshot = Snapshot();
+            bool suspicious = !ok || snapshot.Count == 0 || snapshot[0] > FirstKeyframeLateSeconds;
+            if (suspicious)
+            {
+                // 兜底：容器索引缺失或片头时间戳异常时，用解码路径（best_effort 时间戳）重扫
+                lock (_gate)
+                {
+                    _times.Clear();
+                    _scanFrontier = 0;
+                    _publishedCount = 0;
+                }
+                ok = await RunFullStreamScanAsync(KeyframeService.BuildDecodeScanArgs(_filePath, _threads), ct).ConfigureAwait(false);
+                snapshot = Snapshot();
+            }
             if (ok && identity is { } saveId && snapshot.Count > 0)
             {
                 _cache?.Put(_filePath, saveId.Size, saveId.MtimeTicks, snapshot);
@@ -228,6 +248,14 @@ public sealed class KeyframeSession : IDisposable
             FinishBackground(success: false);
             return Snapshot();
         }
+    }
+
+    private async Task<bool> RunFullStreamScanAsync(IReadOnlyList<string> args, CancellationToken ct)
+    {
+        var res = await _streamProcess
+            .RunStreamAsync(_ffprobePath, args, OnScanLine, MediaProcessPriority.BelowNormal, ct)
+            .ConfigureAwait(false);
+        return res.ExitCode == 0;
     }
 
     private void OnScanLine(string line)
@@ -289,17 +317,36 @@ public sealed class KeyframeSession : IDisposable
         try
         {
             double length = (end - start) + WindowProbeExtraSeconds;
-            var args = KeyframeService.BuildWindowArgs(_filePath, start, length);
+            var args = KeyframeService.BuildWindowArgs(_filePath, start, length, _threads);
             var res = await _process.RunAsync(_ffprobePath, args, ct: cts.Token).ConfigureAwait(false);
             cts.Token.ThrowIfCancellationRequested();
             if (res.ExitCode != 0) return;
+            var found = new List<double>();
+            bool suspicious = false;
+            foreach (var raw in res.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (KeyframeService.TryParsePacketLine(raw) is double t)
+                {
+                    found.Add(t);
+                }
+                else if (KeyframeService.IsKeyframeLineWithInvalidTime(raw))
+                {
+                    suspicious = true;
+                }
+            }
+            if (suspicious)
+            {
+                // 窗口内关键帧的 packet 时间戳为 N/A 或负值：改用解码路径重探同一窗口
+                var decodeArgs = KeyframeService.BuildDecodeWindowArgs(_filePath, start, length, _threads);
+                var decodeRes = await _process.RunAsync(_ffprobePath, decodeArgs, ct: cts.Token).ConfigureAwait(false);
+                cts.Token.ThrowIfCancellationRequested();
+                if (decodeRes.ExitCode != 0) return;
+                found = KeyframeService.Parse(decodeRes.Stdout).ToList();
+            }
             lock (_gate)
             {
                 if (_disposed) return;
-                foreach (var raw in res.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (KeyframeService.TryParsePacketLine(raw) is double t) _times.Add(t);
-                }
+                foreach (double t in found) _times.Add(t);
                 _covered.Add((start, end));
                 MergeCoveredLocked();
             }

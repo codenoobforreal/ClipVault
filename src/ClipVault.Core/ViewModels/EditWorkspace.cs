@@ -75,6 +75,13 @@ public sealed class EditWorkspace
         _vm.ReportEditFeedback("用「起点/终点 = 播放头」吸附关键帧，再点击「添加片段」；多段按顺序裁剪并合并。");
     }
 
+    /// <summary>渐进补齐过程中刷新规划使用的关键帧列表（补齐完成前界面按钮禁用，避免基于部分列表校验）。</summary>
+    public void SetKeyframes(IReadOnlyList<double> keyframes)
+    {
+        if (!_editing) return;
+        _plan.SetKeyframes(keyframes);
+    }
+
     /// <summary>结束剪辑会话：取消导出、清空片段并恢复播放器时间轴状态。</summary>
     public void EndSession()
     {

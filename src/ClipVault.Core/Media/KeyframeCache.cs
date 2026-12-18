@@ -1,39 +1,120 @@
 using System.Globalization;
 using System.Text;
+using ClipVault.Config;
 using Microsoft.Data.Sqlite;
 
 namespace ClipVault.Media;
 
 /// <summary>
 /// 关键帧全量列表的 SQLite 缓存：与媒体库共用 data/library.db，独立表 keyframe_cache。
-/// 键 = 完整路径；文件大小或修改时间不符即失效重算；只保存全量非空结果；容量上限内按最近使用淘汰。
-/// 缓存读写失败不抛异常，调用方按未命中处理。
+/// 键 = 完整路径；文件大小或修改时间不符即失效重算；只保存全量非空结果。
+/// 淘汰规则：超出容量上限（按最近使用 LRU）或超过保留天数（按最近使用时间滚动过期），任一超限即删除。
+/// 容量与保留天数来自应用设置，可通过 <see cref="ApplySettings"/> 热更新。缓存读写失败不抛异常，按未命中处理。
 /// </summary>
 public sealed class KeyframeCache
 {
     public const int DefaultCapacity = 200;
+    public const int DefaultTtlDays = 7;
+    private const long MillisecondsPerDay = 86_400_000L;
+
+    private readonly Func<DateTimeOffset> _clock;
+    private int _capacity;
+    private int _ttlDays;
 
     public string DbPath { get; }
-    public int Capacity { get; }
+    public int Capacity => _capacity;
+    public int TtlDays => _ttlDays;
 
-    public KeyframeCache(string dbPath, int capacity = DefaultCapacity)
+    public KeyframeCache(
+        string dbPath,
+        int capacity = DefaultCapacity,
+        int ttlDays = DefaultTtlDays,
+        Func<DateTimeOffset>? clock = null)
     {
         DbPath = Path.GetFullPath(dbPath);
-        Capacity = capacity > 0 ? capacity : DefaultCapacity;
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _capacity = Math.Clamp(capacity, AppConfig.MinKeyframeCacheCapacity, AppConfig.MaxKeyframeCacheCapacity);
+        _ttlDays = Math.Clamp(ttlDays, AppConfig.MinKeyframeCacheTtlDays, AppConfig.MaxKeyframeCacheTtlDays);
     }
 
-    /// <summary>命中且文件身份（大小 + 修改时间）一致时返回缓存列表并刷新最近使用；否则返回 false。</summary>
+    /// <summary>应用新的容量与保留天数（收敛到合法范围），并立即清理过期与超量条目。</summary>
+    public void ApplySettings(int capacity, int ttlDays)
+    {
+        _capacity = Math.Clamp(capacity, AppConfig.MinKeyframeCacheCapacity, AppConfig.MaxKeyframeCacheCapacity);
+        _ttlDays = Math.Clamp(ttlDays, AppConfig.MinKeyframeCacheTtlDays, AppConfig.MaxKeyframeCacheTtlDays);
+        try
+        {
+            using var conn = Open();
+            EnsureSchema(conn);
+            Prune(conn, NowMs());
+        }
+        catch
+        {
+            // 缓存不可用不影响设置保存
+        }
+    }
+
+    /// <summary>清理已超过保留天数的条目（应用启动或设置保存时调用）；读写在每次访问时也会顺带清理。</summary>
+    public void PruneExpired()
+    {
+        try
+        {
+            using var conn = Open();
+            EnsureSchema(conn);
+            Prune(conn, NowMs());
+        }
+        catch
+        {
+            // 忽略清理失败
+        }
+    }
+
+    /// <summary>当前缓存条目数（设置界面展示用）；不可用返回 0。</summary>
+    public int Count()
+    {
+        try
+        {
+            using var conn = Open();
+            EnsureSchema(conn);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM keyframe_cache";
+            return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>清空全部关键帧缓存（设置界面的“清理缓存”按钮）。</summary>
+    public void Clear()
+    {
+        try
+        {
+            using var conn = Open();
+            EnsureSchema(conn);
+            Exec(conn, "DELETE FROM keyframe_cache;");
+        }
+        catch
+        {
+            // 忽略清理失败
+        }
+    }
+
+    /// <summary>命中且未过期、文件身份（大小 + 修改时间）一致时返回缓存列表并刷新最近使用；否则返回 false。</summary>
     public bool TryGet(string filePath, long fileSize, long mtimeUtcTicks, out IReadOnlyList<double> keyframes)
     {
         keyframes = Array.Empty<double>();
         if (string.IsNullOrWhiteSpace(filePath)) return false;
         string key = Path.GetFullPath(filePath);
+        long now = NowMs();
         try
         {
             using var conn = Open();
             EnsureSchema(conn);
-            long size = 0;
-            long mtime = 0;
+            Prune(conn, now);
+            long size;
+            long mtime;
             string text;
             using (var cmd = conn.CreateCommand())
             {
@@ -47,12 +128,12 @@ public sealed class KeyframeCache
             }
             if (size != fileSize || mtime != mtimeUtcTicks)
             {
-                Delete(key);
+                Delete(conn, key);
                 return false;
             }
             var parsed = Deserialize(text);
             if (parsed.Count == 0) return false;
-            Touch(key);
+            Touch(conn, key, now);
             keyframes = parsed;
             return true;
         }
@@ -63,23 +144,32 @@ public sealed class KeyframeCache
         }
     }
 
-    /// <summary>写入全量关键帧列表（空列表不入缓存），并淘汰超出容量的最久未用条目。</summary>
+    /// <summary>写入全量关键帧列表（空列表不入缓存），并淘汰过期与超出容量的最久未用条目。</summary>
     public void Put(string filePath, long fileSize, long mtimeUtcTicks, IReadOnlyList<double> keyframes)
     {
         if (string.IsNullOrWhiteSpace(filePath) || keyframes.Count == 0) return;
         string key = Path.GetFullPath(filePath);
         string text = Serialize(keyframes);
+        long now = NowMs();
         try
         {
             using var conn = Open();
             EnsureSchema(conn);
             using var tx = conn.BeginTransaction();
+            long maxAccess;
+            using (var maxCmd = conn.CreateCommand())
+            {
+                maxCmd.Transaction = tx;
+                maxCmd.CommandText = "SELECT COALESCE(MAX(last_access), 0) FROM keyframe_cache";
+                maxAccess = Convert.ToInt64(maxCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+            long access = Math.Max(now, maxAccess + 1);
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = tx;
                 cmd.CommandText = """
                     INSERT INTO keyframe_cache(path, file_size, mtime_ticks, keyframes, last_access)
-                    VALUES($p, $size, $mtime, $data, (SELECT COALESCE(MAX(last_access), 0) + 1 FROM keyframe_cache))
+                    VALUES($p, $size, $mtime, $data, $access)
                     ON CONFLICT(path) DO UPDATE SET
                         file_size=excluded.file_size,
                         mtime_ticks=excluded.mtime_ticks,
@@ -90,19 +180,10 @@ public sealed class KeyframeCache
                 cmd.Parameters.AddWithValue("$size", fileSize);
                 cmd.Parameters.AddWithValue("$mtime", mtimeUtcTicks);
                 cmd.Parameters.AddWithValue("$data", text);
+                cmd.Parameters.AddWithValue("$access", access);
                 cmd.ExecuteNonQuery();
             }
-            using (var prune = conn.CreateCommand())
-            {
-                prune.Transaction = tx;
-                prune.CommandText = """
-                    DELETE FROM keyframe_cache WHERE path NOT IN (
-                        SELECT path FROM keyframe_cache ORDER BY last_access DESC LIMIT $cap
-                    );
-                    """;
-                prune.Parameters.AddWithValue("$cap", Capacity);
-                prune.ExecuteNonQuery();
-            }
+            PruneInTransaction(conn, tx, now);
             tx.Commit();
         }
         catch
@@ -137,6 +218,33 @@ public sealed class KeyframeCache
         return result;
     }
 
+    private long NowMs() => _clock().ToUnixTimeMilliseconds();
+
+    private long ExpireCutoffMs(long nowMs) => nowMs - _ttlDays * MillisecondsPerDay;
+
+    private void Prune(SqliteConnection conn, long nowMs)
+    {
+        using var tx = conn.BeginTransaction();
+        PruneInTransaction(conn, tx, nowMs);
+        tx.Commit();
+    }
+
+    private void PruneInTransaction(SqliteConnection conn, SqliteTransaction tx, long nowMs)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            DELETE FROM keyframe_cache
+            WHERE last_access < $cutoff
+               OR path NOT IN (
+                   SELECT path FROM keyframe_cache ORDER BY last_access DESC LIMIT $cap
+               );
+            """;
+        cmd.Parameters.AddWithValue("$cutoff", ExpireCutoffMs(nowMs));
+        cmd.Parameters.AddWithValue("$cap", _capacity);
+        cmd.ExecuteNonQuery();
+    }
+
     private SqliteConnection Open()
     {
         string? dir = Path.GetDirectoryName(DbPath);
@@ -166,22 +274,21 @@ public sealed class KeyframeCache
             """);
     }
 
-    private void Touch(string key)
+    private static void Touch(SqliteConnection conn, string key, long nowMs)
     {
-        using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             UPDATE keyframe_cache
-            SET last_access = (SELECT COALESCE(MAX(last_access), 0) + 1 FROM keyframe_cache)
+            SET last_access = MAX($now, (SELECT COALESCE(MAX(last_access), 0) + 1 FROM keyframe_cache))
             WHERE path = $p;
             """;
+        cmd.Parameters.AddWithValue("$now", nowMs);
         cmd.Parameters.AddWithValue("$p", key);
         cmd.ExecuteNonQuery();
     }
 
-    private void Delete(string key)
+    private static void Delete(SqliteConnection conn, string key)
     {
-        using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM keyframe_cache WHERE path=$p";
         cmd.Parameters.AddWithValue("$p", key);

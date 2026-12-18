@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using ClipVault.Config;
 using ClipVault.Library;
 using ClipVault.Media;
 using ClipVault.Playback;
@@ -94,8 +95,8 @@ public sealed partial class MainWindow : Window, IDisposable
             Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, OnCtrlShiftE);
         AddAccelerator(Windows.System.VirtualKey.E, Windows.System.VirtualKeyModifiers.Control, OnCtrlE);
         AddPlayerAccelerator(Windows.System.VirtualKey.Space, TogglePlayPause);
-        AddPlayerAccelerator(Windows.System.VirtualKey.Left, () => HandleRelativeSeek(-5));
-        AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => HandleRelativeSeek(5));
+        AddPlayerAccelerator(Windows.System.VirtualKey.Left, () => HandleRelativeSeek(-AppServices.Config.SeekStepSeconds));
+        AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => HandleRelativeSeek(AppServices.Config.SeekStepSeconds));
         Root.PreviewKeyDown += OnRootPreviewKeyDown;
 
         Root.Loaded += OnRootLoaded;
@@ -373,6 +374,7 @@ public sealed partial class MainWindow : Window, IDisposable
                 }
                 break;
             case nameof(MainViewModel.IsEditing):
+            case nameof(MainViewModel.KeyframesReady):
             case nameof(MainViewModel.EditSourceText):
             case nameof(MainViewModel.EditKeyframeText):
             case nameof(MainViewModel.EditStartText):
@@ -733,7 +735,6 @@ public sealed partial class MainWindow : Window, IDisposable
 
         _source.LoadOriginal();
         FocusPlayerSurface();
-        StartKeyframeSession(path, seq);
     }
 
     /// <summary>
@@ -752,36 +753,57 @@ public sealed partial class MainWindow : Window, IDisposable
         }
     }
 
-    /// <summary>
-    /// 启动当前文件的渐进式关键帧加载会话：先查缓存，未命中则后台低优先级补齐 + 播放头附近窗口优先。
-    /// 旧会话（上一个文件）在这里释放并取消其扫描/探针。
-    /// </summary>
-    private void StartKeyframeSession(string path, int seq)
+    /// <summary>打开设置窗口；保存后写回 config.json 并热更新缓存参数（工具路径与默认画质下次启动生效）。</summary>
+    private async void OnSettingsClick(object sender, RoutedEventArgs e)
     {
-        _keyframeSession?.Dispose();
-        _keyframeSession = null;
-        if (_tools.FfprobePath.Length == 0)
+        _ = sender;
+        _ = e;
+        if (_mainHwnd == IntPtr.Zero)
         {
             return;
         }
-        var session = new KeyframeSession(_tools.FfprobePath, path, AppServices.Keyframes);
-        _keyframeSession = session;
-        bool completedLogged = false;
-        session.Changed += list => _dispatcher.TryEnqueue(() =>
+        try
         {
-            if (_closing || !ReferenceEquals(_keyframeSession, session) || !_source.IsCurrentOpen(seq))
+            var updated = await SettingsDialog.ShowAsync(
+                _mainHwnd,
+                AppServices.Config,
+                AppServices.Keyframes.Count(),
+                () =>
+                {
+                    AppServices.Keyframes.Clear();
+                    return AppServices.Keyframes.Count();
+                });
+            if (updated is not null)
             {
-                return;
+                ApplySettings(updated);
             }
-            _vm.Keyframes = list;
-            if (!completedLogged && session.IsComplete)
-            {
-                completedLogged = true;
-                DiagLog.Write($"keyframes complete: count={list.Count}; path={path}");
-            }
-        });
-        session.Start();
-        session.RequestWindow(_player?.Position ?? 0);
+        }
+        catch (Exception ex)
+        {
+            _vm.ReportStatus("打开设置失败：" + ex.Message);
+            DiagLog.Write("settings dialog failed: " + ex);
+        }
+    }
+
+    private void ApplySettings(AppConfig updated)
+    {
+        var cfg = AppServices.Config;
+        cfg.FfmpegPath = updated.FfmpegPath;
+        cfg.FfprobePath = updated.FfprobePath;
+        cfg.LibmpvPath = updated.LibmpvPath;
+        cfg.DefaultQuality = updated.DefaultQuality;
+        cfg.KeyframeWindowSeconds = updated.KeyframeWindowSeconds;
+        cfg.KeyframeThreads = updated.KeyframeThreads;
+        cfg.KeyframeCacheCapacity = updated.KeyframeCacheCapacity;
+        cfg.KeyframeCacheTtlDays = updated.KeyframeCacheTtlDays;
+        cfg.SeekStepSeconds = updated.SeekStepSeconds;
+        cfg.Normalize();
+        bool saved = cfg.TrySave(AppPaths.ConfigPath);
+        AppServices.Keyframes.ApplySettings(cfg.KeyframeCacheCapacity, cfg.KeyframeCacheTtlDays);
+        _vm.ReportStatus(saved
+            ? "设置已保存（关键帧/缓存/快进步长立即生效；默认画质与工具路径下次启动生效）"
+            : "设置已应用，但写入 config.json 失败（只读介质？）");
+        DiagLog.Write($"settings saved={saved}: window={cfg.KeyframeWindowSeconds}s threads={cfg.KeyframeThreads} cache={cfg.KeyframeCacheCapacity}/{cfg.KeyframeCacheTtlDays}d seek={cfg.SeekStepSeconds}s quality={cfg.DefaultQuality}");
     }
 
     /// <summary>播放头移动/跳转时请求解析其附近窗口；已覆盖或已完成时内部直接忽略。</summary>
@@ -1246,8 +1268,7 @@ public sealed partial class MainWindow : Window, IDisposable
         _ = args;
         _closing = true;
         _source.CancelProxyJob();
-        _keyframeSession?.Dispose();
-        _keyframeSession = null;
+        StopKeyframeSession();
         try
         {
             ExitEditMode();

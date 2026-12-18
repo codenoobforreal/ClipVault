@@ -17,6 +17,7 @@ public sealed partial class MainWindow
     private CancellationTokenSource? _thumbCts;
     private int _editGeneration;
     private bool _syncingEdit;
+    private bool _thumbReady;
 
     /// <summary>最近一次剪辑导出结果。</summary>
     public MergeResult? LastMergeResult => _edit.LastMergeResult;
@@ -73,7 +74,7 @@ public sealed partial class MainWindow
 
     private void OnCtrlShiftE()
     {
-        if (PlayerRoot.Visibility == Visibility.Visible && _vm.IsEditing && !_vm.IsExporting)
+        if (PlayerRoot.Visibility == Visibility.Visible && _vm.IsEditing && _vm.KeyframesReady && !_vm.IsExporting)
         {
             Observe(_edit.ExportWithPickerAsync(), "export");
         }
@@ -145,17 +146,17 @@ public sealed partial class MainWindow
         OpenCurrentInSystemPlayer();
     }
 
-    /// <summary>进入剪辑台（当前已加载原片）：准备关键帧与剪辑规划、显示面板并加载缩略图条。</summary>
-    public async Task<bool> EnterEditModeAsync()
+    /// <summary>进入剪辑台（当前已加载原片）：显示面板、启动关键帧渐进解析（仅剪辑台内运行）并加载缩略图条。</summary>
+    public Task<bool> EnterEditModeAsync()
     {
         if (_closing)
         {
-            return false;
+            return Task.FromResult(false);
         }
         if (_player is not { IsInitialized: true } || _source.OriginalPath == null || !_vm.HasFile)
         {
             _vm.ReportStatus("请先打开视频再进入剪辑台");
-            return false;
+            return Task.FromResult(false);
         }
         ShowPlayerView();
         _editGeneration++;
@@ -163,59 +164,111 @@ public sealed partial class MainWindow
         EditPanel.Visibility = Visibility.Visible;
         Timeline.Height = 68;
         _vm.EditSourceText = $"{Path.GetFileName(_source.OriginalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
+        _vm.KeyframesReady = false;
+        _vm.Keyframes = Array.Empty<double>();
+        _thumbReady = false;
 
-        // 关键帧：打开后渐进加载；裁剪点校验依赖全量列表，未补齐时等待后台扫描完成并提示
-        IReadOnlyList<double> kfs = _vm.Keyframes;
-        KeyframeSession? session = _keyframeSession;
-        bool sessionMatches = session is not null && PathEquals(session.FilePath, _source.OriginalPath);
-        if (sessionMatches && session!.IsComplete && session.Count > 0)
+        // 关键帧只在进入剪辑台后才开始解析：播放态不解析；退出剪辑即停止
+        StopKeyframeSession();
+        string path = _source.OriginalPath;
+        KeyframeSession? session = null;
+        if (_tools.FfprobePath.Length > 0)
         {
-            kfs = session.Snapshot();
+            var cfg = AppServices.Config;
+            session = new KeyframeSession(
+                _tools.FfprobePath,
+                path,
+                AppServices.Keyframes,
+                windowRadiusSeconds: cfg.KeyframeWindowSeconds,
+                threads: cfg.KeyframeThreads);
+            _keyframeSession = session;
+            session.Changed += list => _dispatcher.TryEnqueue(() => OnEditKeyframesChanged(session, list, gen));
+            session.Start();
+            session.RequestWindow(_player?.Position ?? 0);
         }
-        if ((!sessionMatches || !session!.IsComplete) && _tools.FfprobePath.Length > 0)
+        IReadOnlyList<double> kfs = session?.Snapshot() ?? Array.Empty<double>();
+        _vm.Keyframes = kfs;
+        _edit.BeginSession(path, _source.Duration, kfs);
+        if (session is null)
         {
-            try
-            {
-                if (sessionMatches)
-                {
-                    _vm.EditKeyframeText = $"关键帧 {session!.Count} 个，补齐中…";
-                    kfs = await session.EnsureCompleteAsync();
-                }
-                else
-                {
-                    _vm.EditKeyframeText = "关键帧加载中…";
-                    kfs = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, _source.OriginalPath);
-                }
-                if (_closing || gen != _editGeneration)
-                {
-                    return false;
-                }
-                _vm.Keyframes = kfs;
-            }
-            catch (Exception ex)
-            {
-                DiagLog.Write("edit keyframes failed: " + ex.Message);
-            }
+            // 无 ffprobe：直接进入就绪（空列表），由校验给出提示
+            _vm.KeyframesReady = true;
         }
-
-        _edit.BeginSession(_source.OriginalPath, _source.Duration, kfs);
-        _vm.EditKeyframeText = kfs.Count > 0
-            ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s · 缩略图条加载中…"
-            : "未获取到关键帧列表（检查 ffprobe），无法校验裁剪点";
+        else if (session.IsComplete)
+        {
+            _vm.KeyframesReady = true;
+            _edit.SetKeyframes(kfs);
+        }
+        UpdateEditKeyframeText();
 
         Observe(LoadThumbnailStripAsync(), "thumbnail strip");
         RepositionChild();
-        DiagLog.Write($"edit enter: path={_source.OriginalPath} duration={_source.Duration:0.000} keyframes={kfs.Count}");
-        return true;
+        DiagLog.Write($"edit enter: path={path} duration={_source.Duration:0.000} keyframes={kfs.Count} complete={session?.IsComplete}");
+        return Task.FromResult(true);
     }
 
-    /// <summary>退出剪辑台：取消导出 / 缩略图任务，隐藏面板并恢复普通播放时间轴。</summary>
+    /// <summary>后台关键帧补齐/窗口探测的增量结果（已切回 UI 线程）：刷新列表、规划与按钮可用态。</summary>
+    private void OnEditKeyframesChanged(KeyframeSession session, IReadOnlyList<double> list, int gen)
+    {
+        if (_closing || gen != _editGeneration || !_edit.IsEditing || !ReferenceEquals(_keyframeSession, session))
+        {
+            return;
+        }
+        _vm.Keyframes = list;
+        _edit.SetKeyframes(list);
+        bool complete = session.IsComplete;
+        if (complete && !_vm.KeyframesReady)
+        {
+            DiagLog.Write($"edit keyframes complete: count={list.Count}; path={session.FilePath}");
+        }
+        _vm.KeyframesReady = complete;
+        UpdateEditKeyframeText();
+    }
+
+    /// <summary>停止并释放当前关键帧会话（取消后台扫描与窗口探针）；退出剪辑、换片、关闭窗口时调用。</summary>
+    private void StopKeyframeSession()
+    {
+        _keyframeSession?.Dispose();
+        _keyframeSession = null;
+    }
+
+    /// <summary>刷新剪辑台关键帧状态文案：补齐中 / 全量摘要 / 未获取 + 缩略图条状态。</summary>
+    private void UpdateEditKeyframeText()
+    {
+        if (!_edit.IsEditing)
+        {
+            return;
+        }
+        var kfs = _vm.Keyframes;
+        string kfPart;
+        if (!_vm.KeyframesReady)
+        {
+            kfPart = $"关键帧 {kfs.Count} 个，补齐中…";
+        }
+        else if (kfs.Count > 0)
+        {
+            kfPart = $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s";
+        }
+        else
+        {
+            kfPart = "未获取到关键帧列表（检查 ffprobe），无法校验裁剪点";
+        }
+        string thumbPart = _thumbReady
+            ? $" · 缩略图条 {ThumbnailService.StripFrames} 帧"
+            : " · 缩略图条加载中…";
+        _vm.EditKeyframeText = kfPart + thumbPart;
+    }
+
+    /// <summary>退出剪辑台：停止关键帧解析并取消导出 / 缩略图任务，隐藏面板并恢复普通播放时间轴。</summary>
     public void ExitEditMode()
     {
         if (!_edit.IsEditing)
         {
             return;
         }
+        StopKeyframeSession();
+        _vm.KeyframesReady = false;
+        _thumbReady = false;
         try
         {
             _thumbCts?.Cancel();
@@ -295,10 +348,8 @@ public sealed partial class MainWindow
             {
                 return;
             }
-            var kfs = _vm.Keyframes;
-            _vm.EditKeyframeText = kfs.Count > 0
-                ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s · 缩略图条 10 帧"
-                : $"关键帧 0 个 · 时长 {_source.Duration:0.000}s · 缩略图条 10 帧";
+            _thumbReady = true;
+            UpdateEditKeyframeText();
             DiagLog.Write($"edit thumbnails ready: {stripPath} ({new FileInfo(stripPath).Length} bytes)");
         }
         catch (OperationCanceledException)
@@ -411,10 +462,14 @@ public sealed partial class MainWindow
             }
         }
         bool hasSegments = _vm.HasSegments;
+        bool kfReady = _vm.KeyframesReady;
+        SetStartButton.IsEnabled = kfReady;
+        SetEndButton.IsEnabled = kfReady;
+        AddSegmentButton.IsEnabled = kfReady;
         RemoveSegmentButton.IsEnabled = hasSegments;
         ClearSegmentsButton.IsEnabled = hasSegments;
         bool exporting = _vm.IsExporting;
-        ExportButton.IsEnabled = !exporting;
+        ExportButton.IsEnabled = !exporting && kfReady;
         CancelExportButton.IsEnabled = exporting;
         ExportProgressBar.Value = _vm.ExportProgress;
         ExportProgressBar.Visibility = Vis(exporting);

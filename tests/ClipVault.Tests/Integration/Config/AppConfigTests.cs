@@ -81,4 +81,86 @@ public sealed class AppConfigTests
             TestPaths.TryDeleteDirectory(dir);
         }
     }
+
+    [TestMethod]
+    public void DefaultsCoverKeyframeCacheAndSeekSettings()
+    {
+        var cfg = new AppConfig();
+        Assert.AreEqual(15, cfg.KeyframeWindowSeconds);
+        Assert.AreEqual(1, cfg.KeyframeThreads);
+        Assert.AreEqual(200, cfg.KeyframeCacheCapacity);
+        Assert.AreEqual(7, cfg.KeyframeCacheTtlDays);
+        Assert.AreEqual(5, cfg.SeekStepSeconds);
+    }
+
+    [TestMethod]
+    public void NormalizeClampsOutOfRangeValuesAndInvalidQuality()
+    {
+        string dir = TestPaths.NewDirectory("cfgnorm");
+        string path = Path.Combine(dir, "config.json");
+        try
+        {
+            File.WriteAllText(path,
+                "{\"defaultQuality\":\"4k\",\"ffmpegPath\":\"  C:/tools/ffmpeg.exe  \",\"libmpvPath\":\"   \"," +
+                "\"keyframeWindowSeconds\":999,\"keyframeThreads\":0,\"keyframeCacheCapacity\":-5," +
+                "\"keyframeCacheTtlDays\":500,\"seekStepSeconds\":0}");
+            var cfg = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual("source", cfg.DefaultQuality);
+            Assert.AreEqual("C:/tools/ffmpeg.exe", cfg.FfmpegPath);
+            Assert.IsNull(cfg.LibmpvPath);
+            Assert.AreEqual(AppConfig.MaxKeyframeWindowSeconds, cfg.KeyframeWindowSeconds);
+            Assert.AreEqual(AppConfig.MinKeyframeThreads, cfg.KeyframeThreads);
+            Assert.AreEqual(AppConfig.MinKeyframeCacheCapacity, cfg.KeyframeCacheCapacity);
+            Assert.AreEqual(AppConfig.MaxKeyframeCacheTtlDays, cfg.KeyframeCacheTtlDays);
+            Assert.AreEqual(AppConfig.MinSeekStepSeconds, cfg.SeekStepSeconds);
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
+
+    [TestMethod]
+    public void TrySaveRoundTripsNewSettingsInCamelCase()
+    {
+        string dir = TestPaths.NewDirectory("cfgsave");
+        string path = Path.Combine(dir, "config.json");
+        try
+        {
+            var cfg = new AppConfig
+            {
+                DefaultQuality = "720p",
+                FfprobePath = "C:/tools/ffprobe.exe",
+                KeyframeWindowSeconds = 30,
+                KeyframeThreads = 3,
+                KeyframeCacheCapacity = 50,
+                KeyframeCacheTtlDays = 14,
+                SeekStepSeconds = 10,
+            };
+            Assert.IsTrue(cfg.TrySave(path));
+            string json = File.ReadAllText(path);
+            StringAssert.Contains(json, "\"keyframeWindowSeconds\": 30");
+            StringAssert.Contains(json, "\"keyframeCacheTtlDays\": 14");
+            StringAssert.Contains(json, "\"seekStepSeconds\": 10");
+            var loaded = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual("720p", loaded.DefaultQuality);
+            Assert.AreEqual("C:/tools/ffprobe.exe", loaded.FfprobePath);
+            Assert.AreEqual(30, loaded.KeyframeWindowSeconds);
+            Assert.AreEqual(3, loaded.KeyframeThreads);
+            Assert.AreEqual(50, loaded.KeyframeCacheCapacity);
+            Assert.AreEqual(14, loaded.KeyframeCacheTtlDays);
+            Assert.AreEqual(10, loaded.SeekStepSeconds);
+            // 保存前越界字段被收敛
+            cfg.KeyframeCacheTtlDays = 0;
+            cfg.KeyframeThreads = 99;
+            Assert.IsTrue(cfg.TrySave(path));
+            var again = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual(AppConfig.MinKeyframeCacheTtlDays, again.KeyframeCacheTtlDays);
+            Assert.AreEqual(AppConfig.MaxKeyframeThreads, again.KeyframeThreads);
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
 }

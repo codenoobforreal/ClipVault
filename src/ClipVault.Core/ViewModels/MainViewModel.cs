@@ -24,6 +24,7 @@ public sealed class MainViewModel : ObservableObject
 
     // ---- 剪辑台（M4） ----
     private bool _isEditing;
+    private bool _keyframesReady;
     private string _editButtonLabel = "剪辑";
     private string _editStartText = "0.000";
     private string _editEndText = "";
@@ -184,6 +185,13 @@ public sealed class MainViewModel : ObservableObject
         set => Set(ref _isEditing, value);
     }
 
+    /// <summary>剪辑台关键帧列表是否已补齐到全量（补齐前禁用吸附/添加片段/导出）。</summary>
+    public bool KeyframesReady
+    {
+        get => _keyframesReady;
+        set => Set(ref _keyframesReady, value);
+    }
+
     public string EditButtonLabel
     {
         get => _editButtonLabel;
@@ -311,6 +319,7 @@ public sealed class MainViewModel : ObservableObject
         DurationSeconds = durationSeconds > 0 ? durationSeconds : 0;
         ApplyPlaybackState(IsPaused, false, 0);
         Keyframes = Array.Empty<double>();
+        KeyframesReady = false;
         PlaybackBadge = "";
         MediaInfoText = "";
         ProxyStatusText = "";

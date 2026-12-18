@@ -83,4 +83,44 @@ public sealed class KeyframeCacheTests
             TestPaths.TryDeleteDirectory(dir);
         }
     }
+
+    [TestMethod]
+    public void CacheExpiresEntriesByTtlWithSlidingLastAccess()
+    {
+        string dir = TestPaths.NewDirectory("kfttl");
+        try
+        {
+            var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var cache = new KeyframeCache(Path.Combine(dir, "kf.db"), capacity: 10, ttlDays: 7, clock: () => now);
+            string a = Path.Combine(dir, "a.mp4");
+            string b = Path.Combine(dir, "b.mp4");
+            double[] kfs = [0, 2, 4];
+            cache.Put(a, 1, 1, kfs);
+            cache.Put(b, 1, 1, kfs);
+            Assert.AreEqual(2, cache.Count());
+
+            now = now.AddDays(6);
+            Assert.IsTrue(cache.TryGet(a, 1, 1, out _), "6 天内有效，并刷新 a 的最近使用");
+            now = now.AddDays(2); // 第 8 天：b 从第 0 天起未再用 → 过 7 天保留期
+            Assert.IsFalse(cache.TryGet(b, 1, 1, out _), "超过保留天数且未再使用的 b 应过期");
+            Assert.IsTrue(cache.TryGet(a, 1, 1, out _), "第 6 天刷新过的 a 滑动保留期内仍有效");
+            Assert.AreEqual(1, cache.Count());
+
+            cache.ApplySettings(10, 1); // 保留期改为 1 天：a 的最近使用为第 8 天，仍在 1 天内
+            Assert.AreEqual(1, cache.Count());
+            now = now.AddDays(2);
+            Assert.IsFalse(cache.TryGet(a, 1, 1, out _), "缩短后的保留期立即生效");
+            Assert.AreEqual(0, cache.Count());
+
+            cache.Put(a, 1, 1, kfs);
+            cache.ApplySettings(10, 1);
+            cache.Clear();
+            Assert.AreEqual(0, cache.Count());
+            Assert.IsFalse(cache.TryGet(a, 1, 1, out _));
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
 }

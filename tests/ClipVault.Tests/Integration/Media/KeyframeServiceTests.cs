@@ -71,6 +71,30 @@ public sealed class KeyframeServiceTests
         Assert.IsTrue(args.Contains("-read_intervals"));
         Assert.IsTrue(args.Contains("4.5%+40"));
         Assert.IsTrue(args.Contains(KeyframeService.PacketFields));
+        Assert.IsTrue(args.Contains("-threads"));
+        Assert.AreEqual("1", args[args.ToList().IndexOf("-threads") + 1]);
         Assert.AreEqual("C:/v.mp4", args[^1]);
+
+        var custom = KeyframeService.BuildFullScanArgs("C:/v.mp4", 3);
+        Assert.IsTrue(custom.Contains("-threads"));
+        Assert.AreEqual("3", custom[custom.ToList().IndexOf("-threads") + 1]);
+
+        var decode = KeyframeService.BuildDecodeScanArgs("C:/v.mp4", 2);
+        Assert.IsTrue(decode.Contains("-skip_frame"));
+        Assert.IsTrue(decode.Contains("nokey"));
+        Assert.IsTrue(decode.Contains("frame=pts_time"));
+        Assert.AreEqual("2", decode[decode.ToList().IndexOf("-threads") + 1]);
+
+        var decodeWindow = KeyframeService.BuildDecodeWindowArgs("C:/v.mp4", 4.5, 40, 4);
+        Assert.IsTrue(decodeWindow.Contains("-read_intervals"));
+        Assert.IsTrue(decodeWindow.Contains("4.5%+40"));
+        Assert.IsTrue(decodeWindow.Contains("-skip_frame"));
+        Assert.IsTrue(decodeWindow.Contains("nokey"));
+        Assert.AreEqual("4", decodeWindow[decodeWindow.ToList().IndexOf("-threads") + 1]);
+
+        Assert.IsTrue(KeyframeService.IsKeyframeLineWithInvalidTime("N/A,K__"));
+        Assert.IsTrue(KeyframeService.IsKeyframeLineWithInvalidTime("-0.040000,K__"));
+        Assert.IsFalse(KeyframeService.IsKeyframeLineWithInvalidTime("0.000000,K__"));
+        Assert.IsFalse(KeyframeService.IsKeyframeLineWithInvalidTime("1.000000,___"));
     }
 }

@@ -200,4 +200,184 @@ public sealed class KeyframeSessionTests
             TestPaths.TryDeleteDirectory(dir);
         }
     }
+
+    [TestMethod]
+    public async Task WindowProbeFallsBackToDecodeProbeOnInvalidTimestamps()
+    {
+        string dir = TestPaths.NewDirectory("kfsession-winfb");
+        try
+        {
+            string ffprobe = TestPaths.NewFile(dir, "ffprobe.exe");
+            string video = TestPaths.NewFile(dir, "video.mp4");
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int handlerCalls = 0;
+            var fake = new FakeMediaProcess
+            {
+                StreamHandler = async (_, onLine, _) =>
+                {
+                    onLine(Packet(0));
+                    await release.Task.ConfigureAwait(false);
+                    onLine(Packet(2));
+                    return Ok();
+                },
+                Handler = (call, _, _) =>
+                {
+                    int n = Interlocked.Increment(ref handlerCalls);
+                    bool packetPath = call.Args.Contains(KeyframeService.PacketFields);
+                    if (packetPath)
+                    {
+                        return Task.FromResult(Ok("N/A,K__\n-0.040000,K__\n"));
+                    }
+                    return Task.FromResult(Ok("4.000000\n6.000000\n"));
+                },
+            };
+            using var session = new KeyframeSession(ffprobe, video, null, fake, fake, threads: 3);
+            session.Start();
+            session.RequestWindow(5.0);
+
+            bool landed = await WaitUntilAsync(() =>
+            {
+                var s = session.Snapshot();
+                return s.Contains(4.0) && s.Contains(6.0);
+            });
+            Assert.IsTrue(landed, "packet 时间戳异常时应改用解码探针并合入结果");
+            Assert.AreEqual(2, handlerCalls, "应先 packet 探针，再解码兜底探针");
+            Assert.IsTrue(fake.Calls.Count == 2);
+            var decodeArgs = fake.Calls[1].Args;
+            Assert.IsTrue(decodeArgs.Contains("-skip_frame"));
+            Assert.IsTrue(decodeArgs.Contains("nokey"));
+            Assert.IsTrue(decodeArgs.Contains("-read_intervals"));
+            Assert.IsTrue(decodeArgs.Contains("0%+30"));
+            Assert.AreEqual("3", decodeArgs[decodeArgs.ToList().IndexOf("-threads") + 1]);
+
+            release.SetResult(true);
+            var full = await session.EnsureCompleteAsync();
+            Assert.IsTrue(session.IsComplete);
+            Assert.IsTrue(full.Contains(0.0) && full.Contains(2.0) && full.Contains(4.0) && full.Contains(6.0));
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
+
+    [TestMethod]
+    public async Task FullScanFallsBackToDecodeWhenEmptyOrFirstKeyframeLate()
+    {
+        string dir = TestPaths.NewDirectory("kfsession-fullfb");
+        try
+        {
+            string ffprobe = TestPaths.NewFile(dir, "ffprobe.exe");
+            var cache = new KeyframeCache(Path.Combine(dir, "library.db"));
+
+            // 情形 A：packet 路径首个关键帧明显偏晚（5s）→ 解码路径重扫出 0/2/4
+            string videoA = TestPaths.NewFile(dir, "late.mp4");
+            var fakeA = new FakeMediaProcess
+            {
+                StreamHandler = (call, onLine, _) =>
+                {
+                    if (call.Args.Contains(KeyframeService.PacketFields))
+                    {
+                        onLine(Packet(5));
+                    }
+                    else
+                    {
+                        onLine("0.000000");
+                        onLine("2.000000");
+                        onLine("4.000000");
+                    }
+                    return Task.FromResult(Ok());
+                },
+            };
+            using (var sA = new KeyframeSession(ffprobe, videoA, cache, fakeA, fakeA))
+            {
+                sA.Start();
+                var full = await sA.EnsureCompleteAsync();
+                Assert.IsTrue(sA.IsComplete);
+                Assert.AreEqual(2, fakeA.StreamCalls.Count, "偏晚的首关键帧应触发解码兜底重扫");
+                Assert.IsTrue(fakeA.StreamCalls[0].Args.Contains(KeyframeService.PacketFields));
+                Assert.IsTrue(fakeA.StreamCalls[1].Args.Contains("-skip_frame"));
+                Assert.IsTrue(fakeA.StreamCalls[1].Args.Contains("nokey"));
+                Assert.AreEqual(3, full.Count);
+                Assert.AreEqual(0.0, full[0], 1e-6);
+                Assert.AreEqual(4.0, full[2], 1e-6);
+            }
+            var fiA = new FileInfo(videoA);
+            Assert.IsTrue(cache.TryGet(videoA, fiA.Length, fiA.LastWriteTimeUtc.Ticks, out var cachedA));
+            Assert.AreEqual(3, cachedA.Count);
+
+            // 情形 B：packet 路径失败（退出码非 0）→ 解码路径兜底成功并缓存
+            string videoB = TestPaths.NewFile(dir, "failed.mp4");
+            var fakeB = new FakeMediaProcess
+            {
+                StreamHandler = (call, onLine, _) =>
+                {
+                    if (call.Args.Contains(KeyframeService.PacketFields))
+                    {
+                        return Task.FromResult(new MediaProcessResult { ToolName = "ffprobe", ExitCode = 1, Stderr = "index broken" });
+                    }
+                    onLine("0.000000");
+                    onLine("2.500000");
+                    return Task.FromResult(Ok());
+                },
+            };
+            using (var sB = new KeyframeSession(ffprobe, videoB, cache, fakeB, fakeB))
+            {
+                sB.Start();
+                var full = await sB.EnsureCompleteAsync();
+                Assert.IsTrue(sB.IsComplete);
+                Assert.AreEqual(2, fakeB.StreamCalls.Count);
+                Assert.AreEqual(2, full.Count);
+                Assert.AreEqual(2.5, full[1], 1e-6);
+            }
+            var fiB = new FileInfo(videoB);
+            Assert.IsTrue(cache.TryGet(videoB, fiB.Length, fiB.LastWriteTimeUtc.Ticks, out var cachedB));
+            Assert.AreEqual(2, cachedB.Count);
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
+
+    [TestMethod]
+    public async Task CustomWindowRadiusAndThreadsAreAppliedToProbes()
+    {
+        string dir = TestPaths.NewDirectory("kfsession-params");
+        try
+        {
+            string ffprobe = TestPaths.NewFile(dir, "ffprobe.exe");
+            string video = TestPaths.NewFile(dir, "video.mp4");
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fake = new FakeMediaProcess
+            {
+                StreamHandler = async (_, onLine, _) =>
+                {
+                    onLine(Packet(0));
+                    await release.Task.ConfigureAwait(false);
+                    return Ok();
+                },
+                Handler = (_, _, _) => Task.FromResult(Ok(Packet(40) + "\n")),
+            };
+            using var session = new KeyframeSession(ffprobe, video, null, fake, fake, windowRadiusSeconds: 30, threads: 3);
+            session.Start();
+            session.RequestWindow(40.0);
+
+            Assert.IsTrue(await WaitUntilAsync(() => fake.Calls.Count == 1), "应发起窗口探针");
+            var args = fake.Calls[0].Args;
+            Assert.IsTrue(args.Contains("-read_intervals"));
+            Assert.IsTrue(args.Contains("10%+70"), "center 40 半径 30 → 起点 10、时长 60+10=70");
+            Assert.AreEqual("3", args[args.ToList().IndexOf("-threads") + 1]);
+            Assert.IsTrue(await WaitUntilAsync(() => session.Snapshot().Contains(40.0)));
+            Assert.AreEqual("3", fake.StreamCalls[0].Args[fake.StreamCalls[0].Args.ToList().IndexOf("-threads") + 1]);
+
+            release.SetResult(true);
+            await session.EnsureCompleteAsync();
+            Assert.IsTrue(session.IsComplete);
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
 }
