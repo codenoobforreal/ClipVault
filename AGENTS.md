@@ -16,7 +16,7 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 - 快速单元测试（默认：Unit + Integration，零外部依赖/零跳过）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`
 - 真实媒体集成（EndToEnd：ffmpeg/libmpv/testdata，显式运行）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug --settings tests/ClipVault.Tests/ClipVault.Tests.e2e.runsettings`
 - 测试片：`dotnet run scripts/make-testdata.cs`
-- 工作树：`dotnet run scripts/worktree-add.cs -- <分支名>`；已有工作树补链：`dotnet run scripts/link-assets.cs`
+- 工作树：`dotnet run scripts/worktree-add.cs -- <分支名>`；已有工作树补链：`dotnet run scripts/link-assets.cs`；合并后清理（需操作者批准）：`dotnet run scripts/worktree-remove.cs -- <分支名>`（仅删已合并进 `main` 的工作树与分支，并解除 `runtime` 符号链接）
 - 验证助手：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`（场景与取证见 `.agents/skills/verify-clipvault/SKILL.md`）。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（`.githooks/pre-commit` 自动跑）。
 - 打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`；用户 zip：`dotnet run scripts/pack-zip.cs`（先打 tag；`--verify` 跑 dist 自测）。
