@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI;
 
 namespace ClipVault.Win.Controls;
@@ -18,23 +19,24 @@ namespace ClipVault.Win.Controls;
 ///  - 剪辑模式：ThumbnailStrip 缩略图条 + Segments 片段区间叠加 + 播放头贯穿缩略图条
 /// 所有色值来自 Theme/Tokens.xaml，与 XAML 共用同一套 token。
 /// </summary>
-public sealed partial class TimelineCanvas : Grid
+public sealed partial class TimelineCanvas : UserControl
 {
     private const double PadX = 12;
     private const int PreviewIntervalMs = 70;
 
     private readonly CanvasControl _canvas;
-    private readonly Color _trackColor;
-    private readonly Color _hoverTrackColor;
-    private readonly Color _progressColor;
-    private readonly Color _keyframeColor;
-    private readonly Color _knobColor;
-    private readonly Color _knobRingColor;
-    private readonly Color _segmentFillColor;
-    private readonly Color _segmentOutlineColor;
-    private readonly Color _stripBackColor;
-    private readonly Color _stripKeyframeColor;
-    private readonly Color _playheadColor;
+    private Color _trackColor;
+    private Color _hoverTrackColor;
+    private Color _progressColor;
+    private Color _keyframeColor;
+    private Color _knobColor;
+    private Color _knobRingColor;
+    private Color _segmentFillColor;
+    private Color _segmentOutlineColor;
+    private Color _stripBackColor;
+    private Color _stripKeyframeColor;
+    private Color _playheadColor;
+    private float _cornerRadius = 4f;
 
     private double _duration;
     private double _position;
@@ -51,7 +53,34 @@ public sealed partial class TimelineCanvas : Grid
 
     public TimelineCanvas()
     {
-        var tokens = new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Tokens.xaml") };
+        // 透明背景保证空白区域也能命中指针事件（子画布可能不参与命中测试）
+        Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
+        _canvas = new CanvasControl
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+        _canvas.Draw += OnDraw;
+        Content = _canvas;
+        IsTabStop = true;
+        UseSystemFocusVisuals = true;
+
+        PointerEntered += OnPointerEntered;
+        PointerExited += OnPointerExited;
+        PointerPressed += OnPointerPressed;
+        PointerMoved += OnPointerMoved;
+        PointerReleased += OnPointerReleased;
+        PointerCanceled += OnPointerCanceled;
+        PointerCaptureLost += OnPointerCaptureLost;
+        KeyDown += OnKeyDown;
+        ActualThemeChanged += (_, _) => LoadPalette();
+        LoadPalette();
+    }
+
+    /// <summary>从应用资源解析调色板与圆角；主题变化时重新读取并重绘。</summary>
+    private void LoadPalette()
+    {
+        ResourceDictionary tokens = ResolveTokenDictionary();
         _trackColor = ColorOf(tokens, "TrackBrush");
         _hoverTrackColor = ColorOf(tokens, "Track.Hover");
         _progressColor = ColorOf(tokens, "AccentBrush");
@@ -63,24 +92,30 @@ public sealed partial class TimelineCanvas : Grid
         _stripBackColor = ColorOf(tokens, "Bg.Deep");
         _stripKeyframeColor = ColorOf(tokens, "Timeline.StripKeyframe");
         _playheadColor = ColorOf(tokens, "Timeline.Playhead");
-
-        // 透明背景保证空白区域也能命中指针事件（子画布可能不参与命中测试）
-        Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
-        _canvas = new CanvasControl
+        _cornerRadius = 4f;
+        if (tokens.TryGetValue("ControlCornerRadius", out object? corner) && corner is CornerRadius cr && cr.TopLeft > 0)
         {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-        };
-        _canvas.Draw += OnDraw;
-        Children.Add(_canvas);
+            _cornerRadius = (float)cr.TopLeft;
+        }
+        Invalidate();
+    }
 
-        PointerEntered += OnPointerEntered;
-        PointerExited += OnPointerExited;
-        PointerPressed += OnPointerPressed;
-        PointerMoved += OnPointerMoved;
-        PointerReleased += OnPointerReleased;
-        PointerCanceled += OnPointerCanceled;
-        PointerCaptureLost += OnPointerCaptureLost;
+    /// <summary>优先复用应用级资源（随主题资源更新）；应用资源尚未就绪时回退解析独立字典。</summary>
+    private static ResourceDictionary ResolveTokenDictionary()
+    {
+        try
+        {
+            ResourceDictionary? app = Application.Current?.Resources;
+            if (app is not null && app.TryGetValue("TrackBrush", out object? probe) && probe is SolidColorBrush)
+            {
+                return app;
+            }
+        }
+        catch
+        {
+            // 应用资源尚未就绪时走独立字典回退
+        }
+        return new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Tokens.xaml") };
     }
 
     public double Duration
@@ -182,7 +217,7 @@ public sealed partial class TimelineCanvas : Grid
 
     private static Color ColorOf(ResourceDictionary tokens, string key)
     {
-        if (tokens[key] is SolidColorBrush brush)
+        if (tokens.TryGetValue(key, out object? value) && value is SolidColorBrush brush)
         {
             Color c = brush.Color;
             byte a = (byte)Math.Round(c.A * brush.Opacity);
@@ -239,7 +274,7 @@ public sealed partial class TimelineCanvas : Grid
         if (strip != null && hasStrip)
         {
             // 缩略图条背景 + 图像（按比例铺满宽度，垂直居中裁剪）
-            ds.FillRoundedRectangle(stripX, stripY, stripW, stripH, 4f, 4f, _stripBackColor);
+            ds.FillRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _stripBackColor);
             using (ds.CreateLayer(1f, stripRect))
             {
                 double iw = strip.Size.Width;
@@ -250,7 +285,7 @@ public sealed partial class TimelineCanvas : Grid
                     new Rect(stripX, drawTop, stripW, Math.Max(stripH, imgH)),
                     new Rect(0, 0, iw, ih));
             }
-            ds.DrawRoundedRectangle(stripX, stripY, stripW, stripH, 4f, 4f, _trackColor, 1f);
+            ds.DrawRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _trackColor, 1f);
 
             // 片段区间叠加到缩略图条
             var segs = _segments;
@@ -263,8 +298,8 @@ public sealed partial class TimelineCanvas : Grid
                     float x2 = (float)SecondsToX(seg.End);
                     float sw = x2 - x1;
                     if (sw < 1f) continue;
-                    ds.FillRoundedRectangle(x1, stripY, sw, stripH, 2f, 2f, _segmentFillColor);
-                    ds.DrawRoundedRectangle(x1, stripY, sw, stripH, 2f, 2f, _segmentOutlineColor, 1.4f);
+                    ds.FillRoundedRectangle(x1, stripY, sw, stripH, _cornerRadius, _cornerRadius, _segmentFillColor);
+                    ds.DrawRoundedRectangle(x1, stripY, sw, stripH, _cornerRadius, _cornerRadius, _segmentOutlineColor, 1.4f);
                 }
             }
 
@@ -282,7 +317,8 @@ public sealed partial class TimelineCanvas : Grid
             }
         }
 
-        ds.FillRoundedRectangle(trackX, cy - trackH / 2, trackW, trackH, 3f, 3f,
+        float trackRadius = trackH / 2;
+        ds.FillRoundedRectangle(trackX, cy - trackH / 2, trackW, trackH, trackRadius, trackRadius,
             _hover || _dragging ? _hoverTrackColor : _trackColor);
 
         if (d <= 0) return;
@@ -297,8 +333,8 @@ public sealed partial class TimelineCanvas : Grid
                 float x2 = (float)SecondsToX(seg.End);
                 float sw = x2 - x1;
                 if (sw < 1f) continue;
-                ds.FillRoundedRectangle(x1, cy - 9f, sw, 18f, 2f, 2f, _segmentFillColor);
-                ds.DrawRoundedRectangle(x1, cy - 9f, sw, 18f, 2f, 2f, _segmentOutlineColor, 1.4f);
+                ds.FillRoundedRectangle(x1, cy - 9f, sw, 18f, _cornerRadius, _cornerRadius, _segmentFillColor);
+                ds.DrawRoundedRectangle(x1, cy - 9f, sw, 18f, _cornerRadius, _cornerRadius, _segmentOutlineColor, 1.4f);
             }
         }
 
@@ -322,7 +358,7 @@ public sealed partial class TimelineCanvas : Grid
         float fillW = px - trackX;
         if (fillW > 0.5f)
         {
-            ds.FillRoundedRectangle(trackX, cy - trackH / 2, fillW, trackH, 3f, 3f, _progressColor);
+            ds.FillRoundedRectangle(trackX, cy - trackH / 2, fillW, trackH, trackRadius, trackRadius, _progressColor);
         }
 
         if (hasStrip)
@@ -332,6 +368,27 @@ public sealed partial class TimelineCanvas : Grid
 
         ds.FillCircle(px, cy, 9f, _knobRingColor);
         ds.FillCircle(px, cy, 6f, _knobColor);
+    }
+
+    /// <summary>键盘操作：←/→ 步进 1 秒精确跳转（与点击落点同一 ScrubCompleted 通道），Home/End 跳到片头/片尾。</summary>
+    private void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        _ = sender;
+        if (_duration <= 0) return;
+        double current = _dragging ? _dragSeconds : Math.Clamp(_position, 0, _duration);
+        double target;
+        switch (e.Key)
+        {
+            case VirtualKey.Left: target = Math.Max(0, current - 1); break;
+            case VirtualKey.Right: target = Math.Min(_duration, current + 1); break;
+            case VirtualKey.Home: target = 0; break;
+            case VirtualKey.End: target = _duration; break;
+            default: return;
+        }
+        _dragSeconds = target;
+        ScrubCompleted?.Invoke(target);
+        Invalidate();
+        e.Handled = true;
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs e)

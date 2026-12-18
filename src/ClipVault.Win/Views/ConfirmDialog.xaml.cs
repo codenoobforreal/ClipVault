@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using ClipVault.Win.Native;
 
 namespace ClipVault.Win.Views;
 
@@ -44,9 +45,42 @@ public sealed partial class ConfirmDialog : Window
         dlg.MessageText.Text = message;
         dlg.ConfirmButton.Content = confirmText;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        dlg.Closed += (_, _) => tcs.TrySetResult(dlg._confirmed);
+        bool ownerDisabled = false;
+        dlg.Closed += (_, _) =>
+        {
+            if (ownerDisabled)
+            {
+                Win32.EnableWindow(ownerHwnd, true);
+                ownerDisabled = false;
+            }
+            tcs.TrySetResult(dlg._confirmed);
+        };
         DialogUtil.PositionOverOwner(dlg, ownerHwnd, 460, 240);
-        dlg.Activate();
+        try
+        {
+            // 模态化宿主：对话框打开期间禁止宿主交互，避免并发触发第二个确认框
+            Win32.EnableWindow(ownerHwnd, false);
+            ownerDisabled = true;
+            dlg.Activate();
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("confirm dialog failed: " + ex.Message);
+            if (ownerDisabled)
+            {
+                Win32.EnableWindow(ownerHwnd, true);
+                ownerDisabled = false;
+            }
+            try
+            {
+                dlg.Close();
+            }
+            catch
+            {
+                // 激活前窗口尚未建立时忽略
+            }
+            tcs.TrySetResult(false);
+        }
         try
         {
             OpenedHook?.Invoke(dlg);

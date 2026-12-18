@@ -3,16 +3,16 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="新建条目">
-    <Grid Background="{StaticResource Bg.Panel}" Padding="22,18">
+    <Grid Background="{ThemeResource Bg.Panel}" Padding="24,20">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="Enter" Invoked="OnEnterKey" />
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeKey" />
         </Grid.KeyboardAccelerators>
         <StackPanel Spacing="12">
-            <TextBlock Text="不依赖原片建立条目" FontSize="16" FontWeight="SemiBold"
-                       Foreground="{StaticResource Text.Primary}" />
+            <TextBlock Text="不依赖原片建立条目" Style="{StaticResource SubtitleTextBlockStyle}"
+                       Foreground="{ThemeResource Text.Primary}" />
             <TextBlock Text="标题可留空：留空时写入「未知视频001」形式的占位标题，编号全库唯一且删除后不回收。"
-                       Foreground="{StaticResource Text.Muted}" TextWrapping="Wrap" />
+                       Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" />
 
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -20,19 +20,19 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="编号" FontSize="12" Foreground="{StaticResource Text.Tertiary}" Margin="0,0,0,2" />
-                    <TextBox x:Name="CodeBox" Height="30" PlaceholderText="业务标识，可留空" />
+                    <TextBlock Text="编号" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="CodeBox" AutomationProperties.AutomationId="CodeBox" Height="30" PlaceholderText="业务标识，可留空" />
                 </StackPanel>
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="标题（可留空）" FontSize="12" Foreground="{StaticResource Text.Tertiary}"
-                               Margin="0,0,0,2" />
-                    <TextBox x:Name="TitleBox" Height="30" PlaceholderText="不知道标题就留空" />
+                    <TextBlock Text="标题（可留空）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
+                               Margin="0,0,0,4" />
+                    <TextBox x:Name="TitleBox" AutomationProperties.AutomationId="TitleBox" Height="30" PlaceholderText="不知道标题就留空" />
                 </StackPanel>
             </Grid>
 
-            <TextBlock Text="演员（逗号、顿号或分号分隔）" FontSize="12" Foreground="{StaticResource Text.Tertiary}"
-                       Margin="0,8,0,2" />
-            <TextBox x:Name="ActorsBox" Height="30" PlaceholderText="演员" />
+            <TextBlock Text="演员（逗号、顿号或分号分隔）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
+                       Margin="0,8,0,4" />
+            <TextBox x:Name="ActorsBox" AutomationProperties.AutomationId="ActorsBox" Height="30" PlaceholderText="演员" />
 
             <Grid ColumnSpacing="12" Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
@@ -40,18 +40,18 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="导演" FontSize="12" Foreground="{StaticResource Text.Tertiary}" Margin="0,0,0,2" />
-                    <TextBox x:Name="DirectorsBox" Height="30" PlaceholderText="导演" />
+                    <TextBlock Text="导演" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="DirectorsBox" AutomationProperties.AutomationId="DirectorsBox" Height="30" PlaceholderText="导演" />
                 </StackPanel>
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="类别" FontSize="12" Foreground="{StaticResource Text.Tertiary}" Margin="0,0,0,2" />
-                    <TextBox x:Name="CategoriesBox" Height="30" PlaceholderText="类别" />
+                    <TextBlock Text="类别" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="CategoriesBox" AutomationProperties.AutomationId="CategoriesBox" Height="30" PlaceholderText="类别" />
                 </StackPanel>
             </Grid>
 
-            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" Margin="0,10,0,0">
-                <Button x:Name="CreateButton" Content="创建条目" Padding="16,7" Click="OnCreateClick" />
-                <Button x:Name="CancelButton" Content="取消" Padding="14,7" Click="OnCancelClick" />
+            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,12,0,0">
+                <Button x:Name="CreateButton" AutomationProperties.AutomationId="CreateButton" Content="创建条目" Padding="16,8" Click="OnCreateClick" />
+                <Button x:Name="CancelButton" AutomationProperties.AutomationId="CancelButton" Content="取消" Padding="16,8" Click="OnCancelClick" />
             </StackPanel>
         </StackPanel>
     </Grid>

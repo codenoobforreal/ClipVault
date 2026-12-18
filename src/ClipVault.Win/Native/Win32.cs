@@ -126,6 +126,9 @@ internal static class Win32
     public static extern bool SetForegroundWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
+    public static extern bool EnableWindow(IntPtr hwnd, bool enable);
+
+    [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hwnd, int cmdShow);
 
     [DllImport("user32.dll")]

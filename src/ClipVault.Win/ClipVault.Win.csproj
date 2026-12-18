@@ -30,6 +30,10 @@
 
   <ItemGroup>
     <!-- slim 包：只引 WinUI，不引完整 Microsoft.WindowsAppSDK 元包（避免带入 onnxruntime/DirectML 等 AI 组件） -->
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.8.0">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
     <!-- 仅 Phase 1 验证截图取证使用；正式界面不依赖 -->
     <PackageReference Include="System.Drawing.Common" Version="9.0.0" />

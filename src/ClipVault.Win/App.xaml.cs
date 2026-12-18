@@ -12,6 +12,7 @@ public sealed partial class App : Application
     {
         InitializeComponent();
         RequestedTheme = ApplicationTheme.Dark;
+        UnhandledException += (_, e) => ClipVault.DiagLog.Write("unhandled: " + e.Message + " | " + e.Exception);
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

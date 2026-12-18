@@ -25,6 +25,11 @@ public sealed partial class MainWindow : Window, IDisposable
         ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".vob", ".3gp",
     ];
 
+    /// <summary>仅接受视频扩展名的本地文件（拖放 / 打开 / 系统播放器兜底共用白名单）。</summary>
+    internal static bool IsVideoPath(string? path)
+        => !string.IsNullOrWhiteSpace(path)
+           && VideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
     private readonly MainViewModel _vm = new();
     private readonly MediaTools _tools;
     private readonly LibraryIntake _intake;
@@ -58,7 +63,11 @@ public sealed partial class MainWindow : Window, IDisposable
         ParseCommandLine(Program.RawArgs);
         try
         {
-            AppWindow.Resize(new Windows.Graphics.SizeInt32(1200, 760));
+            // AppWindow.Resize 使用物理像素：按主窗口 DPI 缩放，避免高 DPI 下窗口偏小
+            double scale = Win32.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+            if (scale <= 0) scale = 1.0;
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(
+                (int)Math.Round(1200 * scale), (int)Math.Round(760 * scale)));
         }
         catch
         {
@@ -68,11 +77,12 @@ public sealed partial class MainWindow : Window, IDisposable
         _vm.PropertyChanged += OnVmPropertyChanged;
         if (AppServices.LibraryError.Length == 0)
         {
-            LibraryView.Workspace.UseStore(AppServices.Library);
+            // 只挂接存储；首次进入媒体库时异步加载，避免构造期在 UI 线程扫描文件状态
+            LibraryView.Workspace.AttachStore(AppServices.Library);
         }
         LibraryView.BackToPlayerRequested += ShowPlayerView;
-        LibraryView.OpenInPlayerRequested += entry => _ = OpenEntryInPlayerAsync(entry);
-        LibraryView.EditRequested += entry => _ = OpenEntryInEditorAsync(entry);
+        LibraryView.OpenInPlayerRequested += entry => Observe(OpenEntryInPlayerAsync(entry), "open entry");
+        LibraryView.EditRequested += entry => Observe(OpenEntryInEditorAsync(entry), "open entry editor");
         LibraryView.SystemOpenRequested += OpenEntryWithSystemPlayer;
         InitQualityOptions();
         var problems = new List<string>(_tools.Problems);
@@ -101,7 +111,12 @@ public sealed partial class MainWindow : Window, IDisposable
         EditPanel.SizeChanged += (_, _) => RepositionChild();
         PlaybackBar.SizeChanged += (_, _) => RepositionChild();
         StatusBarHost.SizeChanged += (_, _) => RepositionChild();
-        AppWindow.Changed += (_, _) => RepositionChild();
+        AppWindow.Changed += (_, _) =>
+        {
+            // AppWindow.Changed 不保证在 UI 线程触发；访问 XAML 控件前切回 UI 线程
+            if (_dispatcher.HasThreadAccess) RepositionChild();
+            else _dispatcher.TryEnqueue(RepositionChild);
+        };
         Root.DragOver += OnDragOver;
         Root.Drop += OnDrop;
         Closed += OnClosed;
@@ -245,7 +260,7 @@ public sealed partial class MainWindow : Window, IDisposable
     {
         _ = sender;
         _ = e;
-        _ = InitializeShellAsync();
+        Observe(InitializeShellAsync(), "shell init");
     }
 
     private async Task InitializeShellAsync()
@@ -445,7 +460,7 @@ public sealed partial class MainWindow : Window, IDisposable
     {
         if (LibraryRoot.Visibility == Visibility.Visible)
         {
-            LibraryView.Workspace.SaveSelectedMetadata();
+            Observe(LibraryView.Workspace.SaveSelectedMetadataAsync(), "save metadata");
         }
     }
 
@@ -486,7 +501,12 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         PlayerRoot.Visibility = Visibility.Collapsed;
         LibraryRoot.Visibility = Visibility.Visible;
-        LibraryView.Workspace.RefreshFromStore();
+        Observe(RefreshLibraryAsync(), "library refresh");
+    }
+
+    private async Task RefreshLibraryAsync()
+    {
+        await LibraryView.Workspace.RefreshFromStoreAsync();
         DiagLog.Write($"library ready: entries={LibraryView.Workspace.ViewModel.Entries.Count}; root={AppPaths.Root}");
     }
 
@@ -589,7 +609,8 @@ public sealed partial class MainWindow : Window, IDisposable
             var paths = new List<string>();
             foreach (var item in items)
             {
-                if (item is Windows.Storage.StorageFile file && file.Path.Length > 0)
+                // 只收视频文件：非视频（.exe/.bat/.lnk 等）不得进入打开与系统播放器兜底链路
+                if (item is Windows.Storage.StorageFile file && file.Path.Length > 0 && IsVideoPath(file.Path))
                 {
                     paths.Add(file.Path);
                 }
@@ -605,11 +626,17 @@ public sealed partial class MainWindow : Window, IDisposable
     /// <summary>拖放落点处理器：取首个本地视频路径在播放器中打开（OnDrop 与自测共用）。</summary>
     private async Task HandleDroppedPathsAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count == 0)
+        var videos = paths.Where(IsVideoPath).ToList();
+        if (videos.Count == 0)
         {
+            _vm.ReportStatus("仅支持拖入视频文件（" + string.Join("、", VideoExtensions) + "）");
             return;
         }
-        await OpenWhenReadyAsync(paths[0]);
+        if (paths.Count > videos.Count)
+        {
+            _vm.ReportStatus("已忽略非视频文件，仅打开首个视频：" + Path.GetFileName(videos[0]));
+        }
+        await OpenWhenReadyAsync(videos[0]);
     }
 
     private async Task OpenWhenReadyAsync(string path)
@@ -629,6 +656,11 @@ public sealed partial class MainWindow : Window, IDisposable
     {
         if (_closing)
         {
+            return;
+        }
+        if (!IsVideoPath(path))
+        {
+            _vm.ReportStatus("不支持的文件类型：" + Path.GetFileName(path));
             return;
         }
         if (_edit.IsEditing)
@@ -742,6 +774,11 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OpenEntryWithSystemPlayer(LibraryEntry entry)
     {
         LastSystemPlayerProcess = null;
+        if (!IsVideoPath(entry.FilePath))
+        {
+            LibraryView.Workspace.SetDetailMessage("仅支持用系统播放器打开视频文件：" + entry.FilePath);
+            return;
+        }
         string? err = SystemPlayer.Open(entry.FilePath, null, p => LastSystemPlayerProcess = p);
         if (err is null)
         {
@@ -921,6 +958,11 @@ public sealed partial class MainWindow : Window, IDisposable
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             _vm.ReportStatus($"应用内播放失败（{reason}），未找到原片，无法用系统播放器兜底");
+            return false;
+        }
+        if (!IsVideoPath(path))
+        {
+            _vm.ReportStatus($"应用内播放失败（{reason}），非视频文件不调用系统播放器兜底：{Path.GetFileName(path)}");
             return false;
         }
         var err = SystemPlayer.Open(path, launcher ?? SystemOpenLauncherOverride, started);
@@ -1161,6 +1203,11 @@ public sealed partial class MainWindow : Window, IDisposable
                 if (!disposeTask.Wait(TimeSpan.FromMilliseconds(1500)))
                 {
                     DiagLog.Write("win closed: mpv dispose timed out (1500 ms); continue shutdown");
+                    _ = disposeTask.ContinueWith(
+                        t => DiagLog.Write("win closed: late mpv dispose failed: " + (t.Exception?.GetBaseException().Message ?? "faulted")),
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
                 }
             }
             catch (Exception ex)
@@ -1194,6 +1241,16 @@ public sealed partial class MainWindow : Window, IDisposable
             => _w.ApplyPlaybackUi(paused, ended, positionSeconds);
         public void RefreshPlaybackBadge() => _w.UpdatePlaybackBadge();
         public void Log(string message) => DiagLog.Write(message);
+    }
+
+    /// <summary>观察后台任务：失败时写入诊断日志，避免异常被静默丢弃。</summary>
+    private static void Observe(Task task, string context)
+    {
+        _ = task.ContinueWith(
+            t => DiagLog.Write($"{context}: " + (t.Exception?.GetBaseException().Message ?? "faulted")),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs, int pollMs = 40)

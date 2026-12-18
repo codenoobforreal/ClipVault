@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         {
             // 已取消或已释放
         }
-        cts.Dispose();
+        // CTS 由 LoadThumbnailStripAsync 的 finally 释放；此处只发取消，避免工作线程仍在使用 Token 时被提前 Dispose
         GC.SuppressFinalize(this);
     }
 
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            _ = EnterEditModeAsync();
+            Observe(EnterEditModeAsync(), "enter edit");
         }
     }
 
@@ -75,7 +75,7 @@ public sealed partial class MainWindow
     {
         if (PlayerRoot.Visibility == Visibility.Visible && _vm.IsEditing && !_vm.IsExporting)
         {
-            _ = _edit.ExportWithPickerAsync();
+            Observe(_edit.ExportWithPickerAsync(), "export");
         }
     }
 
@@ -128,7 +128,7 @@ public sealed partial class MainWindow
     {
         _ = sender;
         _ = e;
-        _ = _edit.ExportWithPickerAsync();
+        Observe(_edit.ExportWithPickerAsync(), "export");
     }
 
     private void OnEditCancelExportClick(object sender, RoutedEventArgs e)
@@ -186,7 +186,7 @@ public sealed partial class MainWindow
             ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s · 缩略图条加载中…"
             : "未获取到关键帧列表（检查 ffprobe），无法校验裁剪点";
 
-        _ = LoadThumbnailStripAsync();
+        Observe(LoadThumbnailStripAsync(), "thumbnail strip");
         RepositionChild();
         DiagLog.Write($"edit enter: path={_source.OriginalPath} duration={_source.Duration:0.000} keyframes={kfs.Count}");
         return true;
@@ -207,7 +207,6 @@ public sealed partial class MainWindow
         {
             // 已取消或已释放
         }
-        _thumbCts?.Dispose();
         _thumbCts = null;
         _editGeneration++;
         _edit.EndSession();
@@ -255,9 +254,17 @@ public sealed partial class MainWindow
         string fp = _source.Fingerprint;
         double dur = _source.Duration;
         int gen = _editGeneration;
-        _thumbCts?.Dispose();
-        _thumbCts = new CancellationTokenSource();
-        var ct = _thumbCts.Token;
+        try
+        {
+            _thumbCts?.Cancel();
+        }
+        catch
+        {
+            // 已取消或已释放
+        }
+        var cts = new CancellationTokenSource();
+        _thumbCts = cts;
+        var ct = cts.Token;
         try
         {
             string stripPath = await Task.Run(
@@ -288,6 +295,15 @@ public sealed partial class MainWindow
             {
                 _vm.ReportEditFeedback("缩略图条生成失败：" + ex.Message);
             }
+        }
+        finally
+        {
+            // 工作线程仍持有 Token 时不得提前 Dispose；由本方法在任务结束后统一释放
+            if (ReferenceEquals(_thumbCts, cts))
+            {
+                _thumbCts = null;
+            }
+            cts.Dispose();
         }
     }
 

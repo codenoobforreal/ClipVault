@@ -10,20 +10,20 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Border x:Name="Toolbar" Grid.Row="0" Padding="12,8">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-                <ComboBox x:Name="ProbeCombo" Width="190" SelectedIndex="0">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <ComboBox x:Name="ProbeCombo" AutomationProperties.AutomationId="ProbeCombo" Width="190" SelectedIndex="0">
                     <ComboBoxItem Content="原始（原片 · 硬解）" />
                     <ComboBoxItem Content="1080p" />
                     <ComboBoxItem Content="720p" />
                 </ComboBox>
-                <Button x:Name="FlyoutButton" Content="弹层探针" Click="OnFlyoutClick" />
-                <TextBox x:Name="InputBox" Width="190" PlaceholderText="中文输入验证" />
-                <Button x:Name="PickerButton" Content="选择文件…" Click="OnPickerClick" />
+                <Button x:Name="FlyoutButton" AutomationProperties.AutomationId="FlyoutButton" Content="弹层探针" Click="OnFlyoutClick" />
+                <TextBox x:Name="InputBox" AutomationProperties.AutomationId="InputBox" Width="190" PlaceholderText="中文输入验证" />
+                <Button x:Name="PickerButton" AutomationProperties.AutomationId="PickerButton" Content="选择文件…" Click="OnPickerClick" />
                 <TextBlock x:Name="StatusText" VerticalAlignment="Center" Text="就绪 · Phase 1 验证壳" />
             </StackPanel>
         </Border>
         <Grid Grid.Row="1">
-            <Border x:Name="VideoContainer" Background="Black" />
+            <Border x:Name="VideoContainer" Background="{ThemeResource Bg.Video}" />
             <Grid x:Name="TimelinePanel" Height="130" VerticalAlignment="Bottom" Visibility="Collapsed" />
         </Grid>
     </Grid>

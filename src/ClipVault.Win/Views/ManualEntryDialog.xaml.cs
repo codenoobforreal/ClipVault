@@ -1,4 +1,5 @@
 using ClipVault.ViewModels;
+using ClipVault.Win.Native;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 
@@ -58,9 +59,42 @@ public sealed partial class ManualEntryDialog : Window
         }
         var dlg = new ManualEntryDialog();
         var tcs = new TaskCompletionSource<ManualEntryInput?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        dlg.Closed += (_, _) => tcs.TrySetResult(dlg._result);
+        bool ownerDisabled = false;
+        dlg.Closed += (_, _) =>
+        {
+            if (ownerDisabled)
+            {
+                Win32.EnableWindow(ownerHwnd, true);
+                ownerDisabled = false;
+            }
+            tcs.TrySetResult(dlg._result);
+        };
         DialogUtil.PositionOverOwner(dlg, ownerHwnd, 560, 500);
-        dlg.Activate();
+        try
+        {
+            // 模态化宿主：对话框打开期间禁止宿主交互，避免重复打开录入窗口
+            Win32.EnableWindow(ownerHwnd, false);
+            ownerDisabled = true;
+            dlg.Activate();
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("manual entry dialog failed: " + ex.Message);
+            if (ownerDisabled)
+            {
+                Win32.EnableWindow(ownerHwnd, true);
+                ownerDisabled = false;
+            }
+            try
+            {
+                dlg.Close();
+            }
+            catch
+            {
+                // 激活前窗口尚未建立时忽略
+            }
+            tcs.TrySetResult(null);
+        }
         return await tcs.Task;
     }
 }

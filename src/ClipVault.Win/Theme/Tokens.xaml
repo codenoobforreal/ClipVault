@@ -4,6 +4,8 @@
 
     <!-- WinUI 3 壳的调色板：与 Avalonia 版 Theme/Tokens.axaml 对齐；十六进制色值只允许出现在本文件。 -->
     <SolidColorBrush x:Key="Bg.Base" Color="#0E1014" />
+    <!-- 视频画面背景（原片/代理子窗口未覆盖区域的底色） -->
+    <SolidColorBrush x:Key="Bg.Video" Color="#000000" />
     <SolidColorBrush x:Key="Bg.Deep" Color="#0B0D12" />
     <SolidColorBrush x:Key="Bg.Filter" Color="#10141B" />
     <SolidColorBrush x:Key="Bg.Panel" Color="#12151C" />

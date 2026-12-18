@@ -56,24 +56,37 @@ public sealed class LibraryWorkspace
     /// <summary>切换媒体库存储并重新加载列表（自测也用它注入临时库）。</summary>
     public void UseStore(LibraryStore store)
     {
+        AttachStore(store);
+        Reload();
+    }
+
+    /// <summary>只挂接存储不加载（UI 启动路径：随后用异步加载避免阻塞界面线程）。</summary>
+    public void AttachStore(LibraryStore store)
+    {
         _store = store;
         _intake = null;
         _query = new EntryQuery();
-        Reload();
     }
+
+    /// <summary>切换媒体库存储并在后台重新加载列表（UI 路径）。</summary>
+    public async Task UseStoreAsync(LibraryStore store)
+    {
+        AttachStore(store);
+        await ReloadAsync();
+    }
+
+    private int _reloadGeneration;
 
     public void Reload(long? selectId = null)
     {
         if (_store == null) return;
+        var store = _store;
+        int gen = ++_reloadGeneration;
         try
         {
-            _store.RefreshFileStatuses();
-            var result = _store.Search(_query, PageSize, 0);
-            _vm.LoadEntries(result.Entries, selectId, result.HasMore);
-            _vm.CountText = FormatCount(result);
-            _vm.EmptyHintText = _query.IsEmpty
-                ? "媒体库为空。点击「入库视频…」选择本地视频，或点击「新建条目」只录入元数据；把视频拖入播放器窗口也可自动入库。"
-                : "没有匹配的条目。调整筛选条件或点击「重置」。";
+            store.RefreshFileStatuses();
+            var result = store.Search(_query, PageSize, 0);
+            ApplyReloadResult(store, gen, _query, result, selectId);
         }
         catch (Exception ex)
         {
@@ -82,21 +95,74 @@ public sealed class LibraryWorkspace
         }
     }
 
+    /// <summary>异步重载：文件状态刷新与查询放到后台线程，结果回到调用上下文写入视图模型。</summary>
+    public async Task ReloadAsync(long? selectId = null)
+    {
+        if (_store == null) return;
+        var store = _store;
+        var query = _query;
+        int gen = ++_reloadGeneration;
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                store.RefreshFileStatuses();
+                return store.Search(query, PageSize, 0);
+            });
+            ApplyReloadResult(store, gen, query, result, selectId);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("library reload failed: " + ex);
+            _vm.StatusText = "读取媒体库失败：" + ex.Message;
+        }
+    }
+
+    private void ApplyReloadResult(LibraryStore store, int gen, EntryQuery query, SearchResult result, long? selectId)
+    {
+        // 存储已切换或已有更新的重载请求时丢弃过期结果
+        if (gen != _reloadGeneration || !ReferenceEquals(store, _store)) return;
+        _vm.LoadEntries(result.Entries, selectId, result.HasMore);
+        _vm.CountText = FormatCount(result);
+        _vm.EmptyHintText = query.IsEmpty
+            ? "媒体库为空。点击「入库视频…」选择本地视频，或点击「新建条目」只录入元数据；把视频拖入播放器窗口也可自动入库。"
+            : "没有匹配的条目。调整筛选条件或点击「重置」。";
+    }
+
     private static string FormatCount(SearchResult r)
         => $"匹配 {r.TotalCount} 条 · 在线 {r.OnlineCount} · 丢失 {r.MissingCount} · 待关联 {r.PendingCount}";
 
     /// <summary>应用筛选栏当前条件并回到第一页。</summary>
     public bool ApplyFilter()
     {
-        if (!_vm.TryBuildQuery(out var query, out var error))
-        {
-            _vm.StatusText = "筛选条件错误：" + error;
-            return false;
-        }
+        if (!TryBuildFilterQuery(out var query)) return false;
         _query = query;
         _vm.DetailMessage = "";
         Reload();
         _vm.StatusText = _query.IsEmpty ? "已显示全部条目" : "已应用筛选条件";
+        return true;
+    }
+
+    /// <summary>应用筛选栏当前条件并在后台重载（UI 路径）。</summary>
+    public async Task<bool> ApplyFilterAsync()
+    {
+        if (!TryBuildFilterQuery(out var query)) return false;
+        _query = query;
+        _vm.DetailMessage = "";
+        await ReloadAsync();
+        _vm.StatusText = _query.IsEmpty ? "已显示全部条目" : "已应用筛选条件";
+        return true;
+    }
+
+    private bool TryBuildFilterQuery(out EntryQuery query)
+    {
+        query = _query;
+        if (!_vm.TryBuildQuery(out var built, out var error))
+        {
+            _vm.StatusText = "筛选条件错误：" + error;
+            return false;
+        }
+        query = built;
         return true;
     }
 
@@ -106,6 +172,16 @@ public sealed class LibraryWorkspace
         _query = new EntryQuery();
         _vm.DetailMessage = "";
         Reload();
+        _vm.StatusText = "已重置筛选";
+    }
+
+    /// <summary>重置筛选并在后台重载（UI 路径）。</summary>
+    public async Task ResetFilterAsync()
+    {
+        _vm.ResetFilters();
+        _query = new EntryQuery();
+        _vm.DetailMessage = "";
+        await ReloadAsync();
         _vm.StatusText = "已重置筛选";
     }
 
@@ -128,6 +204,29 @@ public sealed class LibraryWorkspace
         }
     }
 
+    /// <summary>在后台追加下一页（UI 路径）。</summary>
+    public async Task LoadMoreAsync()
+    {
+        if (_store == null || !_vm.HasMore) return;
+        var store = _store;
+        var query = _query;
+        int already = _vm.Entries.Count;
+        int gen = _reloadGeneration;
+        try
+        {
+            var result = await Task.Run(() => store.Search(query, PageSize, already));
+            if (gen != _reloadGeneration || !ReferenceEquals(store, _store)) return;
+            bool hasMore = already + result.Entries.Count < result.TotalCount;
+            _vm.AppendEntries(result.Entries, hasMore);
+            _vm.CountText = FormatCount(result);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("library load more failed: " + ex.Message);
+            _vm.StatusText = "加载更多失败：" + ex.Message;
+        }
+    }
+
     public void ReloadSelecting(long? id) => Reload(id);
 
     /// <summary>重置筛选并重新加载全部条目，可选中指定条目。</summary>
@@ -138,11 +237,27 @@ public sealed class LibraryWorkspace
         Reload(selectId);
     }
 
+    /// <summary>重置筛选并在后台重新加载全部条目（UI 路径）。</summary>
+    public async Task ReloadAllAsync(long? selectId = null)
+    {
+        _vm.ResetFilters();
+        _query = new EntryQuery();
+        await ReloadAsync(selectId);
+    }
+
     public void RefreshFromStore()
     {
         if (_store == null) return;
         var prevId = _vm.SelectedEntry?.Id;
         Reload(prevId);
+    }
+
+    /// <summary>在后台从存储刷新当前列表并保留选中项（UI 路径）。</summary>
+    public async Task RefreshFromStoreAsync()
+    {
+        if (_store == null) return;
+        var prevId = _vm.SelectedEntry?.Id;
+        await ReloadAsync(prevId);
     }
 
     public void SetStatus(string text) => _vm.StatusText = text;
@@ -236,7 +351,7 @@ public sealed class LibraryWorkspace
             long? selectId = hit?.EntryId
                 ?? (summary.CreatedIds.Count > 0 ? summary.CreatedIds[0]
                     : summary.MergedIds.Count > 0 ? summary.MergedIds[0] : null);
-            ReloadAll(selectId);
+            await ReloadAllAsync(selectId);
             _vm.DetailMessage = hit != null ? $"已重定位：{hit.OldPath} → {hit.NewPath}" : "";
             _vm.StatusText = outcome.Message;
             return outcome;
@@ -316,7 +431,7 @@ public sealed class LibraryWorkspace
         long? selectId = _vm.SelectedEntry?.Id;
         var hit = result.Relocated.FirstOrDefault(r => r.EntryId == selectId) ?? result.Relocated.FirstOrDefault();
         if (hit != null) selectId = hit.EntryId;
-        Reload(selectId);
+        await ReloadAsync(selectId);
 
         var msg = $"重定位完成（{label}）：扫描 {result.ScannedFiles} 个文件，大小候选 {result.SizeCandidates}，重定位 {result.Relocated.Count} 条，仍丢失 {result.MissingRemaining} 条，耗时 {result.ElapsedMs} ms";
         if (result.Errors.Count > 0) msg += "；" + string.Join("；", result.Errors.Take(3));
@@ -355,7 +470,7 @@ public sealed class LibraryWorkspace
                 DiagLog.Write($"ingest {(r.Created ? "created" : "existing")}: id={r.EntryId} path={r.Entry.FilePath}");
             }
             long? lastId = results.Count > 0 ? results[^1].EntryId : null;
-            Reload(lastId);
+            await ReloadAsync(lastId);
             var msg = $"入库完成：新建 {outcome.CreatedCount} 条，已存在 {outcome.ExistingCount} 条";
             var errors = outcome.Errors;
             if (errors.Count > 0) msg += "；" + string.Join("；", errors);
@@ -364,7 +479,7 @@ public sealed class LibraryWorkspace
         catch (Exception ex)
         {
             DiagLog.Write("ingest batch failed: " + ex);
-            Reload(null);
+            await ReloadAsync(null);
             _vm.StatusText = "入库完成：新建 0 条，已存在 0 条；" + ex.Message;
         }
         finally
@@ -395,18 +510,22 @@ public sealed class LibraryWorkspace
     /// <summary>「新建条目」按钮路径：无原片也能建条目，标题留空时由存储层分配占位标题。</summary>
     public async Task CreateManualEntryAsync()
     {
-        if (_store == null) return;
+        var store = _store;
+        if (store == null) return;
         try
         {
             var input = await _ui.CreateManualEntryAsync();
             if (input == null) return;
-            var entry = _store.CreateManual(
+            var actors = LibraryStore.ParseNameList(input.Actors);
+            var directors = LibraryStore.ParseNameList(input.Directors);
+            var categories = LibraryStore.ParseNameList(input.Categories);
+            var entry = await Task.Run(() => store.CreateManual(
                 input.Code,
                 input.Title,
-                LibraryStore.ParseNameList(input.Actors),
-                LibraryStore.ParseNameList(input.Directors),
-                LibraryStore.ParseNameList(input.Categories));
-            Reload(entry.Id);
+                actors,
+                directors,
+                categories));
+            await ReloadAsync(entry.Id);
             _vm.StatusText = $"已新建条目：{entry.TitleDisplay}（待关联原片）";
         }
         catch (Exception ex)
@@ -438,7 +557,7 @@ public sealed class LibraryWorkspace
                 return false;
             }
             _vm.DetailMessage = "";
-            Reload(entry.Id);
+            await ReloadAsync(entry.Id);
             _vm.StatusText = $"已关联原片：{Path.GetFileName(result.Path)}";
             return true;
         }
@@ -479,6 +598,32 @@ public sealed class LibraryWorkspace
         }
     }
 
+    /// <summary>把当前编辑框内容保存到选中条目（UI 路径）：数据库更新与重载放到后台线程。</summary>
+    public async Task<bool> SaveSelectedMetadataAsync()
+    {
+        if (_store == null || _vm.SelectedEntry == null) return false;
+        var store = _store;
+        var entry = _vm.SelectedEntry;
+        try
+        {
+            string code = _vm.EditCode;
+            string title = _vm.EditTitle;
+            var actors = LibraryStore.ParseNameList(_vm.EditActors);
+            var directors = LibraryStore.ParseNameList(_vm.EditDirectors);
+            var categories = LibraryStore.ParseNameList(_vm.EditCategories);
+            await Task.Run(() => store.UpdateMetadata(entry.Id, code, title, actors, directors, categories));
+            _vm.DetailMessage = "";
+            await ReloadAsync(entry.Id);
+            _vm.StatusText = $"已保存条目元数据：{_vm.SelectedEntry?.TitleDisplay ?? entry.Title}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            return false;
+        }
+    }
+
     /// <summary>重新探测原片并回填技术参数。</summary>
     public async Task<bool> ReprobeSelectedAsync()
     {
@@ -493,7 +638,7 @@ public sealed class LibraryWorkspace
             return false;
         }
         _vm.DetailMessage = "";
-        Reload(entry.Id);
+        await ReloadAsync(entry.Id);
         _vm.StatusText = "已重新探测并回填技术参数：" + Path.GetFileName(entry.FilePath);
         return true;
     }
@@ -506,7 +651,28 @@ public sealed class LibraryWorkspace
         bool confirmed = await _ui.ConfirmAsync(
             $"确定删除条目「{entry.TitleDisplay}」？只删除媒体库记录，不会删除原片文件。",
             "删除");
-        return confirmed && DeleteSelectedCore();
+        return confirmed && await DeleteSelectedCoreAsync();
+    }
+
+    /// <summary>异步删除选中条目（UI 路径）：数据库删除与重载放到后台线程。</summary>
+    public async Task<bool> DeleteSelectedCoreAsync()
+    {
+        if (_store == null || _vm.SelectedEntry == null) return false;
+        var store = _store;
+        var entry = _vm.SelectedEntry;
+        try
+        {
+            await Task.Run(() => store.Delete(entry.Id));
+            _vm.DetailMessage = "";
+            await ReloadAsync(null);
+            _vm.StatusText = $"已删除条目：{entry.TitleDisplay}（原片文件保留）";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = "删除失败：" + ex.Message;
+            return false;
+        }
     }
 
     /// <summary>删除选中条目（级联清理关联、孤儿人员和类别、FTS 行）。</summary>

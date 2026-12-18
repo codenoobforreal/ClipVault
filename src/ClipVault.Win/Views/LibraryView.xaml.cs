@@ -5,8 +5,6 @@ using ClipVault.ViewModels;
 using ClipVault.Win.Native;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 
 namespace ClipVault.Win.Views;
 
@@ -36,12 +34,8 @@ public sealed partial class LibraryView : UserControl
     /// <summary>宿主窗口句柄：WinUI 3 选择器与对话框需经 InitializeWithWindow 挂到顶层窗口。</summary>
     public nint OwnerHwnd { get; set; }
 
-    private readonly Brush _itemBrush;
-    private readonly Brush _selectedBrush;
-    private readonly Brush _successBrush;
-    private readonly Brush _warningBrush;
     private bool _syncingVm;
-    private int _lastSelectedIndex = -1;
+    private bool _syncingList;
 
     private bool _syncingFilterCombos;
 
@@ -50,14 +44,8 @@ public sealed partial class LibraryView : UserControl
         // Workspace 先于 InitializeComponent 就绪：筛选下拉与控制绑定在构造末尾统一从 Vm 同步。
         Workspace = new LibraryWorkspace(new LibraryViewUi(this), AppServices.Tools.FfprobePath);
         InitializeComponent();
-        var tokens = new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Tokens.xaml") };
-        _itemBrush = (Brush)tokens["Bg.Item"];
-        _selectedBrush = (Brush)tokens["List.Selected"];
-        _successBrush = (Brush)tokens["Status.Success"];
-        _warningBrush = (Brush)tokens["Status.Warning"];
         InitFilterComboItems();
         EntryList.ItemsSource = Vm.Entries;
-        EntryList.ElementPrepared += OnElementPrepared;
         Vm.PropertyChanged += OnVmPropertyChanged;
         SyncVmState();
     }
@@ -179,7 +167,7 @@ public sealed partial class LibraryView : UserControl
                 SyncDetailVisibility();
                 break;
             case nameof(Vm.SelectedEntry):
-                UpdateSelectionVisual();
+                SyncListSelection();
                 SyncDetailVisibility();
                 SyncDetail();
                 break;
@@ -272,7 +260,7 @@ public sealed partial class LibraryView : UserControl
         SyncDetailVisibility();
         SyncDetail();
         SyncFilterComboSelection();
-        UpdateSelectionVisual();
+        SyncListSelection();
     }
 
     private void SyncDetailVisibility()
@@ -361,95 +349,33 @@ public sealed partial class LibraryView : UserControl
 
     // ---------------------------------------------------------------- 条目列表
 
-    private void OnElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    private void SyncListSelection()
     {
-        _ = sender;
-        var view = EntryList.ItemsSourceView;
-        if (view is null || args.Index >= view.Count)
+        if (ReferenceEquals(EntryList.SelectedItem, Vm.SelectedEntry))
         {
             return;
         }
-        if (view.GetAt(args.Index) is LibraryEntry entry)
+        _syncingList = true;
+        try
         {
-            TuneItem(args.Element, entry);
+            EntryList.SelectedItem = Vm.SelectedEntry;
+        }
+        finally
+        {
+            _syncingList = false;
         }
     }
 
-    private void UpdateSelectionVisual()
+    private void OnEntrySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        int index = Vm.SelectedEntry is null ? -1 : Vm.Entries.IndexOf(Vm.SelectedEntry);
-        if (_lastSelectedIndex >= 0 && _lastSelectedIndex != index)
-        {
-            TuneIndex(_lastSelectedIndex);
-        }
-        if (index >= 0)
-        {
-            TuneIndex(index);
-        }
-        _lastSelectedIndex = index;
-    }
-
-    private void TuneIndex(int index)
-    {
-        var view = EntryList.ItemsSourceView;
-        if (view is null || index < 0 || index >= view.Count)
+        _ = sender;
+        _ = e;
+        if (_syncingList)
         {
             return;
         }
-        if (view.GetAt(index) is LibraryEntry entry && EntryList.TryGetElement(index) is { } element)
-        {
-            TuneItem(element, entry);
-        }
-    }
-
-    private void TuneItem(DependencyObject root, LibraryEntry entry)
-    {
-        if (FindDescendantByTag(root, "itemRoot") is Border border)
-        {
-            border.Background = ReferenceEquals(entry, Vm.SelectedEntry) ? _selectedBrush : _itemBrush;
-        }
-        if (FindDescendantByTag(root, "status") is TextBlock status)
-        {
-            status.Foreground = entry.IsOnline ? _successBrush : _warningBrush;
-        }
-        if (FindDescendantByTag(root, "placeholder") is TextBlock placeholder)
-        {
-            placeholder.Visibility = entry.TitleIsPlaceholder ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (FindDescendantByTag(root, "people") is TextBlock people)
-        {
-            people.Visibility = entry.PeopleSummary.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
-    }
-
-    private static FrameworkElement? FindDescendantByTag(DependencyObject root, object tag)
-    {
-        int count = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is FrameworkElement fe && Equals(fe.Tag, tag))
-            {
-                return fe;
-            }
-            var hit = FindDescendantByTag(child, tag);
-            if (hit is not null)
-            {
-                return hit;
-            }
-        }
-        return null;
-    }
-
-    private void OnItemPointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        _ = sender;
-        var el = e.OriginalSource as FrameworkElement;
-        while (el is not null && el.DataContext is not LibraryEntry)
-        {
-            el = VisualTreeHelper.GetParent(el) as FrameworkElement;
-        }
-        if (el?.DataContext is LibraryEntry entry && !ReferenceEquals(Vm.SelectedEntry, entry))
+        var entry = EntryList.SelectedItem as LibraryEntry;
+        if (!ReferenceEquals(Vm.SelectedEntry, entry))
         {
             Vm.SelectedEntry = entry;
         }
@@ -478,7 +404,7 @@ public sealed partial class LibraryView : UserControl
         await Workspace.LinkSelectedFileAsync();
     }
 
-    private void OnRefreshClick(object sender, RoutedEventArgs e)
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
@@ -486,7 +412,7 @@ public sealed partial class LibraryView : UserControl
         {
             return;
         }
-        Workspace.RefreshFromStore();
+        await Workspace.RefreshFromStoreAsync();
         Workspace.SetStatus("已刷新媒体库与文件状态");
     }
 
@@ -532,32 +458,32 @@ public sealed partial class LibraryView : UserControl
         BackToPlayerRequested?.Invoke();
     }
 
-    private void OnSearchClick(object sender, RoutedEventArgs e)
+    private async void OnSearchClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        Workspace.ApplyFilter();
+        await Workspace.ApplyFilterAsync();
     }
 
-    private void OnResetFilterClick(object sender, RoutedEventArgs e)
+    private async void OnResetFilterClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        Workspace.ResetFilter();
+        await Workspace.ResetFilterAsync();
     }
 
-    private void OnLoadMoreClick(object sender, RoutedEventArgs e)
+    private async void OnLoadMoreClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        Workspace.LoadMore();
+        await Workspace.LoadMoreAsync();
     }
 
-    private void OnSaveClick(object sender, RoutedEventArgs e)
+    private async void OnSaveClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        Workspace.SaveSelectedMetadata();
+        await Workspace.SaveSelectedMetadataAsync();
     }
 
     private void OnPlayInAppClick(object sender, RoutedEventArgs e)
