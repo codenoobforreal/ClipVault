@@ -39,7 +39,7 @@ Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name m4-edit-desk --scenario m4 --root .artifacts/verify-clipvault/roots/m4-verify
   ```
-  Expect `selftest: PASS` (22 checks); report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `thumbnail_frames_shown`, `timeline_max_zoom`, `timeline_range_strip`, `timeline_range_span_s`, `volume_step_mpv`, `volume_slider_mpv`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `mismatch_rejected_status`, `external_player_launched`, `system_fallback_launched`.
+  Expect `selftest: PASS`; the helper asserts the exact check count from `EXPECTED_CHECKS` and prints `checks=N/M`. Report `Metrics.selftest_mode == "m4"` with `thumbnail_strip_path`, `thumbnail_frames_shown`, `timeline_max_zoom`, `timeline_range_strip`, `timeline_range_span_s`, `volume_step_mpv`, `volume_slider_mpv`, `source_signature`, `single_cut_*`, `lossless_merge_*`, `mismatch_rejected_status`, `external_player_launched`, `system_fallback_launched`.
 - **Packaged M4:**
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m4-dist --scenario m4 --root .artifacts/verify-clipvault/roots/m4-dist2
@@ -49,7 +49,7 @@ Preconditions: build target, test clips exist, no other `ClipVault.exe` or `mpv.
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --root .artifacts/verify-clipvault/roots/m4-ui --video testdata/clip_4k_h264.mp4 --edit --out .artifacts/verify-clipvault/m4/edit-desk.png --settle 1.0
   ```
   Expect `edit thumbnails ready:` in the log and a window showing the thumbnail strip, selected default segment card (accent bar) and whole-video overlay, zoom bar, volume control and InfoBar hint.
-- **Regressions:** rerun `--scenario m3`, `--scenario m2`, `--scenario library`, and default `--selftest` (dev and dist); each expects `selftest: PASS` (default covers plain-playback volume: 23 checks).
+- **Regressions:** rerun `--scenario m3`, `--scenario m2`, `--scenario library`, and default `--selftest` (dev and dist); each expects `selftest: PASS` with its runtime `checks=N/M` count (default covers plain-playback volume).
 
 ## Gotchas
 

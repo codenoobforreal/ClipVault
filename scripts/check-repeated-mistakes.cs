@@ -38,8 +38,9 @@
 //  14. No leftover temp/negative files: `__*probe*` names or identifier tokens
 //      temp/tmp/scratch/throwaway/negative/dummy. Prove with `--ref` or ignored .artifacts/
 //      deleted in the same step. [working tree]
-//  15. No hard-coded selftest check counts in live surfaces; the count lives in
-//      control_clipvault.cs EXPECTED_CHECKS and is asserted/printed at run time. [working tree]
+//  15. No hard-coded selftest check counts in live surfaces (both Chinese 项检查 and
+//      English checks forms); the count lives in control_clipvault.cs EXPECTED_CHECKS
+//      and is asserted/printed at run time. [both trees]
 //  16. core.hooksPath points at .githooks. [working tree]
 //  17. .git/config holds no credentials (http.*.extraheader, *-access-token, token prefixes,
 //      URL userinfo); transport uses the SSH deploy key, short-lived tokens via -c only. [working tree]
@@ -202,6 +203,7 @@ try
     errors.AddRange(CheckKeyframeSessionScope(root, gitRef));
     errors.AddRange(CheckKeyframeSettingsSource(root, gitRef));
     errors.AddRange(CheckSelftestShellBoundary(root, gitRef));
+    errors.AddRange(CheckCheckCounts(root, gitRef));
     if (gitRef is null)
     {
         errors.AddRange(CheckFfmpegRuntime(root));
@@ -210,7 +212,6 @@ try
         errors.AddRange(CheckProjectConsistency(root));
         errors.AddRange(CheckScriptReferences(root));
         errors.AddRange(CheckProbeLeftovers(root));
-        errors.AddRange(CheckCheckCounts(root));
         errors.AddRange(CheckHooksPath(root));
         errors.AddRange(CheckGitConfigCredentials(root));
         errors.AddRange(CheckPrivateKeys(root));
@@ -1056,11 +1057,11 @@ static IEnumerable<string> IdentifierTokens(string stem)
 
 // --------------------------------------------------------------------------- rule 15
 
-static List<string> CheckCheckCounts(string root)
+static List<string> CheckCheckCounts(string root, string? gitRef)
 {
     var errors = new List<string>();
-    var countRe = new Regex(@"\d+\s*项检查");
-    foreach (var (rel, text) in LiveSurfaceFiles(root, null))
+    var countRe = new Regex(@"\b\d+\s*(?:项检查|checks?\b)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    foreach (var (rel, text) in LiveSurfaceFiles(root, gitRef))
     {
         int lineno = 0;
         foreach (var line in SplitLines(text))
