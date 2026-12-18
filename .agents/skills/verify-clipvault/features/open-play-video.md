@@ -12,7 +12,7 @@ Open-and-play lets a user load a local video from a startup argument, the `打�
 - `play-info` shows the FFprobe metadata summary in the status bar (`MP4 · H.264 High · 3840×2160 · 30 fps · yuv420p · 13.3 Mbps · 19.0 MB · 音频 AAC 48 kHz 1 ch`) and the playback badge (`原片 · 3840×2160 · H.264 · D3D11VA 硬解`).
 - `play-controls` toggles play/pause with the button or Space, seeks ±5 s with ←/→, restarts from 0 when Space is pressed at EOF, and keeps the button label (`暂停` while playing, `播放` while paused) in sync; Space/←/→ work even while the `画质档位` ComboBox has keyboard focus (scripted); clicking the button with a mouse is not scripted.
 - `play-empty` shows the state when the `播放器` view is selected with no video loaded: disabled `播放`, time `--:-- / --:--`, status hint `点击「打开视频」或将视频文件拖入窗口`. Launching with no argument opens the `媒体库` view instead (see `features/library.md`); switch to `播放器` to reach this empty player state.
-- `play-cursor` hovering the video area shows a normal arrow (or the cursor auto-hidden by mpv while playing) instead of the system busy spinner: the embedded libmpv child window is created disabled by mpv and is re-enabled once it appears, so Windows does not treat the video area as a disabled window.
+- `play-cursor` hovering the video area shows a normal arrow (or the cursor auto-hidden by mpv while playing), never the system busy spinner.
 
 ## How to get to it (user POV)
 

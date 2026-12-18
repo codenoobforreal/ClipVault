@@ -151,7 +151,7 @@
 ### 5.7 无损裁剪与合并（核心）
 
 - **关键帧列表**：仅进入剪辑台后渐进解析（播放头附近窗口优先，后台低优先级补齐，退出剪辑即停）；优先读 packet 关键帧标志，首关键帧偏晚或无结果、窗口时间戳异常时回退解码路径；结果进缓存（条数上限 + 保留天数滚动过期，均可设置）；时间轴只允许裁剪点吸附关键帧，切点不在关键帧时提示
-- **单段裁剪**：`ffmpeg -ss <start> -to <end> -i in -map 0 -c copy -avoid_negative_ts make_zero -movflags +faststart out`
+- **单段裁剪**：`-c copy` 无损裁剪，保持源流参数与签名一致
 - **合并**：先探测所有片段（编码、分辨率、像素格式、帧率、时间基、音频参数）
   - 参数一致 → concat demuxer + `-c copy` 无损拼接
   - 参数不一致 → 拒绝合并，列出差异字段并提示用户先统一参数（不做重编码）
@@ -199,21 +199,9 @@ ClipVault/
 
 ---
 
-## 8. 环境与依赖（2026-12-15 实测）
+## 8. 环境与依赖
 
-| 组件 | 状态 | 详情 |
-|---|---|---|
-| 操作系统 | 可用 | Windows 10.0.19045，x64 |
-| .NET SDK | 已安装 | 11.0.101（`global.json` 固定），用于 WinUI 3 / NativeAOT 构建 |
-| FFmpeg 与 FFprobe | 随包 shared 构建 | `runtime/ffmpeg/` 为 FFmpeg 7.1 full_build-shared（GPLv3，含 `libx264`、AAC 与常用解封装/解码器）；开发机 PATH 另有 9.0.2-full build |
-| libmpv | 随包 LGPL 构建 | `runtime/libmpv/win-x64/libmpv-2.dll`，client API 2.x，zhongfly LGPL 构建 2026-12-15（mpv `9880c3f7a5`），SHA-256 见 `runtime/libmpv/README.md` |
-| NuGet 源 | 可用 | nuget.org 已启用，经本机代理访问正常；Windows App SDK / Win2D / Microsoft.Data.Sqlite 等包已还原 |
-| 辅助脚本运行时 | 零额外依赖 | `scripts/` 与 `.agents/` 下的脚本均为 C# file-based app（`dotnet run <脚本>.cs`），只依赖 .NET SDK；不再需要 Python、Git Bash 或 PowerShell 脚本运行时 |
-
-待办：
-
-- FFmpeg（GPLv3）与 libmpv（LGPL 构建）的许可与源码声明已落地到仓库根 `THIRD-PARTY-NOTICES.md` 与 `licenses/`，并由 `scripts/pack.cs` 随绿色目录分发。
-- WinUI 3 工程使用手写 csproj（`WindowsPackageType=None` + `WindowsAppSDKSelfContained=true`），不依赖 MSIX 或模板。
+环境要求、工具固定 URL/哈希、SDK 版本与许可声明以 `README.md`、`global.json`、`scripts/fetch-runtime.cs`、`runtime/libmpv/README.md` 与 `THIRD-PARTY-NOTICES.md` 为准，本文件不复制具体版本号。
 
 ---
 
