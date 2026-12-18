@@ -136,7 +136,14 @@
 //      SubtitleTextBlockStyle via Style="{StaticResource ...}". The first WinUI port carried
 //      40+ raw FontSize values (11/12/14/15/16) across MainWindow, LibraryView and dialogs,
 //      which cannot follow the Fluent type ramp or theme scaling. Checked on both trees.
-//      (rules 22-29 are checked on both trees)
+//  30. Production WinUI code never calls the synchronous LibraryWorkspace I/O methods
+//      (UseStore / RefreshFromStore / ApplyFilter / ResetFilter / LoadMore /
+//      SaveSelectedMetadata / DeleteSelectedCore / Reload*) on the UI thread: the first WinUI
+//      port did so at 8 sites and froze the window while RefreshFileStatuses scanned every
+//      entry with File.Exists. Use the *Async counterparts (or AttachStore on startup);
+//      synchronous methods stay for SelfTest/, Validation/ and windowless Verification only.
+//      Checked on both trees.
+//      (rules 22-30 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -232,6 +239,7 @@ try
     errors.AddRange(CheckVideoFormatSource(root, gitRef));
     errors.AddRange(CheckXamlAccessibility(root, gitRef));
     errors.AddRange(CheckXamlTypography(root, gitRef));
+    errors.AddRange(CheckUiAsyncStoreCalls(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckReleaseNotes(root, gitRef));
     errors.AddRange(CheckColors(root, gitRef));
@@ -274,7 +282,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1409,6 +1417,48 @@ static List<string> CheckXamlTypography(string root, string? gitRef)
             }
             errors.Add($"{rel}:{lineno}: 视图写了 {m.Value} 字面量；改用内置文本样式 " +
                        "Style=\"{StaticResource CaptionTextBlockStyle}\" / BodyTextBlockStyle / BodyStrongTextBlockStyle / SubtitleTextBlockStyle");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 30
+
+static List<string> CheckUiAsyncStoreCalls(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var syncCallRe = new Regex(@"\bWorkspace\.(UseStore|RefreshFromStore|ApplyFilter|ResetFilter|LoadMore|SaveSelectedMetadata|DeleteSelectedCore|Reload|ReloadSelecting|ReloadAll)\s*\(");
+    foreach (var (rel, text) in SourceFiles(root, gitRef))
+    {
+        if (!rel.StartsWith(WinSrc + "/", StringComparison.Ordinal) ||
+            rel.Contains("/SelfTest/", StringComparison.Ordinal) ||
+            rel.Contains("/Validation/", StringComparison.Ordinal))
+        {
+            continue;
+        }
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            var m = syncCallRe.Match(line);
+            if (!m.Success)
+            {
+                continue;
+            }
+            string method = m.Groups[1].Value;
+            string replacement = method switch
+            {
+                "UseStore" => "AttachStore（启动只挂接）或 RefreshFromStoreAsync",
+                "RefreshFromStore" => "RefreshFromStoreAsync",
+                "ApplyFilter" => "ApplyFilterAsync",
+                "ResetFilter" => "ResetFilterAsync",
+                "LoadMore" => "LoadMoreAsync",
+                "SaveSelectedMetadata" => "SaveSelectedMetadataAsync",
+                "DeleteSelectedCore" => "DeleteSelectedCoreAsync",
+                _ => "ReloadAsync / ReloadAllAsync",
+            };
+            errors.Add($"{rel}:{lineno}: UI 生产代码调用了同步 Workspace.{method}(...)（界面线程会做全库 File.Exists/查询/写入而卡死）；" +
+                       $"改用 {replacement}；同步方法只留给 SelfTest/、Validation/ 与无窗口 Verification");
         }
     }
     return errors;
