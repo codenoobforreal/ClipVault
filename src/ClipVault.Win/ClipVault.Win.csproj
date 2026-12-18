@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <AssemblyName>ClipVault</AssemblyName>
+    <RootNamespace>ClipVault.Win</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DefineConstants>DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- slim 包：只引 WinUI，不引完整 Microsoft.WindowsAppSDK 元包（避免带入 onnxruntime/DirectML 等 AI 组件） -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <!-- 仅 Phase 1 验证截图取证使用；正式界面不依赖 -->
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+    <!-- 时间轴自绘：Win2D 1.4.0 仅依赖 Microsoft.WindowsAppSDK.WinUI（slim，不拉完整元包） -->
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ClipVault.Core\ClipVault.Core.csproj" />
+  </ItemGroup>
+
+</Project>

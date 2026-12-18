@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="ClipVault.Win.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="ClipVault">
+    <Grid x:Name="Root" AllowDrop="True">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Border x:Name="Toolbar" Grid.Row="0" Padding="12,8">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <ComboBox x:Name="ProbeCombo" Width="190" SelectedIndex="0">
+                    <ComboBoxItem Content="原始（原片 · 硬解）" />
+                    <ComboBoxItem Content="1080p" />
+                    <ComboBoxItem Content="720p" />
+                </ComboBox>
+                <Button x:Name="FlyoutButton" Content="弹层探针" Click="OnFlyoutClick" />
+                <TextBox x:Name="InputBox" Width="190" PlaceholderText="中文输入验证" />
+                <Button x:Name="PickerButton" Content="选择文件…" Click="OnPickerClick" />
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Text="就绪 · Phase 1 验证壳" />
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="1">
+            <Border x:Name="VideoContainer" Background="Black" />
+            <Grid x:Name="TimelinePanel" Height="130" VerticalAlignment="Bottom" Visibility="Collapsed" />
+        </Grid>
+    </Grid>
+</Window>

@@ -20,11 +20,13 @@ Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : n
 string root = FindRepoRoot(Environment.CurrentDirectory);
 string csproj = Path.Combine(root, "src", "ClipVault", "ClipVault.csproj");
 string coreProj = Path.Combine(root, "src", "ClipVault.Core", "ClipVault.Core.csproj");
+string winProj = Path.Combine(root, "src", "ClipVault.Win", "ClipVault.Win.csproj");
 string testProj = Path.Combine(root, "tests", "ClipVault.Tests", "ClipVault.Tests.csproj");
 string headlessProj = Path.Combine(root, "tests", "ClipVault.HeadlessTests", "ClipVault.HeadlessTests.csproj");
 string controlHelper = Path.Combine(root, ".agents", "skills", "verify-clipvault", "scripts", "control_clipvault.cs");
 string lockFile = Path.Combine(root, "src", "ClipVault", "packages.lock.json");
 string coreLockFile = Path.Combine(root, "src", "ClipVault.Core", "packages.lock.json");
+string winLockFile = Path.Combine(root, "src", "ClipVault.Win", "packages.lock.json");
 
 // 性能阈值（冷启动中位数与工作集）：回归护栏，不是微基准。
 // 阈值刻意留出数倍余量；当前实测值由「性能阈值」步骤每次运行打印，这里不写基线数字（会漂移）。
@@ -66,6 +68,7 @@ File.WriteAllText(gateWorkspace,
     "<Solution>\n" +
     $"  <Project Path=\"{System.Security.SecurityElement.Escape(csproj)}\" />\n" +
     $"  <Project Path=\"{System.Security.SecurityElement.Escape(coreProj)}\" />\n" +
+    $"  <Project Path=\"{System.Security.SecurityElement.Escape(winProj)}\" />\n" +
     $"  <Project Path=\"{System.Security.SecurityElement.Escape(testProj)}\" />\n" +
     $"  <Project Path=\"{System.Security.SecurityElement.Escape(headlessProj)}\" />\n" +
     "</Solution>\n",
@@ -86,11 +89,12 @@ var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
         return buildResult;
     }),
     // 格式放进 fast 档：格式问题在改动当场暴露，比拖到提交时便宜。
-    // 四个工程互不写文件，并行跑；步骤行仍按工程分别汇报，任一违规仍使对应步骤失败。
+    // 五个工程互不写文件，并行跑；步骤行仍按工程分别汇报，任一违规仍使对应步骤失败。
     ("格式", () => FormatStep(0)),
     ("格式（核心层）", () => FormatStep(1)),
     ("格式（单元测试）", () => FormatStep(2)),
     ("格式（界面测试）", () => FormatStep(3)),
+    ("格式（WinUI 壳）", () => FormatStep(4)),
 };
 if (tier == "full")
 {
@@ -323,6 +327,9 @@ string EnsureAuditSettled()
         Task.Run(() => RunCaptured("dotnet", root,
             ["format", headlessProj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
             "运行 dotnet format tests/ClipVault.HeadlessTests/ClipVault.HeadlessTests.csproj whitespace 修复后重跑")),
+        Task.Run(() => RunCaptured("dotnet", root,
+            ["format", winProj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
+            "运行 dotnet format src/ClipVault.Win/ClipVault.Win.csproj whitespace 修复后重跑")),
     ];
     var res = formatTasks[index].GetAwaiter().GetResult();
     PrintCaptured(res.Lines);
@@ -401,6 +408,7 @@ static void PrintCaptured(string[] lines)
     [
         lockFile,
         coreLockFile,
+        winLockFile,
         Path.Combine(root, "tests", "ClipVault.Tests", "packages.lock.json"),
         Path.Combine(root, "tests", "ClipVault.HeadlessTests", "packages.lock.json"),
     ];

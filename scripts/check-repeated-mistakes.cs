@@ -124,6 +124,7 @@ using System.Text.RegularExpressions;
 
 const string Src = "src/ClipVault";
 const string CoreSrc = "src/ClipVault.Core";
+const string WinSrc = "src/ClipVault.Win";
 const string Csproj = Src + "/ClipVault.csproj";
 const string StateOwner = CoreSrc + "/ViewModels/MainViewModel.cs";
 const string TokensFile = Src + "/Theme/Tokens.axaml";
@@ -704,15 +705,17 @@ static List<string> CheckProjectConsistency(string root)
             continue;
         }
         string text = File.ReadAllText(path);
+        bool winUi = new Regex(@"<UseWinUI>\s*true\s*</UseWinUI>", RegexOptions.IgnoreCase).IsMatch(text);
         var tfm = new Regex(@"<TargetFramework>\s*([^<]+?)\s*</TargetFramework>").Match(text);
         if (!tfm.Success)
         {
             errors.Add($"{rel}: missing <TargetFramework>; keep it identical to {Csproj} ({appTfm})");
         }
-        else if (tfm.Groups[1].Value != appTfm)
+        else if (tfm.Groups[1].Value != appTfm &&
+                 !(winUi && tfm.Groups[1].Value.StartsWith(appTfm + "-windows", StringComparison.Ordinal)))
         {
             errors.Add($"{rel}: <TargetFramework>{tfm.Groups[1].Value}</TargetFramework> differs from " +
-                       $"{Csproj} ({appTfm}); the app csproj is the single source of truth, change both together");
+                       $"{Csproj} ({appTfm}); only UseWinUI projects may use {appTfm}-windows<版本>，其余工程以主工程为唯一来源，一起改");
         }
         if (!new Regex(@"<TreatWarningsAsErrors>\s*true\s*</TreatWarningsAsErrors>").IsMatch(text))
         {
@@ -1220,8 +1223,8 @@ static List<string> CheckSelfTestFixedWaits(string root, string? gitRef)
 static IEnumerable<(string Rel, string Text)> SourceFiles(string root, string? gitRef, string[]? patterns = null)
 {
     patterns ??= ["*.cs"];
-    // 核心层抽到 src/ClipVault.Core 后仍属应用源码，规则 1/2/6/9/25 必须同时扫描两个工程。
-    string[] sourceRoots = [Src, CoreSrc];
+    // 核心层（src/ClipVault.Core）与 WinUI 壳（src/ClipVault.Win）都属应用源码，规则 1/2/6/9/25 必须一起扫描。
+    string[] sourceRoots = [Src, CoreSrc, WinSrc];
     if (gitRef is not null)
     {
         foreach (var sourceRoot in sourceRoots)

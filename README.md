@@ -151,7 +151,8 @@ ClipVault/
 
 | 路径 | 内容 |
 |---|---|
-| `src/ClipVault/` | Avalonia 12 应用壳（视图层） |
+| `src/ClipVault/` | Avalonia 12 应用壳（视图层，Phase 1 期间作行为参照） |
+| `src/ClipVault.Win/` | WinUI 3 壳（Phase 1 迁移中：应用外壳骨架 + `--phase1-validate` 小验证入口） |
 | `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |
 | `src/ClipVault/Views/` | 主窗口、媒体库视图、剪辑台与各里程碑 `--selftest*` 自测 |
 | `src/ClipVault.Core/` | 核心层（与 UI 无关，供壳与测试工程引用） |
