@@ -122,6 +122,53 @@ public sealed class LibraryStoreCoreTests
         Assert.AreEqual(1, relocated.MissingRemaining);
     }
 
+    [TestMethod]
+    public void IngestBatchDeduplicatesByPathThenFingerprintWithinOneTransaction()
+    {
+        var store = NewStore();
+        string dir = Path.GetDirectoryName(store.DbPath)!;
+        string a = Path.Combine(dir, "dup-a.mp4");
+        string b = Path.Combine(dir, "dup-b.mp4");
+        string c = Path.Combine(dir, "dup-c.mp4");
+        File.WriteAllBytes(a, SelfTestSupport.MakeBytes(3000, 5));
+        File.WriteAllBytes(b, SelfTestSupport.MakeBytes(3000, 5)); // 与 a 内容相同 → 同指纹
+        File.WriteAllBytes(c, SelfTestSupport.MakeBytes(3100, 6));
+        var info = SelfTestSupport.FakeMediaInfo(30, 1280, 720, "h264", "High", "yuv420p", "aac", 48000, 2, 2_000_000);
+        string fpA = Fingerprint.ComputeQuick(a);
+        string fpC = Fingerprint.ComputeQuick(c);
+
+        // 同一批内同路径重复：第一条新建，第二条复用
+        var sameBatch = store.IngestBatch(new[]
+        {
+            new IngestBatchItem { Path = a, Info = info, Fingerprint = fpA },
+            new IngestBatchItem { Path = a, Info = info, Fingerprint = fpA },
+        });
+        Assert.AreEqual(2, sameBatch.Count);
+        Assert.IsTrue(sameBatch[0].Created);
+        Assert.IsFalse(sameBatch[1].Created);
+        Assert.AreEqual(sameBatch[0].EntryId, sameBatch[1].EntryId);
+        Assert.AreEqual(1, store.CountEntries());
+
+        // 同指纹不同路径：复用已有条目并把路径更新到新文件
+        var byFingerprint = store.IngestBatch(new[]
+        {
+            new IngestBatchItem { Path = b, Info = info, Fingerprint = fpA },
+        });
+        Assert.IsFalse(byFingerprint[0].Created);
+        Assert.AreEqual(sameBatch[0].EntryId, byFingerprint[0].EntryId);
+        Assert.AreEqual(1, store.CountEntries());
+        Assert.AreEqual(Path.GetFullPath(b), store.GetById(sameBatch[0].EntryId)!.FilePath);
+
+        // 新路径 + 新指纹：新建条目
+        var distinct = store.IngestBatch(new[]
+        {
+            new IngestBatchItem { Path = c, Info = info, Fingerprint = fpC },
+        });
+        Assert.IsTrue(distinct[0].Created);
+        Assert.AreNotEqual(sameBatch[0].EntryId, distinct[0].EntryId);
+        Assert.AreEqual(2, store.CountEntries());
+    }
+
     private static (long EntryId, string Path) AddSyntheticEntry(
         LibraryStore store, string name, int size, int seed, double duration,
         int width, int height, string videoCodec, string audioCodec, string code, string title,

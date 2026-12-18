@@ -26,7 +26,7 @@ Preconditions: build target or packaged `dist/ClipVault`, test clips exist, no o
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name m5-benchmark-dev --scenario m5 --root .artifacts/verify-clipvault/roots/m5-verify
   ```
-  Expect `selftest: PASS`; `Metrics.selftest_mode == "m5"`, `batch_ingest_ms`, `batch_ingest_rate_per_s`, `real_batch_ingest_ms`, `backup_export_ms`, `backup_import_ms`, etc. Keep the default count of 1000: `--benchmark-count N` does change the synthetic count, but the pagination check hardcodes offsets 800/1000 and expects 200 results on page 5, so any `N != 1000` fails that check. If you must run a different count, expect and report the pagination failure; do not treat it as a product regression.
+  Expect `selftest: PASS`; `Metrics.selftest_mode == "m5"`, `batch_ingest_ms`, `batch_ingest_rate_per_s`, `real_batch_ingest_ms`, `backup_export_ms`, `backup_import_ms`, etc. `--benchmark-count N` changes the synthetic count and pagination offsets derive from N (default 1000 uses offsets 0 / 800 / 1000). Use `--benchmark-count 10000` to cover the large-batch duplicate-ingest regression (`batch_repeat_ingest_ms`); the same thresholds apply.
 - **Packaged M5:**
   ```
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m5-dist --scenario m5 --root .artifacts/verify-clipvault/roots/m5-dist

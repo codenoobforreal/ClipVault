@@ -57,6 +57,7 @@ public sealed class LibraryStoreMigrationTests
         store.Initialize();
 
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var indexes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long nextValue = 0;
         long userVersion = 0;
         using (var conn = new SqliteConnection($"Data Source={db}"))
@@ -67,6 +68,12 @@ public sealed class LibraryStoreMigrationTests
                 cmd.CommandText = "PRAGMA table_info(entries)";
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read()) columns.Add(reader.GetString(1));
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='entries'";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read()) indexes.Add(reader.GetString(0));
             }
             using (var cmd = conn.CreateCommand())
             {
@@ -83,6 +90,9 @@ public sealed class LibraryStoreMigrationTests
         Assert.IsTrue(columns.Contains("original_file_name"));
         Assert.IsTrue(columns.Contains("placeholder_no"));
         Assert.IsTrue(columns.Contains("title_is_placeholder"));
+        // 旧库升级也要补齐去重查询依赖的索引，否则重复批量入库会退化为全表扫描。
+        Assert.IsTrue(indexes.Contains("idx_entries_file_path"));
+        Assert.IsTrue(indexes.Contains("idx_entries_fingerprint"));
         Assert.AreEqual(1L, nextValue);
         Assert.AreEqual(LibraryStore.SchemaVersion, userVersion);
 

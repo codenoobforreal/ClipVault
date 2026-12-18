@@ -219,20 +219,25 @@ internal sealed class ImportBenchmarkVerification
                 $"库内 {syntheticCount} 条：Alpha 命中 {sAlpha.TotalCount}（{msAlpha} ms），压测命中 {sCn.TotalCount}（{msCn} ms），8 条件组合命中 {sCombo.TotalCount}（{msCombo} ms，期望 {metaCount / 4}）");
 
             // ---------- 5. 大库分页与在线/丢失统计 ----------
+            // 偏移按实际合成条数推导（默认 1000 时即 0 / 800 / 1000），让 --selftest-m5-count 10000 也能验证分页。
+            const int pageSize = 200;
+            int lastOffset = (syntheticCount - 1) / pageSize * pageSize;
+            int lastPageCount = syntheticCount - lastOffset;
+            int overOffset = lastOffset + pageSize;
             var swPage = Stopwatch.StartNew();
-            var page1 = store.Search(new EntryQuery(), 200, 0);
-            var page5 = store.Search(new EntryQuery(), 200, 800);
-            var pageOver = store.Search(new EntryQuery(), 200, 1000);
+            var page1 = store.Search(new EntryQuery(), pageSize, 0);
+            var pageLast = store.Search(new EntryQuery(), pageSize, lastOffset);
+            var pageOver = store.Search(new EntryQuery(), pageSize, overOffset);
             swPage.Stop();
             bool pageOk = page1.TotalCount == syntheticCount
                 && page1.OnlineCount == syntheticCount && page1.MissingCount == 0
-                && page1.Entries.Count == 200 && page1.HasMore
-                && page5.Entries.Count == 200 && !page5.HasMore
+                && page1.Entries.Count == Math.Min(pageSize, syntheticCount) && page1.HasMore == (syntheticCount > pageSize)
+                && pageLast.Entries.Count == lastPageCount && !pageLast.HasMore
                 && pageOver.Entries.Count == 0 && !pageOver.HasMore
                 && swPage.ElapsedMilliseconds <= 3000;
             report.Metrics["pagination_query_ms"] = swPage.ElapsedMilliseconds;
             report.AddCheck("大库分页与在线/丢失统计", pageOk,
-                $"总 {page1.TotalCount}（在线 {page1.OnlineCount}，丢失 {page1.MissingCount}）；首页 {page1.Entries.Count} 条 HasMore={page1.HasMore}，偏移 800 返回 {page5.Entries.Count} 条 HasMore={page5.HasMore}，越界返回 {pageOver.Entries.Count} 条；3 次查询耗时 {swPage.ElapsedMilliseconds} ms");
+                $"总 {page1.TotalCount}（在线 {page1.OnlineCount}，丢失 {page1.MissingCount}）；首页 {page1.Entries.Count} 条 HasMore={page1.HasMore}，偏移 {lastOffset} 返回 {pageLast.Entries.Count} 条 HasMore={pageLast.HasMore}，偏移 {overOffset} 返回 {pageOver.Entries.Count} 条；3 次查询耗时 {swPage.ElapsedMilliseconds} ms");
 
             // ---------- 6. 大库文件状态刷新与丢失标记 ----------
             string victimPath = items[^1].Path;

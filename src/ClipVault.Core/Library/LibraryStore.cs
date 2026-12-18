@@ -76,6 +76,7 @@ public sealed partial class LibraryStore
             CREATE INDEX IF NOT EXISTS idx_entries_code ON entries(code);
             CREATE UNIQUE INDEX IF NOT EXISTS ux_entries_code ON entries(code) WHERE code <> '';
             CREATE INDEX IF NOT EXISTS idx_entries_fingerprint ON entries(fingerprint);
+            CREATE INDEX IF NOT EXISTS idx_entries_file_path ON entries(file_path);
             CREATE INDEX IF NOT EXISTS idx_entries_duration ON entries(duration);
             CREATE INDEX IF NOT EXISTS idx_entries_size ON entries(width, height);
             CREATE INDEX IF NOT EXISTS idx_entries_file_status ON entries(file_status);
@@ -308,20 +309,23 @@ public sealed partial class LibraryStore
         string mtime = File.Exists(path) ? File.GetLastWriteTimeUtc(path).ToString("o") : "";
         string now = NowIso();
 
+        // 分两次走索引查询（路径优先、再指纹），替代 OR 全表扫描：
+        // 重复入库 10k 条时旧写法随库规模平方级退化；两处查询都用 idx_entries_file_path / idx_entries_fingerprint。
         long? existingId = null;
         using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = tx;
-            cmd.CommandText = """
-                SELECT id FROM entries
-                WHERE file_path = $path OR ($fp <> '' AND fingerprint = $fp)
-                ORDER BY (file_path = $path) DESC, id ASC
-                LIMIT 1
-                """;
+            cmd.CommandText = "SELECT id FROM entries WHERE file_path = $path ORDER BY id ASC LIMIT 1";
             cmd.Parameters.AddWithValue("$path", path);
+            if (cmd.ExecuteScalar() is long byPath) existingId = byPath;
+        }
+        if (existingId is null && fingerprint.Length > 0)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT id FROM entries WHERE fingerprint = $fp ORDER BY id ASC LIMIT 1";
             cmd.Parameters.AddWithValue("$fp", fingerprint);
-            var r = cmd.ExecuteScalar();
-            if (r is long l) existingId = l;
+            if (cmd.ExecuteScalar() is long byFp) existingId = byFp;
         }
 
         if (existingId is long eid)
