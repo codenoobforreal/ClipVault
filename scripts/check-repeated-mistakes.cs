@@ -125,7 +125,13 @@
 //      open read that list; a second hand-copied array drifts (an unguarded dropped .bat/.exe
 //      once flowed through mpv failure into SystemPlayer's UseShellExecute). SystemPlayer.Open
 //      also rejects non-video paths at that choke point. Checked on both trees.
-//      (rules 22-27 are checked on both trees)
+//  28. Every interactive control in src/ClipVault.Win/**/*.xaml (Button, TextBox, ComboBox,
+//      ListBox, ListView, Expander, MenuFlyoutItem, etc.) carries a non-empty
+//      AutomationProperties.AutomationId. The first WinUI port shipped 60+ controls with
+//      none, so keyboard/screen-reader automation could not address them; new controls copy
+//      the nearest example, so the check names the tag and the attribute to add.
+//      Checked on both trees.
+//      (rules 22-28 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -219,6 +225,7 @@ try
     errors.AddRange(CheckTrimLockIsolation(root, gitRef));
     errors.AddRange(CheckSelfTestFixedWaits(root, gitRef));
     errors.AddRange(CheckVideoFormatSource(root, gitRef));
+    errors.AddRange(CheckXamlAccessibility(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckReleaseNotes(root, gitRef));
     errors.AddRange(CheckColors(root, gitRef));
@@ -261,7 +268,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1351,6 +1358,32 @@ static List<string> CheckVideoFormatSource(string root, string? gitRef)
     return errors;
 }
 
+// --------------------------------------------------------------------------- rule 28
+
+static List<string> CheckXamlAccessibility(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var controlRe = new Regex(
+        @"<(Button|HyperlinkButton|RepeatButton|ToggleButton|TextBox|RichEditBox|PasswordBox|NumberBox|AutoSuggestBox|ComboBox|CheckBox|RadioButton|RadioButtons|ToggleSwitch|Slider|ListBox|ListView|GridView|Expander|MenuFlyoutItem|AppBarButton|NavigationViewItem|TabViewItem)(?=[\s/>])[^<>]*>",
+        RegexOptions.Singleline);
+    var idRe = new Regex(@"AutomationProperties\.AutomationId=""[^""]+""");
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.xaml"]))
+    {
+        foreach (Match m in controlRe.Matches(text))
+        {
+            if (idRe.IsMatch(m.Value))
+            {
+                continue;
+            }
+            int line = LineNumberAt(text, m.Index);
+            string tag = m.Groups[1].Value;
+            errors.Add($"{rel}:{line}: <{tag}> 缺少非空 AutomationProperties.AutomationId；" +
+                       $"给交互控件补 AutomationProperties.AutomationId=\"<稳定英文标识>\"（键盘、读屏与 UI 自动化都靠它定位）");
+        }
+    }
+    return errors;
+}
+
 // --------------------------------------------------------------------------- inputs
 
 static IEnumerable<(string Rel, string Text)> SourceFiles(string root, string? gitRef, string[]? patterns = null)
@@ -1476,6 +1509,20 @@ static IEnumerable<string> GitTree(string root, string gitRef, string? path)
 // --------------------------------------------------------------------------- plumbing
 
 static string[] SplitLines(string text) => text.Replace("\r\n", "\n").Split('\n');
+
+static int LineNumberAt(string text, int index)
+{
+    int line = 1;
+    int end = Math.Min(index, text.Length);
+    for (int i = 0; i < end; i++)
+    {
+        if (text[i] == '\n')
+        {
+            line++;
+        }
+    }
+    return line;
+}
 
 static string FindRepoRoot(string start)
 {
