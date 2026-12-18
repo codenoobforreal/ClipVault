@@ -18,6 +18,12 @@ using System.Xml.Linq;
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
+// 子进程统一关闭 dotnet CLI 遥测/首次体验提示：遥测落盘在受限网络下会阻塞约 10 秒，
+// 足以让测试步骤（阈值 5s）假失败；这里设进程级环境变量，所有子进程继承。
+Environment.SetEnvironmentVariable("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
+Environment.SetEnvironmentVariable("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1");
+Environment.SetEnvironmentVariable("DOTNET_NOLOGO", "1");
+
 string root = FindRepoRoot(Environment.CurrentDirectory);
 string winProj = Path.Combine(root, "src", "ClipVault.Win", "ClipVault.Win.csproj");
 string coreProj = Path.Combine(root, "src", "ClipVault.Core", "ClipVault.Core.csproj");

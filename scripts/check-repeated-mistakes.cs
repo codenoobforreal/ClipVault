@@ -95,6 +95,9 @@
 //      src/ClipVault.Win/SelfTest pass a launcher callback to SystemPlayer.Open (never
 //      null); M4-style button checks set SystemOpenLauncherOverride first; production's
 //      user-initiated shell open stays intact. [both trees]
+//  39. scripts/gate.cs disables dotnet CLI telemetry for all child processes
+//      (Environment.SetEnvironmentVariable("DOTNET_CLI_TELEMETRY_OPTOUT", "1")) so timed
+//      steps do not flake on a ~10s network telemetry timeout. [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
@@ -204,6 +207,7 @@ try
     errors.AddRange(CheckKeyframeSettingsSource(root, gitRef));
     errors.AddRange(CheckSelftestShellBoundary(root, gitRef));
     errors.AddRange(CheckCheckCounts(root, gitRef));
+    errors.AddRange(CheckGateTelemetry(root, gitRef));
     if (gitRef is null)
     {
         errors.AddRange(CheckFfmpegRuntime(root));
@@ -1074,6 +1078,27 @@ static List<string> CheckCheckCounts(string root, string? gitRef)
             errors.Add($"{rel}:{lineno}: 硬编码了自测检查项数量（场景一变就漂移）；数量由 " +
                        ".agents/skills/verify-clipvault/scripts/control_clipvault.cs 的 EXPECTED_CHECKS " +
                        "在运行时断言并打印（selftest: PASS checks=N/M），改成引用这条运行时输出");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 39
+
+static List<string> CheckGateTelemetry(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var optOutRe = new Regex(@"DOTNET_CLI_TELEMETRY_OPTOUT""\s*,\s*""1""");
+    foreach (var (rel, text) in LiveSurfaceFiles(root, gitRef))
+    {
+        if (rel != "scripts/gate.cs")
+        {
+            continue;
+        }
+        if (!text.Contains("Environment.SetEnvironmentVariable", StringComparison.Ordinal) || !optOutRe.IsMatch(text))
+        {
+            errors.Add("scripts/gate.cs: 子进程未关闭 dotnet CLI 遥测（网络受限时遥测落盘超时约 10 秒会让计时步骤假失败）；" +
+                       "在脚本开头调用 Environment.SetEnvironmentVariable(\"DOTNET_CLI_TELEMETRY_OPTOUT\", \"1\")，子进程自动继承");
         }
     }
     return errors;
