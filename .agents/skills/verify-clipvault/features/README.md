@@ -4,34 +4,25 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 ## Baseline preconditions
 
-- Run every command from the repository root `C:/project/clipvault` (Git Bash on Windows).
-- Helper invocation: `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- <command>`.
-- Choose one target: dev (`src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe`, bundle root = repo root) or dist (`dist/ClipVault/ClipVault.exe`, bundle root = `dist/ClipVault`). Default is dev; pass `--target dist` for the green package.
-- Optional isolated writable root: pass `--root .artifacts/verify-clipvault/roots/<label>` to `doctor`/`selftest`/`capture`/`launch`. The helper sets `CLIPVAULT_ROOT` so the app writes `config.json`, `data/clipvault.log`, and `proxies/` only under that dir, while tools still come from the target's bundle root. This is the recommended baseline for fresh-profile proofs and leaves the repo's `data/`/`proxies/` untouched.
-- Build the dev target before verifying code changes: `dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug`. Rebuild the package with `dotnet run scripts/pack.cs` or `... control_clipvault.cs pack` if `dist/` is stale.
+Start from `../SKILL.md` (Launch / Doctor): repository root, helper invocation, dev|dist target, isolated root, build, doctor gate, teardown, and ready/pass rules. Feature-specific preconditions:
+
 - Seed media: `testdata/clip_4k_h264.mp4` (3840×2160, 30 fps, H.264 High, 12.00 s, AAC) and `testdata/clip_4k_hevc10.mp4` (3840×2160, HEVC Main10, 8.00 s). Regenerate with `dotnet run scripts/make-testdata.cs` if missing; doctor validates their shape.
 - `config.json` in the app root must have `"defaultQuality": "source"` (if the root is fresh, the app creates the defaults on launch).
-- Run `doctor` (with the target and optional root flag) and require exit 0 before driving. Fix every `FAIL` line first.
-- No other `ClipVault.exe` may be running. The helper refuses to launch or selftest when a foreign instance exists; never drive an instance started outside this verification run.
 - An interactive, unlocked Windows desktop is required: selftest and GUI capture create a real window and libmpv child HWND. A headless/locked session is an environment failure, not a product failure.
-- Each run writes evidence to `.artifacts/verify-clipvault/` (git-ignored). Proof artifacts survive cleanup. Isolated root dirs under `.artifacts/verify-clipvault/roots/` are scratch cache/log, not evidence.
+- Each run writes evidence to `.artifacts/verify-clipvault/` (git-ignored); proof artifacts survive cleanup. Isolated root dirs under `.artifacts/verify-clipvault/roots/` are scratch cache/log, not evidence.
 
 ## Driving conventions
 
 - Start every recipe from the baseline state above unless its preconditions say otherwise.
-- Use the helper for all scripted behavior. `selftest` drives the app's built-in `--selftest` entry (`--proxy-height` 480, 720, or 1080 selects the tier run; scenario check counts are in `../SKILL.md`). `capture` opens the GUI with an optional startup video and captures the whole window with `PrintWindow`. Neither moves the cursor, steals focus, or sends OS-level synthetic keyboard or mouse input.
-- Type every command literally, with the exact clip paths, names, and flags shown in the recipe.
-- A `selftest` proof requires exit code 0 **and** `report.json` with `Passed: true`. The helper prints each check as `[PASS]`/`[FAIL]` and forces a non-zero exit if either is missing.
-- For GUI proofs, use `capture ... --out <png>` (one-shot) or `launch` + `screenshot --out <png>` + `stop`. Name the PNG after the feature and state being proven.
+- Use the helper for all scripted behavior (`selftest`, `capture`, `launch`/`screenshot`). Type every command literally, with the exact clip paths, names, and flags shown in the recipe.
 - Exercise both clips (H.264 and HEVC Main10) when the feature claims codec-independent behavior.
 - Restore anything a manual step changed (target selection, `config.json`) before leaving. Do not delete evidence or evidence-bearing PNGs/reports.
 
 ## Proof and skip reporting
 
+Follow `../SKILL.md` Evidence proof standards. In addition:
+
 - Capture the user action and the resulting state, not only the final screen.
-- selftest proof includes `report.json`, `stdout.txt`, `exitcode.txt`, and `clipvault-log.txt` under `.artifacts/verify-clipvault/<name>/`.
-- GUI proof includes the window PNG (title bar + video frame + time text + playback badge visible) and its `<png>.log.txt` excerpt.
-- Mutation/side-effect proof requires a second view: the proxy file on disk probed by ffprobe (`<tier>p 代理文件（H.264 High <height>）` + `代理与原片时长对齐` checks, `metrics.proxy_path` exists), or the log's `startup: root=...` tool-resolution line.
 - Record the feature ID, check names, and entry point used with every artifact.
 - Report an unreachable or unscripted path with the attempted path and the unmet precondition. Known unscripted entry points: `打开视频` file picker, drag-drop onto the window, real pointer input (clicking the play/pause button, opening/selecting in the ComboBox popup, mouse press/move/release on the timeline), `config.json` `defaultQuality` values other than `source` and custom tool-path overrides, copying the package to another machine, and Windows SmartScreen/first-run prompts.
 - Scripted but not OS-level: keyboard shortcut checks invoke the same handlers wired to the window `KeyboardAccelerator`s (accelerator binding itself is covered by real `SendInput` injection in `--phase1-validate`, not by selftest); proxy selection sets `QualityBox.SelectedIndex` (fires the real `SelectionChanged` handler); timeline checks call the scrub handlers `TimelineCanvas` raises directly; fallback failure is injected at the ffmpeg process boundary. State these limits when a task is specifically about OS input routing.
