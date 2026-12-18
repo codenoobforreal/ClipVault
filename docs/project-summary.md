@@ -208,7 +208,7 @@ ClipVault/
 
 待办：
 
-- 正式分发前保留 FFmpeg（GPLv3）与 libmpv（LGPL 构建）的许可与源码声明。
+- FFmpeg（GPLv3）与 libmpv（LGPL 构建）的许可与源码声明已落地到仓库根 `THIRD-PARTY-NOTICES.md` 与 `licenses/`，并由 `scripts/pack.cs` 随绿色目录分发。
 - WinUI 3 工程使用手写 csproj（`WindowsPackageType=None` + `WindowsAppSDKSelfContained=true`），不依赖 MSIX 或模板。
 
 ---
@@ -224,10 +224,10 @@ M0 已验证以下风险，结果见 `docs/m0-report.md`：
 
 仍待处理：
 
-- libmpv 版本固定与 LGPL 或 GPL 许可合规。libmpv 默认 GPLv2+，闭源分发需要 LGPL 构建。
-- 混合 DPI 多屏和 125%、150% 缩放未验证。
+- 混合 DPI 多屏和 125%、150% 缩放未验证（需真机）。
 - macOS 适配：VideoToolbox 硬解、`NSView` 嵌入、签名与公证（暂缓）。
-- 正式分发前固定 libmpv 官方构建并确认 LGPL/GPL 合规；混合 DPI、跨机迁移与真实上千大文件 FFprobe 批量导入未实测。
+- 跨机迁移与真实上千大文件 FFprobe 批量导入未实测（需真机/真实素材）。
+- 已完成：libmpv 固定为 zhongfly/mpv-winbuild LGPL 构建（mpv commit `9880c3f7a5`），FFmpeg 固定为 7.1-full_build-shared（GPLv3）；绿色目录随包附带 `THIRD-PARTY-NOTICES.txt` 与 `licenses/GPL-3.0.txt`、`licenses/LGPL-2.1.txt`（见仓库根 `THIRD-PARTY-NOTICES.md`）。
 
 ---
 

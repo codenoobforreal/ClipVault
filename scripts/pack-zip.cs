@@ -62,6 +62,7 @@ string[] required =
     "ClipVault.exe", "ClipVault.pri", "e_sqlite3.dll", "config.json", "runtime/VERSIONS.txt",
     "runtime/ffmpeg/ffmpeg.exe", "runtime/ffmpeg/ffprobe.exe",
     "runtime/libmpv/win-x64/libmpv-2.dll",
+    "THIRD-PARTY-NOTICES.txt", "licenses/GPL-3.0.txt", "licenses/LGPL-2.1.txt",
 ];
 foreach (var rel in required)
 {

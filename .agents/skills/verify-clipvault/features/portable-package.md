@@ -4,7 +4,7 @@ The green build is the self-contained portable directory `dist/ClipVault/`: copy
 
 ## Sub-features
 
-- `pack-layout` `dist/ClipVault/` contains `ClipVault.exe`, `ClipVault.pri`, `e_sqlite3.dll`, the self-contained Windows App SDK runtime DLLs (no pdb, language resources limited to `zh-CN`/`en-us`), `runtime/ffmpeg/ffmpeg.exe`, `runtime/ffmpeg/ffprobe.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`, `data/`, `proxies/`, `thumbs/`, `backups/`, and `config.json`.
+- `pack-layout` `dist/ClipVault/` contains `ClipVault.exe`, `ClipVault.pri`, `e_sqlite3.dll`, the self-contained Windows App SDK runtime DLLs (no pdb, language resources limited to `zh-CN`/`en-us`), `runtime/ffmpeg/ffmpeg.exe`, `runtime/ffmpeg/ffprobe.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`, `data/`, `proxies/`, `thumbs/`, `backups/`, `config.json`, `THIRD-PARTY-NOTICES.txt`, and `licenses/{GPL-3.0,LGPL-2.1}.txt`.
 - `pack-selftest` the packaged exe passes the full selftest (all checks pass, including keyboard shortcuts pushed to the real ComboBox focus) using bundled tools, proving libmpv and FFmpeg resolve inside `dist/ClipVault`.
 - `pack-root` the packaged app uses `dist/ClipVault` as its bundle/writable root by default: its log goes to `dist/ClipVault/data/clipvault.log` and proxies to `dist/ClipVault/proxies/`.
 - `pack-gui` the packaged exe opens the ClipVault window and plays a 4K original in-app like the dev build.

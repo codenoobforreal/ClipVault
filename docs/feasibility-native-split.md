@@ -267,9 +267,9 @@ clipvault/
 | # | 验证项 | 说明 |
 |---|---|---|
 | E | **性能基线实测**（Avalonia 现役） | 启动时间、常驻内存、万条目滚动帧率，给重开条件（>2s / >300MB / 持续掉帧）一个实测对照数 |
-| F | 混合 DPI 多屏 + 125%/150% 缩放 | `docs/project-summary.md` §9 遗留，Avalonia 侧也从未验证 |
-| G | 真实上千大文件 FFprobe 批量导入实测 | M5 压测是合成数据，真实盘符/大文件未跑过 |
-| H | libmpv 版本固定 + LGPL/GPL 许可合规确认 | 正式分发前必须闭环 |
+| F | 混合 DPI 多屏 + 125%/150% 缩放 | 待真机：`docs/project-summary.md` §9 遗留，当前仅单屏 96DPI 验证 `PerMonitorV2` 生效 |
+| G | 真实上千大文件 FFprobe 批量导入实测 | 待真机/真实素材：M5 压测是合成数据 + 20 个真实小片，真实盘符/大文件与跨机迁移未跑过 |
+| H | libmpv 版本固定 + LGPL/GPL 许可合规确认 | **已完成（2026-12-18）**：libmpv 固定 zhongfly LGPL 构建（mpv commit `9880c3f7a5`）、FFmpeg 固定 7.1-full_build-shared（GPLv3）；`THIRD-PARTY-NOTICES.md` 与 `licenses/GPL-3.0.txt`、`licenses/LGPL-2.1.txt` 由 `pack.cs` 随绿色目录分发 |
 
 ### 7.3 建议执行顺序
 
@@ -290,7 +290,7 @@ clipvault/
 | 10k 查询面（M5 压测） | 搜索 20 ms、分页 64 ms、状态刷新 207 ms、导出 141 ms、重建导入 2.35 s | — | 全部富余 |
 | **真实发现**：10k 重复入批去重 | 原 **46.2 s**（阈值 20 s，FAIL）→ 修复后 **1.1 s**（见 §11.2 修复记录） | 首次写入同量 10.7 s → 1.8 s | 根因：`file_path` 缺索引 + 去重 OR 查询退化为全表扫描；修复后 10k M5 11/11 PASS |
 
-证据：`.artifacts/verify-clipvault/bench/bench-dist-20261218-112342.json`、`.artifacts/verify-clipvault/spike-e-10k/report.json`；滚动场景插桩在工作树 `spike-winui3` 的 `MainWindow.SelfTest.Scroll.cs`（`--selftest-scrollperf`）。
+证据：`.artifacts/verify-clipvault/bench/bench-dist-20261218-112342.json`、`.artifacts/verify-clipvault/spike-e-10k/report.json`、`.artifacts/scrollperf-10k*.json`；滚动场景插桩已归档到 `.artifacts/archive/spike-winui3/`（原 `spike-winui3` 工作树清理）。
 
 #### Spike A：WinUI 3 + mpv 嵌入（已完成，**PASS**）
 
@@ -398,7 +398,7 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 2. **语言维持 C#**：性能热点已全是原生进程/原生库，换语言收益不可观测；包体积真战场是 FFmpeg/libmpv 构建裁剪（已推迟至功能基本成型）。
 3. **Windows UI 定案：WinUI 3，1.0 之前完成窗口壳迁移**——Spike A–D 全部通过或可化解（A 绿：mpv 嵌入与 airspace 兜底；B 绿：表格两条路线均过 10k；C 黄：slim+AOT 约 63MB 由打包纪律化解；D 绿：AOT 启动 91–125ms）。Avalonia 壳仅作迁移期参照，Phase 2 删除。详细方案见 §11。
 4. **macOS 原生只有 Swift + AppKit 一个真实选项**，代价是核心层双实现 + 契约测试 + mac 硬件前置；已推迟至 Windows 1.0 之后。
-5. 当前下一步：按 §11 启动 **Phase 0（抽 `ClipVault.Core`）**，待决策者指令后开工。
+5. 当前状态：Phase 0–2 已完成（见 §11.2）；Windows 1.0 收尾只剩需真机/人工验证的 F（混合 DPI 多屏）与 G（真实上千大文件批导/跨机迁移）；Phase 3（mac 原生化）待 mac 硬件后启动。
 
 ---
 
@@ -446,7 +446,7 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 - **Phase 1 出口核验（2026-12-18，完成）**：
   - AOT 发布接入：`ClipVault.Win.csproj` 增加 `<PublishAot>true</PublishAot>`（放工程属性而非命令行 `-p:`，不再向 `ClipVault.Core` 传播，`Core/packages.lock.json` 无变化）；Win 工程自身锁文件新增 `Microsoft.DotNet.ILCompiler` 11.0.1、`Microsoft.NET.ILLink.Tasks` 11.0.1、`runtime.win-x64.Microsoft.DotNet.ILCompiler` 11.0.1（预期项）；`TimelineCanvas` 补 `partial`（CsWinRT1028）。
   - **AOT 兼容修复**：NativeAOT 下媒体库筛选 ComboBox 的 `ItemsSource="{x:Bind Vm.*Options}"` 赋 `IReadOnlyList<FilterOption>` 抛 0x80070057 并导致 0xC000027B（Microsoft.UI.Xaml.dll）崩溃；改为构造时用代码填充 `ComboBoxItem`（`Tag=FilterOption`）并做 `SelectedIndex` / `SelectionChanged` 双向同步（与画质下拉同模式，AOT 已验证）。其余 XAML `x:Bind` 仅保留 DataTemplate 内直接属性绑定（AOT 验证可用）。
-  - 产物体积（`.artifacts/phase1-aot-final/`，`dotnet publish -c Release`）：发布目录 119.1 MB（含 pdb 47.3 MB），去 pdb 71.8 MB；按发布口径剔除 pdb 与非 zh-CN/en-us 语言 MUI 后，绿色目录 `.artifacts/winui-dist-final/ClipVault/` 应用本体 **68.5 MB**（71 个文件，满足 ≤ ~70MB），exe 10.2 MB；含 runtime 资产（FFmpeg + libmpv 249.7 MB）整目录 318.2 MB。
+  - 产物体积（`.artifacts/phase1-aot-final/`，`dotnet publish -c Release`）：发布目录 119.1 MB（含 pdb 47.3 MB），去 pdb 71.8 MB；按发布口径剔除 pdb 与非 zh-CN/en-us 语言 MUI 后，绿色目录 `.artifacts/winui-dist-final/ClipVault/` 应用本体 **68.5 MB**（71 个文件，满足 ≤ ~70MB），exe 10.2 MB；含 runtime 资产（FFmpeg + libmpv 249.7 MB）整目录 318.2 MB。（中间发布产物约 440MB，已随工作树清理；数据保留在本节。）
   - 产物级验证（在 AOT 绿色目录 `winui-dist-final` 上执行，退出码均为 0）：9 个 `--selftest*` 场景全 PASS——M0 20/20、eof 6/6、proxy-failure 6/6、library(M1) 23/23、m2 22/22、m3 11/11、m4 18/18、m5 11/11、media 3/3（与 `control_clipvault.cs` 的 `ExpectedChecks` 一致），证据 `.artifacts/st-aot-final/<场景>/report.json`；`--phase1-validate` 18/18 PASS（`.artifacts/phase1-run-final-aot/phase1-validation.json`，覆盖 AOT 下 mpv/Win2D/时间轴自绘/核心依赖验证）。
   - 仓库门禁：`dotnet run scripts/gate.cs -- --full` 16/16 PASS（wall=122.2s；规则/格式/严格构建/裁剪分析/单元测试/Headless/3 个端到端冒烟 default·eof·proxy-failure/依赖审计/锁文件/性能阈值）；`check-repeated-mistakes` PASS。
   - 说明：`pack.cs` / `gate.cs` / `control_clipvault.cs` 仍指向 Avalonia 目标；本次 WinUI 绿色目录按发布口径手工组装，把门禁与打包切到 WinUI 产物列入 Phase 2。
@@ -499,6 +499,7 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 - 不赌微软短期缩小 WinAppSDK 体积、修复 airspace、或一方 TableView 转正（按"不会发生"做计划，发生了算送分）。
 - Phase 1 期间不给 Avalonia 版再加新功能（避免沉没成本继续累积）。
 - 顺带（与 UI 无关、两版都受益）：**10k 重复入库去重 46.2s 超阈值**是真 bug（纯 DB 侧），Phase 0 未一并修；已于 2026-12-18 修复（见 §11.2 重复入库去重性能修复）。
+- `--phase1-validate` 小验证壳保留在主程序：仅显式命令行参数触发，不暴露 UI、不影响正常启动；保留作 WinUI / Windows App SDK 升级时的回归探针（AOT、mpv、Win2D、SendInput 快捷键等 18 项）。
 
 ### 11.5 当前进度与下一步
 
@@ -511,7 +512,8 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 - Phase 1 出口核验已完成：AOT 发布接通（csproj `PublishAot`，Core 锁文件不再污染）、修复 AOT 下媒体库筛选下拉 `ItemsSource` 绑定崩溃、最终 AOT 绿色目录应用本体 68.5 MB（≤ ~70MB）、9 个自测全 PASS、`--phase1-validate` 18/18 PASS、`gate --full` 16/16 PASS（见 §11.2）。
 - Phase 2 清理已完成（2026-12-18）：Avalonia 工程与 HeadlessTests 已删除，`ClipVault.slnx` 只留 Core/Win/Tests；`gate.cs`/`pack.cs`/`pack-zip.cs`/`control_clipvault.cs` 全部切到 WinUI 产物（`pack` 自带 pdb 与语言资源裁剪、onnxruntime/DirectML 防回归）；`AGENTS.md`/`README.md`/`docs/project-summary.md`/SKILL 与 features 文档改为 WinUI 3 定位。`gate --fast` 5/5 PASS、`gate --full` 13/13 PASS、`pack` 绿色目录 318.2 MB（应用本体 68.5 MB / 70 文件）、dist `doctor` 12/12 PASS、dist 上 9 个 `--selftest*` 场景全 PASS（见 §11.2）。
 - 重复入库去重性能修复已完成（2026-12-18，见 §11.2）：`idx_entries_file_path` 索引 + 去重查询拆两次索引查询，10k 重复入库 46.2s → 1.1s（首次 10.7s → 1.8s），`--scenario m5 --benchmark-count 10000` 11/11 PASS。
-- 下一步：Windows 1.0 收尾（遗留项见 §7.2 F/G/H）；Phase 3（mac 原生化）仍前置 mac 硬件，Windows 1.0 之后。
+- 发布合规与收尾（2026-12-18）：FFmpeg（GPLv3）与 libmpv（LGPLv2.1+，zhongfly 构建 mpv commit `9880c3f7a5`）许可声明落地为仓库根 `THIRD-PARTY-NOTICES.md` + `licenses/GPL-3.0.txt`、`licenses/LGPL-2.1.txt`，`pack.cs` 随绿色目录分发并校验；`--phase1-validate` 明确保留为升级回归探针；用户发布包以 v0.2.0 产出（绿色目录 318.3 MB / 应用本体 68.6 MB，zip 133.0 MB；v0.2.0 产物上 9 个 `--selftest*` 场景与 10k M5 全 PASS）。
+- 剩余待办均需真机或人工验证：F 混合 DPI 多屏 + 125%/150%、G 真实上千大文件 FFprobe 批导/跨机迁移，以及真实 Explorer 拖放、输入法组合、picker 交互；Phase 3（mac 原生化）仍前置 mac 硬件，Windows 1.0 之后。
 
 ---
 

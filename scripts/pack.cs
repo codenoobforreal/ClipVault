@@ -144,6 +144,15 @@ string libmpvOut = Path.Combine(outDir, "runtime", "libmpv", "win-x64");
 Directory.CreateDirectory(libmpvOut);
 File.Copy(libmpvSrc, Path.Combine(libmpvOut, "libmpv-2.dll"), overwrite: true);
 
+// --- 第三方许可声明与许可证全文 ---
+File.Copy(Path.Combine(root, "THIRD-PARTY-NOTICES.md"), Path.Combine(outDir, "THIRD-PARTY-NOTICES.txt"), overwrite: true);
+string licensesOut = Path.Combine(outDir, "licenses");
+Directory.CreateDirectory(licensesOut);
+foreach (var license in new[] { "GPL-3.0.txt", "LGPL-2.1.txt" })
+{
+    File.Copy(Path.Combine(root, "licenses", license), Path.Combine(licensesOut, license), overwrite: true);
+}
+
 // --- 可写目录与默认配置 ---
 foreach (var dir in new[] { "data", "proxies", "thumbs", "backups" })
 {
@@ -195,6 +204,7 @@ string[] required =
     "Microsoft.WindowsAppRuntime.dll", "Microsoft.ui.xaml.dll", "Microsoft.Graphics.Canvas.dll",
     "config.json", "runtime/ffmpeg/ffmpeg.exe", "runtime/ffmpeg/ffprobe.exe",
     "runtime/libmpv/win-x64/libmpv-2.dll", "runtime/VERSIONS.txt",
+    "THIRD-PARTY-NOTICES.txt", "licenses/GPL-3.0.txt", "licenses/LGPL-2.1.txt",
 ];
 foreach (var rel in required)
 {

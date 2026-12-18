@@ -704,9 +704,9 @@ static List<string> CheckProjectConsistency(string root)
             continue;
         }
         var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
-        if (rel == Csproj)
+        if (rel == Csproj || rel.StartsWith(".artifacts/", StringComparison.Ordinal))
         {
-            continue;
+            continue; // 忽略目录里的归档/实验工程（如 .artifacts/archive 下的 spike 源码）不参与正式严格档校验
         }
         string text = File.ReadAllText(path);
         bool winUi = new Regex(@"<UseWinUI>\s*true\s*</UseWinUI>", RegexOptions.IgnoreCase).IsMatch(text);

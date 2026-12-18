@@ -135,6 +135,8 @@ ClipVault/
 ├─ proxies/             # 代理缓存（按需生成）
 ├─ thumbs/              # 时间轴缩略图条缓存（<内容指纹>_strip.jpg）
 ├─ backups/             # .mblib 导出目录
+├─ licenses/            # GPL-3.0.txt / LGPL-2.1.txt
+├─ THIRD-PARTY-NOTICES.txt
 └─ config.json
 ```
 
@@ -179,4 +181,4 @@ ClipVault/
 
 ## 第三方组件与许可
 
-本仓库不提交 FFmpeg 和 libmpv 二进制。FFmpeg 按所用构建的许可分发。libmpv 默认按 GPLv2+ 分发；对外分发前需要固定版本并确认许可，闭源分发需要使用 LGPL 构建。
+本仓库不提交 FFmpeg 和 libmpv 二进制。当前固定使用 FFmpeg 7.1-full_build-shared（GPLv3）与 zhongfly/mpv-winbuild 的 libmpv LGPL 构建（mpv commit `9880c3f7a5`）；版本与 SHA-256 记录在 `scripts/fetch-runtime.cs`、`runtime/libmpv/README.md` 与分发目录的 `runtime/VERSIONS.txt`。绿色目录随包附带 `THIRD-PARTY-NOTICES.txt` 与 `licenses/` 下的 GPL-3.0 / LGPL-2.1 全文，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。若未来闭源分发，需重新评估 FFmpeg 构建并遵守 libmpv 的 LGPL 动态链接义务。
