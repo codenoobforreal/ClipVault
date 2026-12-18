@@ -5,6 +5,9 @@ using ClipVault.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 
 namespace ClipVault.Win;
 
@@ -24,8 +27,25 @@ public sealed partial class MainWindow
     private int _stripRequestVersion;
     private bool _syncingEdit;
     private bool _thumbReady;
+    private bool _thumbFailed;
+    private int _thumbFramesReady;
+    private int _thumbLoadCount;
+    private int _thumbFramesShown;
     private bool _suppressZoomUi;
     private string _baseStripPath = "";
+
+    // 片段卡片拖拽排序（自绘插入指示线，手柄独占拖动避免误拖）
+    private const double SegmentDragAutoScrollEdge = 16;
+    private const double SegmentDragAutoScrollStep = 16;
+    private bool _draggingSegment;
+    private ClipSegment? _dragSegment;
+    private int _dragFromIndex;
+    private int _dragSlot;
+    private uint _dragPointerId;
+    private FrameworkElement? _dragHandle;
+    private Point _dragLastPoint;
+    private DispatcherTimer? _segmentDragTimer;
+    private ScrollViewer? _segmentScrollViewer;
 
     /// <summary>最近一次剪辑导出结果。</summary>
     public MergeResult? LastMergeResult => _edit.LastMergeResult;
@@ -150,6 +170,253 @@ public sealed partial class MainWindow
         }
     }
 
+    private void OnEditSplitClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (!_vm.IsExporting)
+        {
+            _edit.SplitAtPlayhead();
+        }
+    }
+
+    private void OnEditSortByStartClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (!_vm.IsExporting && _vm.IsEditing)
+        {
+            _edit.SortSegmentsByStartTime();
+        }
+    }
+
+    // ---------------------------------------------------------------- 片段卡片拖拽排序（手柄 + 插入指示线）
+
+    private void OnSegmentDragHandlePressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_edit.IsEditing || _vm.IsExporting || sender is not FrameworkElement { Tag: ClipSegment seg } handle)
+        {
+            return;
+        }
+        if (!e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        int from = _vm.Segments.IndexOf(seg);
+        if (from < 0)
+        {
+            return;
+        }
+        _dragSegment = seg;
+        _dragFromIndex = from;
+        _dragSlot = from;
+        _dragPointerId = e.Pointer.PointerId;
+        _dragHandle = handle;
+        _draggingSegment = true;
+        if (!handle.CapturePointer(e.Pointer))
+        {
+            EndSegmentDrag();
+            return;
+        }
+        _dragLastPoint = e.GetCurrentPoint(SegmentListHost).Position;
+        UpdateSegmentDropIndicator(_dragLastPoint);
+        EnsureSegmentDragTimer();
+        e.Handled = true;
+    }
+
+    private void OnSegmentDragHandleMoved(object sender, PointerRoutedEventArgs e)
+    {
+        _ = sender;
+        if (!_draggingSegment || e.Pointer.PointerId != _dragPointerId)
+        {
+            return;
+        }
+        _dragLastPoint = e.GetCurrentPoint(SegmentListHost).Position;
+        UpdateSegmentDropIndicator(_dragLastPoint);
+        e.Handled = true;
+    }
+
+    private void OnSegmentDragHandleReleased(object sender, PointerRoutedEventArgs e)
+    {
+        _ = sender;
+        if (!_draggingSegment || e.Pointer.PointerId != _dragPointerId)
+        {
+            return;
+        }
+        _dragLastPoint = e.GetCurrentPoint(SegmentListHost).Position;
+        UpdateSegmentDropIndicator(_dragLastPoint);
+        int from = _dragFromIndex;
+        int slot = _dragSlot;
+        var handle = _dragHandle;
+        try
+        {
+            handle?.ReleasePointerCapture(e.Pointer);
+        }
+        catch
+        {
+            // 指针已释放时忽略
+        }
+        EndSegmentDrag();
+        int to = slot > from ? slot - 1 : slot;
+        if (to != from && to >= 0 && to < _vm.Segments.Count)
+        {
+            _edit.MoveSegmentAt(from, to);
+        }
+        e.Handled = true;
+    }
+
+    private void OnSegmentDragHandleCanceled(object sender, PointerRoutedEventArgs e)
+    {
+        _ = sender;
+        if (_draggingSegment && e.Pointer.PointerId == _dragPointerId)
+        {
+            EndSegmentDrag();
+        }
+    }
+
+    private void OnSegmentDragHandleCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _ = sender;
+        if (_draggingSegment && e.Pointer.PointerId == _dragPointerId)
+        {
+            EndSegmentDrag();
+        }
+    }
+
+    private void UpdateSegmentDropIndicator(Point pointInHost)
+    {
+        int count = _vm.Segments.Count;
+        if (count == 0 || SegmentDropIndicator is null || SegmentListHost is null)
+        {
+            return;
+        }
+        var tops = new double[count];
+        var bottoms = new double[count];
+        var hasBox = new bool[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (SegmentList.ContainerFromIndex(i) is not FrameworkElement container || container.ActualHeight <= 0)
+            {
+                continue;
+            }
+            Point top = container.TransformToVisual(SegmentListHost).TransformPoint(new Point(0, 0));
+            tops[i] = top.Y;
+            bottoms[i] = top.Y + container.ActualHeight;
+            hasBox[i] = true;
+        }
+        int slot = -1;
+        for (int i = 0; i < count; i++)
+        {
+            if (!hasBox[i]) continue;
+            if (pointInHost.Y < (tops[i] + bottoms[i]) * 0.5)
+            {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0)
+        {
+            for (int i = count - 1; i >= 0; i--)
+            {
+                if (!hasBox[i]) continue;
+                slot = pointInHost.Y >= tops[i] ? i + 1 : i;
+                break;
+            }
+        }
+        if (slot < 0) slot = _dragFromIndex;
+        _dragSlot = slot;
+        double y;
+        if (slot < count && hasBox[slot])
+        {
+            y = tops[slot];
+        }
+        else
+        {
+            int last = count - 1;
+            while (last >= 0 && !hasBox[last]) last--;
+            y = last >= 0 ? bottoms[last] : 0;
+        }
+        y = Math.Clamp(y - 1, 0, Math.Max(0, SegmentListHost.ActualHeight - 2));
+        SegmentDropIndicator.Visibility = Visibility.Visible;
+        if (SegmentDropIndicator.RenderTransform is TranslateTransform transform)
+        {
+            transform.Y = y;
+        }
+        // 放回原位或原位后一格不改变顺序：指示线淡显
+        SegmentDropIndicator.Opacity = slot == _dragFromIndex || slot == _dragFromIndex + 1 ? 0.45 : 1.0;
+    }
+
+    private void EnsureSegmentDragTimer()
+    {
+        if (_segmentDragTimer is not null)
+        {
+            _segmentDragTimer.Start();
+            return;
+        }
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Tick += OnSegmentDragAutoScrollTick;
+        _segmentDragTimer = timer;
+        timer.Start();
+    }
+
+    private void OnSegmentDragAutoScrollTick(object? sender, object e)
+    {
+        _ = sender;
+        _ = e;
+        if (!_draggingSegment) return;
+        if (_segmentScrollViewer is null)
+        {
+            _segmentScrollViewer = FindVisualChild<ScrollViewer>(SegmentList);
+        }
+        var scroll = _segmentScrollViewer;
+        if (scroll is null || scroll.ScrollableHeight <= 0) return;
+        Point listTop = SegmentList.TransformToVisual(SegmentListHost).TransformPoint(new Point(0, 0));
+        double top = listTop.Y;
+        double bottom = listTop.Y + SegmentList.ActualHeight;
+        double offset = scroll.VerticalOffset;
+        double target = offset;
+        if (_dragLastPoint.Y < top + SegmentDragAutoScrollEdge && offset > 0)
+        {
+            target = Math.Max(0, offset - SegmentDragAutoScrollStep);
+        }
+        else if (_dragLastPoint.Y > bottom - SegmentDragAutoScrollEdge && offset < scroll.ScrollableHeight)
+        {
+            target = Math.Min(scroll.ScrollableHeight, offset + SegmentDragAutoScrollStep);
+        }
+        if (Math.Abs(target - offset) > 0.01)
+        {
+            scroll.ChangeView(null, target, null, disableAnimation: true);
+            UpdateSegmentDropIndicator(_dragLastPoint);
+        }
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            T? nested = FindVisualChild<T>(child);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void EndSegmentDrag()
+    {
+        _draggingSegment = false;
+        _dragSegment = null;
+        _dragHandle = null;
+        _dragPointerId = 0;
+        _segmentDragTimer?.Stop();
+        if (SegmentDropIndicator is not null)
+        {
+            SegmentDropIndicator.Visibility = Visibility.Collapsed;
+            SegmentDropIndicator.Opacity = 1.0;
+        }
+    }
+
     private void OnEditUndoDeleteClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
@@ -242,6 +509,8 @@ public sealed partial class MainWindow
         _vm.KeyframesReady = false;
         _vm.Keyframes = Array.Empty<double>();
         _thumbReady = false;
+        _thumbFailed = false;
+        _thumbFramesReady = 0;
         _baseStripPath = "";
         CancelStripRangeWork();
 
@@ -337,7 +606,11 @@ public sealed partial class MainWindow
         }
         string thumbPart = _thumbReady
             ? $" · 缩略图条 {ThumbnailService.StripFrames} 帧"
-            : " · 缩略图条加载中…";
+            : _thumbFailed
+                ? " · 缩略图条生成失败"
+                : _thumbFramesReady > 0
+                    ? $" · 缩略图条 {_thumbFramesReady}/{ThumbnailService.StripFrames} 帧…"
+                    : " · 缩略图条加载中…";
         _vm.EditKeyframeText = kfPart + thumbPart;
     }
 
@@ -351,6 +624,8 @@ public sealed partial class MainWindow
         StopKeyframeSession();
         _vm.KeyframesReady = false;
         _thumbReady = false;
+        _thumbFailed = false;
+        _thumbFramesReady = 0;
         _baseStripPath = "";
         CancelStripRangeWork();
         try
@@ -411,6 +686,9 @@ public sealed partial class MainWindow
         string fp = _source.Fingerprint;
         double dur = _source.Duration;
         int gen = _editGeneration;
+        _thumbLoadCount++;
+        _thumbFailed = false;
+        _thumbFramesReady = 0;
         try
         {
             _thumbCts?.Cancel();
@@ -425,7 +703,43 @@ public sealed partial class MainWindow
         try
         {
             string stripPath = await Task.Run(
-                () => ThumbnailService.EnsureStripAsync(_tools.FfmpegPath, originalPath, fp, dur, ct: ct), ct);
+                () => ThumbnailService.EnsureStripProgressiveAsync(
+                    _tools.FfmpegPath,
+                    originalPath,
+                    fp,
+                    dur,
+                    async (index, framePath) =>
+                    {
+                        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        bool queued = _dispatcher.TryEnqueue(async () =>
+                        {
+                            try
+                            {
+                                if (ct.IsCancellationRequested || !_edit.IsEditing || gen != _editGeneration)
+                                {
+                                    tcs.TrySetResult(false);
+                                    return;
+                                }
+                                bool frameOk = await Timeline.LoadStripFrameAsync(index, ThumbnailService.StripFrames, framePath, 0, dur);
+                                if (frameOk)
+                                {
+                                    _thumbFramesReady = Timeline.PartialStripFramesReady;
+                                    _thumbFramesShown++;
+                                    UpdateEditKeyframeText();
+                                    DiagLog.Write($"edit thumbnail frame ready: {index + 1}/{ThumbnailService.StripFrames}");
+                                }
+                                tcs.TrySetResult(frameOk);
+                            }
+                            catch (Exception ex)
+                            {
+                                DiagLog.Write($"edit thumbnail frame {index + 1} apply failed: {ex.Message}");
+                                tcs.TrySetResult(false);
+                            }
+                        });
+                        if (!queued) tcs.TrySetResult(false);
+                        await tcs.Task;
+                    },
+                    ct: ct), ct);
             if (ct.IsCancellationRequested || !_edit.IsEditing || gen != _editGeneration)
             {
                 return;
@@ -437,6 +751,7 @@ public sealed partial class MainWindow
             }
             _baseStripPath = stripPath;
             _thumbReady = true;
+            _thumbFramesReady = 0;
             UpdateEditKeyframeText();
             UpdateZoomUi();
             DiagLog.Write($"edit thumbnails ready: {stripPath} ({new FileInfo(stripPath).Length} bytes)");
@@ -450,6 +765,9 @@ public sealed partial class MainWindow
             DiagLog.Write("edit thumbnail strip failed: " + ex.Message);
             if (_edit.IsEditing && gen == _editGeneration)
             {
+                _thumbFailed = true;
+                _thumbFramesReady = 0;
+                UpdateEditKeyframeText();
                 _vm.ReportEditFeedback("缩略图条生成失败：" + ex.Message, severity: EditFeedbackSeverity.Warning);
             }
         }
@@ -784,6 +1102,8 @@ public sealed partial class MainWindow
         bool canEdit = editing && kfReady && !exporting;
         SetStartButton.IsEnabled = canEdit;
         SetEndButton.IsEnabled = canEdit;
+        SplitSegmentButton.IsEnabled = canEdit && hasSegments;
+        SortSegmentsButton.IsEnabled = editing && hasSegments && !exporting;
         ClearSelectionButton.IsEnabled = editing && !exporting;
         RemoveSegmentButton.IsEnabled = editing && hasSelection && !exporting;
         ClearSegmentsButton.IsEnabled = editing && hasSegments && !exporting;

@@ -14,6 +14,7 @@ namespace ClipVault.Win;
 /// <summary>
 /// M4 自测：剪辑台进入/退出、默认整片片段已选中、关键帧列表与 I/O 起止点吸附调整/非法拒绝、
 /// 未选中 I/O 新建与重叠、Esc 取消选中/待定起点、删除与一级撤销、清空与时间轴区间、
+/// 生成/排列序号分离、拖拽/按开始时间重排、光标处分割、渐进缩略图条、
 /// 时间轴缩放与视口区间缩略图条重抽/恢复、监听音量（静音/步进/滑块/写回 mpv 与 config.json）、
 /// 剪辑中 720p 代理预览切换、单段无损裁剪、参数一致多段无损合并、参数不一致拒绝合并并反馈差异、
 /// 导出取消与清理、系统播放器按钮路径（测试注入，不触发 Shell 关联弹窗）与播放失败系统播放器兜底。
@@ -66,6 +67,8 @@ public sealed partial class MainWindow
             if (!loaded) throw new InvalidOperationException("原片加载超时");
             player.SetPaused(true);
             ApplyPlaybackUi(true, false);
+            int thumbLoadsBeforeEdit = _thumbLoadCount;
+            bool stripBeforeEdit = Timeline.HasThumbnailStrip;
 
             async Task SeekToAsync(double seconds)
             {
@@ -100,18 +103,19 @@ public sealed partial class MainWindow
             bool defaultsOk = defaultSeg != null
                               && Math.Abs(defaultSeg.StartSeconds - (kfs.Count > 0 ? kfs[0] : 0)) < 0.002
                               && Math.Abs(defaultSeg.EndSeconds - sourceDuration) < 0.002
-                              && defaultSeg.Index == 1
+                              && defaultSeg.Index == 1 && defaultSeg.GenerationIndex == 1
                               && ReferenceEquals(_vm.SelectedSegment, defaultSeg)
                               && ReferenceEquals(SegmentList.SelectedItem, defaultSeg)
                               && SegmentList.Items.Count == 1
                               && _vm.EditStartText == "0.000"
                               && _vm.EditEndText == sourceDuration.ToString("0.000", CultureInfo.InvariantCulture)
-                              && _vm.EditModeText.Contains("已选中片段 1")
+                              && _vm.EditModeText.Contains("已选中第 1 个片段（位置 1）")
                               && Timeline.Segments != null && Timeline.Segments!.Count == 1
-                              && Timeline.Segments![0].IsSelected;
+                              && Timeline.Segments![0].IsSelected
+                              && thumbLoadsBeforeEdit == 0 && !stripBeforeEdit && _thumbLoadCount == 1;
             bool timelineDefaultSelected = Timeline.Segments is { Count: > 0 } tlDefault && tlDefault[0].IsSelected;
-            report.AddCheck("进入剪辑台：默认整片片段已选中、面板/关键帧列表/模式文案", panelOk && kfOk && defaultsOk,
-                $"进入={entered}，关键帧就绪={kfReady}，会话已启动={_keyframeSession is not null}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，ZoomBar.Visible={TimelineZoomBar.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，选中={(_vm.SelectedSegment == null ? "无" : _vm.SelectedSegment.SummaryText)}，文案=「{_vm.EditModeText}」，起止={_vm.EditStartText}/{_vm.EditEndText}，时间轴选中={timelineDefaultSelected}；{_vm.EditSourceText}");
+            report.AddCheck("进入剪辑台：默认整片片段已选中、面板/关键帧列表/模式文案；打开阶段不启动缩略图", panelOk && kfOk && defaultsOk,
+                $"进入={entered}，关键帧就绪={kfReady}，会话已启动={_keyframeSession is not null}，打开阶段缩略图任务={thumbLoadsBeforeEdit}（进入后={_thumbLoadCount}），EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，ZoomBar.Visible={TimelineZoomBar.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，选中={(_vm.SelectedSegment == null ? "无" : _vm.SelectedSegment.SummaryText)}，文案=「{_vm.EditModeText}」，起止={_vm.EditStartText}/{_vm.EditEndText}，时间轴选中={timelineDefaultSelected}；{_vm.EditSourceText}");
 
             // ---------- 2. 缩略图条预抽与缓存 ----------
             bool thumbLoaded = await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);
@@ -133,8 +137,9 @@ public sealed partial class MainWindow
                            && cachedPath == stripPath && mtime2 == mtime1;
             report.Metrics["thumbnail_strip_path"] = stripPath;
             report.Metrics["thumbnail_strip_size"] = stripFileOk ? new FileInfo(stripPath).Length : 0;
-            report.AddCheck("时间轴缩略图条：FFmpeg 预抽 10 帧并缓存复用（整片覆盖）", thumbOk,
-                $"加载={thumbLoaded}，Bitmap={(bmpOk ? $"{Timeline.StripPixelWidth}×{Timeline.StripPixelHeight}" : "无")}，覆盖={Timeline.StripStart:0.000}-{Timeline.StripEnd:0.000}s，文件={stripPath}（{(stripFileOk ? new FileInfo(stripPath).Length : 0)} bytes），缓存命中={cachedPath == stripPath && mtime2 == mtime1}，提示={_vm.EditKeyframeText}");
+            report.Metrics["thumbnail_frames_shown"] = _thumbFramesShown;
+            report.AddCheck("时间轴缩略图条：进入剪辑台后渐进抽帧并缓存复用（整片覆盖）", thumbOk,
+                $"加载={thumbLoaded}，渐进帧回调={_thumbFramesShown}，Bitmap={(bmpOk ? $"{Timeline.StripPixelWidth}×{Timeline.StripPixelHeight}" : "无")}，覆盖={Timeline.StripStart:0.000}-{Timeline.StripEnd:0.000}s，文件={stripPath}（{(stripFileOk ? new FileInfo(stripPath).Length : 0)} bytes），缓存命中={cachedPath == stripPath && mtime2 == mtime1}，提示={_vm.EditKeyframeText}");
 
             // ---------- 3. 选中片段时 I/O 调整起止：吸附关键帧/片尾，非法改点拒绝并保留原值 ----------
             await SeekToAsync(2.5);
@@ -211,13 +216,13 @@ public sealed partial class MainWindow
             var overlapSeg = _vm.Segments.Count == 2 ? _vm.Segments[1] : null;
             bool commitOk = overlapSeg != null
                             && Math.Abs(overlapSeg.StartSeconds - 2.0) < 0.002 && Math.Abs(overlapSeg.EndSeconds - 10.0) < 0.002
-                            && overlapSeg.Index == 2
+                            && overlapSeg.Index == 2 && overlapSeg.GenerationIndex == 2
                             && _edit.PendingStart == null && _vm.SelectedSegment == null
                             && double.IsNaN(Timeline.DraftStart)
                             && _vm.Segments.Count == 2 && Timeline.Segments != null && Timeline.Segments!.Count == 2
                             && _vm.Segments[0].EndSeconds > overlapSeg.StartSeconds
                             && _vm.Segments[0].StartSeconds < overlapSeg.EndSeconds
-                            && commitMsg.Contains("已添加片段 2")
+                            && commitMsg.Contains("已添加第 2 个片段（位置 2）")
                             && _vm.EditMessageSeverity == EditFeedbackSeverity.Success
                             && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Success;
 
@@ -253,24 +258,26 @@ public sealed partial class MainWindow
             if (toDelete != null) _edit.SelectSegment(toDelete);
             bool selectOk = toDelete != null && ReferenceEquals(_vm.SelectedSegment, toDelete)
                             && ReferenceEquals(SegmentList.SelectedItem, toDelete)
-                            && _vm.EditModeText.Contains("已选中片段 2")
+                            && _vm.EditModeText.Contains("已选中第 2 个片段（位置 2）")
                             && Timeline.Segments != null && Timeline.Segments!.Count == 3 && Timeline.Segments![1].IsSelected;
             RaiseWindowKey(VirtualKey.Delete);
             string delMsg = _vm.EditMessage;
             bool delOk = _vm.Segments.Count == 2 && _vm.SelectedSegment == null
                          && _vm.Segments[0].Index == 1 && _vm.Segments[1].Index == 2
+                         && _vm.Segments[0].GenerationIndex == 1 && _vm.Segments[1].GenerationIndex == 3
                          && _vm.SegmentCountText.Contains("片段 2 个")
                          && _vm.CanUndoDelete && EditUndoButton.Visibility == Visibility.Visible
                          && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Success
-                         && delMsg.Contains("已删除片段 2") && delMsg.Contains("可撤销")
+                         && delMsg.Contains("已删除第 2 个片段") && delMsg.Contains("可撤销")
                          && Timeline.Segments != null && Timeline.Segments!.Count == 2;
             bool undoOk = _edit.UndoDelete();
             bool undoCheck = undoOk && _vm.Segments.Count == 3
                              && _vm.Segments[0].Index == 1 && _vm.Segments[1].Index == 2 && _vm.Segments[2].Index == 3
+                             && _vm.Segments[0].GenerationIndex == 1 && _vm.Segments[1].GenerationIndex == 2 && _vm.Segments[2].GenerationIndex == 3
                              && Math.Abs(_vm.Segments[1].StartSeconds - 2.0) < 0.002 && Math.Abs(_vm.Segments[1].EndSeconds - 10.0) < 0.002
                              && ReferenceEquals(_vm.SelectedSegment, _vm.Segments[1])
                              && ReferenceEquals(SegmentList.SelectedItem, _vm.Segments[1])
-                             && _vm.EditModeText.Contains("已选中片段 2")
+                             && _vm.EditModeText.Contains("已选中第 2 个片段（位置 2）")
                              && !_vm.CanUndoDelete && EditUndoButton.Visibility != Visibility.Visible
                              && _vm.EditMessage.Contains("已撤销删除");
             // 未选中时 Delete 不删除并提示
@@ -547,7 +554,7 @@ public sealed partial class MainWindow
             var guardPlan = new EditPlan();
             guardPlan.Begin(videoPath, sourceDuration);
             guardPlan.SetKeyframes(_vm.Keyframes);
-            guardPlan.AddPlannedSegment(new ClipSegment { SourcePath = videoPath, StartSeconds = 2.5, EndSeconds = 6.0, Index = 1 });
+            guardPlan.TryAddPlannedSegment(new ClipSegment { SourcePath = videoPath, StartSeconds = 2.5, EndSeconds = 6.0 }, out _);
             string guardOut = Path.Combine(outDir, "illegal_cut.mp4");
             string guardErr = "";
             try { await guardPlan.ExportAsync(_tools.FfmpegPath, _tools.FfprobePath, guardOut); }
@@ -555,6 +562,73 @@ public sealed partial class MainWindow
             bool guardOk = guardErr.Contains("片段 1 裁剪点非法") && guardErr.Contains("不在关键帧上") && !File.Exists(guardOut);
             report.AddCheck("剪辑规划导出前置校验：非关键帧裁剪点在启动 FFmpeg 前被拒绝", guardOk,
                 $"错误=「{guardErr}」，输出存在={File.Exists(guardOut)}");
+
+            // ---------- 12b. 生成序号与排列序号分离：拖拽重排/按开始时间重排 ----------
+            // 此时片段为 [2,6] 与 [8,12]（清空后新建）；记录各自生成序号，验证重排不改变生成序号
+            var reorderFirst = _vm.Segments[0];
+            var reorderSecond = _vm.Segments[1];
+            int genFirst = reorderFirst.GenerationIndex;
+            int genSecond = reorderSecond.GenerationIndex;
+            _edit.SelectSegment(reorderFirst);
+            bool moveOk = _edit.MoveSegmentAt(0, 1)
+                          && _vm.Segments.Count == 2
+                          && ReferenceEquals(_vm.Segments[0], reorderSecond) && ReferenceEquals(_vm.Segments[1], reorderFirst)
+                          && _vm.Segments[0].Index == 1 && _vm.Segments[0].GenerationIndex == genSecond
+                          && _vm.Segments[1].Index == 2 && _vm.Segments[1].GenerationIndex == genFirst
+                          && ReferenceEquals(_vm.SelectedSegment, reorderFirst) && reorderFirst.Index == 2
+                          && Timeline.Segments != null && Timeline.Segments!.Count == 2
+                          && Timeline.Segments![0].Index == 1 && Timeline.Segments![1].Index == 2
+                          && _vm.EditMessage.Contains($"已将第 {genFirst} 个片段拖到位置 2")
+                          && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Success;
+            string moveMsg = _vm.EditMessage;
+            bool sortOk = _edit.SortSegmentsByStartTime()
+                          && ReferenceEquals(_vm.Segments[0], reorderFirst) && ReferenceEquals(_vm.Segments[1], reorderSecond)
+                          && _vm.Segments[0].Index == 1 && _vm.Segments[1].Index == 2
+                          && _vm.Segments[0].GenerationIndex == genFirst && _vm.Segments[1].GenerationIndex == genSecond
+                          && ReferenceEquals(_vm.SelectedSegment, reorderFirst) && reorderFirst.Index == 1
+                          && _vm.EditMessage.Contains("已按开始时间重排：共 2 个片段")
+                          && _vm.SegmentCountText.Contains("片段 2 个");
+            report.AddCheck("片段序号分离：拖拽重排与按开始时间重排只改排列序号，生成序号与选中态按身份保留",
+                moveOk && sortOk,
+                $"初始 位置/生成=[{genFirst}@{1},{genSecond}@{2}]；拖拽后顺序按生成序号=[{genSecond},{genFirst}]，拖拽消息=「{moveMsg}」；排序后=[{string.Join(" | ", _vm.Segments.Select(s => $"g{s.GenerationIndex}@{s.Index}:{s.TimeRangeText}"))}]，排序消息=「{_vm.EditMessage}」，重排={moveOk}，按开始时间={sortOk}");
+
+            // ---------- 12c. 在光标处分割片段（S 键）：前半保留生成序号、后半新生成序号紧随其后、后续排列顺延 ----------
+            _edit.SelectSegment(reorderFirst);
+            await SeekToAsync(3.6); // [2,6] 内吸附关键帧 4.0
+            int beforeSplitCount = _vm.Segments.Count;
+            RaiseWindowKey(VirtualKey.S);
+            string splitMsg = _vm.EditMessage;
+            int expectedRightGen = genSecond + 1;
+            var splitLeft = _vm.Segments.Count == 3 ? _vm.Segments[0] : null;
+            var splitRight = _vm.Segments.Count == 3 ? _vm.Segments[1] : null;
+            var shifted = _vm.Segments.Count == 3 ? _vm.Segments[2] : null;
+            bool splitOk = beforeSplitCount == 2 && _vm.Segments.Count == 3
+                           && splitLeft != null && ReferenceEquals(splitLeft, reorderFirst)
+                           && splitRight != null && shifted != null && ReferenceEquals(shifted, reorderSecond)
+                           && splitLeft.GenerationIndex == genFirst && splitLeft.Index == 1
+                           && Math.Abs(splitLeft.StartSeconds - 2.0) < 0.002 && Math.Abs(splitLeft.EndSeconds - 4.0) < 0.002
+                           && splitRight.GenerationIndex == expectedRightGen && splitRight.Index == 2
+                           && Math.Abs(splitRight.StartSeconds - 4.0) < 0.002 && Math.Abs(splitRight.EndSeconds - 6.0) < 0.002
+                           && shifted.GenerationIndex == genSecond && shifted.Index == 3
+                           && Math.Abs(shifted.StartSeconds - 8.0) < 0.002
+                           && ReferenceEquals(_vm.SelectedSegment, splitLeft)
+                           && ReferenceEquals(SegmentList.SelectedItem, splitLeft)
+                           && Timeline.Segments != null && Timeline.Segments!.Count == 3
+                           && Timeline.Segments!.Select(s => s.Index).SequenceEqual(Enumerable.Range(1, 3))
+                           && splitMsg.Contains($"分割为第 {genFirst} 个片段（位置 1）与第 {expectedRightGen} 个片段（位置 2）")
+                           && splitMsg.Contains("吸附")
+                           && _vm.EditMessageSeverity == EditFeedbackSeverity.Success
+                           && !_vm.CanUndoDelete;
+            // 边界处按 S 被拒绝且不改变片段
+            await SeekToAsync(4.0);
+            RaiseWindowKey(VirtualKey.S);
+            string splitRejectMsg = _vm.EditMessage;
+            bool splitRejectOk = _vm.Segments.Count == 3 && splitRejectMsg.Contains("边界重合")
+                                 && _vm.EditMessageSeverity == EditFeedbackSeverity.Warning
+                                 && SplitSegmentButton.IsEnabled;
+            report.AddCheck("光标处分割片段（S）：前半保留原生成序号与选中态，后半取新生成序号紧随其后，后续排列序号顺延；边界拒绝",
+                splitOk && splitRejectOk,
+                $"分割前 {beforeSplitCount} 段；分割消息=「{splitMsg}」；片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]；边界拒绝=「{splitRejectMsg}」；分割={splitOk}，边界拒绝={splitRejectOk}，时间轴={Timeline.Segments?.Count} 段");
 
             // 恢复一个正常片段（供后续音量 / 外部播放器 / 退出测试观察状态）
             _edit.ClearSegments();

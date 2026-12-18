@@ -75,12 +75,29 @@ public sealed class SystemMediaProcess : IMediaProcess, IMediaStreamProcess
 {
     public static readonly SystemMediaProcess Instance = new();
 
-    public async Task<MediaProcessResult> RunAsync(
+    public Task<MediaProcessResult> RunAsync(
         string exePath,
         IReadOnlyList<string> args,
         double expectedDurationSeconds = 0,
         Action<MediaProgress>? onProgress = null,
         CancellationToken ct = default)
+        => RunCoreAsync(exePath, args, expectedDurationSeconds, onProgress, MediaProcessPriority.Normal, ct);
+
+    /// <summary>按指定调度优先级运行（后台缩略图抽帧用 BelowNormal，避免与播放抢资源）。</summary>
+    public static Task<MediaProcessResult> RunPrioritizedAsync(
+        string exePath,
+        IReadOnlyList<string> args,
+        MediaProcessPriority priority,
+        CancellationToken ct = default)
+        => RunCoreAsync(exePath, args, 0, null, priority, ct);
+
+    private static async Task<MediaProcessResult> RunCoreAsync(
+        string exePath,
+        IReadOnlyList<string> args,
+        double expectedDurationSeconds,
+        Action<MediaProgress>? onProgress,
+        MediaProcessPriority priority,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var tool = ToolName(exePath);
@@ -105,6 +122,17 @@ public sealed class SystemMediaProcess : IMediaProcess, IMediaStreamProcess
         catch (Exception ex) when (ex is not InvalidOperationException)
         {
             throw new InvalidOperationException($"无法启动 {tool} 进程：{ex.Message}", ex);
+        }
+        if (priority == MediaProcessPriority.BelowNormal)
+        {
+            try
+            {
+                proc.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch
+            {
+                // 进程可能已退出或不支持设置优先级：仍继续执行
+            }
         }
 
         var stderrTask = proc.StandardError.ReadToEndAsync(ct);

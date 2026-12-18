@@ -915,6 +915,13 @@ public sealed partial class MainWindow : Window, IDisposable
                 }
                 e.Handled = true;
                 return;
+            case Windows.System.VirtualKey.S:
+                if (!_vm.IsExporting)
+                {
+                    _edit.SplitAtPlayhead();
+                }
+                e.Handled = true;
+                return;
         }
     }
 
@@ -1142,6 +1149,10 @@ public sealed partial class MainWindow : Window, IDisposable
             _player = player;
             _source.Player = player;
             RepositionChild();
+            // libmpv 嵌入模式会把自己的子窗口设为 WS_DISABLED，Windows 会把悬停在该区域的指针显示为忙碌转圈；
+            // 子窗口在首个文件开始加载后才由 mpv 创建：不阻塞打开流程，后台等它出现后重新启用，
+            // 让 mpv 自己处理指针（箭头 / 播放时自动隐藏）。mpv 已禁用输入绑定，且点击不会夺走焦点。
+            _ = EnableMpvChildWhenReadyAsync(child);
             DiagLog.Write($"win mpv initialized: clientApi={player.ApiVersionText}, hwnd=0x{child.ToInt64():X}");
             return true;
         }
@@ -1150,6 +1161,34 @@ public sealed partial class MainWindow : Window, IDisposable
             DiagLog.Write("win mpv init failed: " + ex);
             _vm.ReportStatus("播放器初始化失败：" + ex.Message);
             return false;
+        }
+    }
+
+    /// <summary>等待 mpv 嵌入子窗口创建后重新启用（消除悬停视频区的系统忙碌转圈），只执行一次，不阻塞播放。</summary>
+    private async Task EnableMpvChildWhenReadyAsync(IntPtr host)
+    {
+        try
+        {
+            for (int i = 0; i < 300 && !_closing; i++)
+            {
+                if (host != _mpvHwnd)
+                {
+                    return;
+                }
+                IntPtr mpvChild = Win32.FindChildWindow(host, "mpv");
+                if (mpvChild != IntPtr.Zero)
+                {
+                    bool ok = Win32.EnableWindow(mpvChild, true);
+                    DiagLog.Write($"win mpv child enabled: hwnd=0x{mpvChild.ToInt64():X} ok={ok}");
+                    return;
+                }
+                await Task.Delay(20);
+            }
+            if (!_closing) DiagLog.Write("win mpv child not found within wait window");
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("win mpv child enable failed: " + ex.Message);
         }
     }
 

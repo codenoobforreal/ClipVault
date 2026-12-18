@@ -92,68 +92,104 @@
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
 
                                 <!-- 片段列表 -->
-                                <Grid>
+                                <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="片段" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                               Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="SegmentCountTextBlock" Grid.Column="1" Foreground="{ThemeResource Text.Tertiary}"
-                                               Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="片段" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   Foreground="{ThemeResource Text.Primary}" />
+                                        <TextBlock x:Name="SegmentCountTextBlock" Foreground="{ThemeResource Text.Tertiary}"
+                                                   Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button x:Name="SortSegmentsButton" AutomationProperties.AutomationId="SortSegmentsButton" Grid.Column="1"
+                                            Content="按开始时间重排" Padding="8,4" VerticalAlignment="Center"
+                                            ToolTipService.ToolTip="按片段在原片上的开始时间升序重排（一次性；之后仍可拖拽排序）"
+                                            Click="OnEditSortByStartClick" />
                                 </Grid>
-                                <ListView x:Name="SegmentList" AutomationProperties.AutomationId="SegmentList" MaxHeight="180"
-                                          Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1"
-                                          CornerRadius="8" Padding="4" SelectionMode="Single"
-                                          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                          SelectionChanged="OnSegmentSelectionChanged">
-                                    <ListView.ItemContainerStyle>
-                                        <Style TargetType="ListViewItem">
-                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                            <Setter Property="Padding" Value="4,2" />
-                                            <Setter Property="MinHeight" Value="46" />
-                                            <Setter Property="Margin" Value="0,0,0,4" />
-                                            <Setter Property="CornerRadius" Value="6" />
-                                        </Style>
-                                    </ListView.ItemContainerStyle>
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate x:DataType="ed:ClipSegment">
-                                            <Grid ColumnSpacing="10" Padding="2,2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="0" Width="3" Height="26" CornerRadius="1.5" Background="{ThemeResource AccentBrush}"
-                                                        Opacity="{x:Bind SelectionBarOpacity, Mode=OneTime}" VerticalAlignment="Center" />
-                                                <Border Grid.Column="1" Width="26" Height="26" CornerRadius="13"
-                                                        Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}"
-                                                        BorderThickness="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="{x:Bind Index, Mode=OneTime}" FontFamily="Consolas"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource Text.Secondary}"
-                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Border>
-                                                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
-                                                    <TextBlock Text="{x:Bind TimeRangeText, Mode=OneTime}" FontFamily="Consolas"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource Text.List}" />
-                                                    <TextBlock Text="{x:Bind DurationText, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource Text.Tertiary}" />
-                                                </StackPanel>
-                                                <Button Grid.Column="3" Tag="{Binding}" Click="OnSegmentDeleteClick" Padding="6" MinWidth="28"
-                                                        AutomationProperties.AutomationId="SegmentDeleteButton"
-                                                        Background="{ThemeResource Bg.Transparent}" BorderThickness="0" VerticalAlignment="Center"
-                                                        ToolTipService.ToolTip="删除片段（Delete）" AutomationProperties.Name="删除片段">
-                                                    <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets"
-                                                               Style="{StaticResource CaptionTextBlockStyle}"
-                                                               Foreground="{ThemeResource Text.Tertiary}" />
-                                                </Button>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
+                                <Grid x:Name="SegmentListHost">
+                                    <ListView x:Name="SegmentList" AutomationProperties.AutomationId="SegmentList" MaxHeight="180"
+                                              Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1"
+                                              CornerRadius="8" Padding="4" SelectionMode="Single"
+                                              ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              SelectionChanged="OnSegmentSelectionChanged">
+                                        <ListView.ItemContainerStyle>
+                                            <Style TargetType="ListViewItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                <Setter Property="Padding" Value="4,2" />
+                                                <Setter Property="MinHeight" Value="46" />
+                                                <Setter Property="Margin" Value="0,0,0,4" />
+                                                <Setter Property="CornerRadius" Value="6" />
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="ed:ClipSegment">
+                                                <Grid ColumnSpacing="8" Padding="2,2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="3" Height="26" CornerRadius="1.5" Background="{ThemeResource AccentBrush}"
+                                                            Opacity="{x:Bind SelectionBarOpacity, Mode=OneTime}" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="1" Width="26" Height="26" CornerRadius="13"
+                                                            Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}"
+                                                            BorderThickness="1" VerticalAlignment="Center"
+                                                            ToolTipService.ToolTip="排列位置（导出顺序，随拖拽/重排变化）">
+                                                        <TextBlock Text="{x:Bind Index, Mode=OneTime}" FontFamily="Consolas"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource Text.Secondary}"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <TextBlock Text="{x:Bind GenerationText, Mode=OneTime}"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource Text.Primary}" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{x:Bind DurationText, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
+                                                                       Foreground="{ThemeResource Text.Tertiary}" />
+                                                        </StackPanel>
+                                                        <TextBlock Text="{x:Bind TimeRangeText, Mode=OneTime}" FontFamily="Consolas"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource Text.List}" />
+                                                    </StackPanel>
+                                                    <Border Grid.Column="3" Width="24" Height="32" Background="{ThemeResource Bg.Transparent}"
+                                                            VerticalAlignment="Center" Tag="{Binding}" IsTabStop="False"
+                                                            AutomationProperties.Name="拖拽排序"
+                                                            ToolTipService.ToolTip="按住拖动调整排列顺序"
+                                                            PointerPressed="OnSegmentDragHandlePressed"
+                                                            PointerMoved="OnSegmentDragHandleMoved"
+                                                            PointerReleased="OnSegmentDragHandleReleased"
+                                                            PointerCanceled="OnSegmentDragHandleCanceled"
+                                                            PointerCaptureLost="OnSegmentDragHandleCaptureLost">
+                                                        <TextBlock Text="&#xE700;" FontFamily="Segoe MDL2 Assets"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource Text.Tertiary}"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <Button Grid.Column="4" Tag="{Binding}" Click="OnSegmentDeleteClick" Padding="6" MinWidth="28"
+                                                            AutomationProperties.AutomationId="SegmentDeleteButton"
+                                                            Background="{ThemeResource Bg.Transparent}" BorderThickness="0" VerticalAlignment="Center"
+                                                            ToolTipService.ToolTip="删除片段（Delete）" AutomationProperties.Name="删除片段">
+                                                        <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource Text.Tertiary}" />
+                                                    </Button>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                    <Border x:Name="SegmentDropIndicator" Height="2" Background="{ThemeResource AccentBrush}" CornerRadius="1"
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="6,0" IsHitTestVisible="False"
+                                            Visibility="Collapsed">
+                                        <Border.RenderTransform>
+                                            <TranslateTransform />
+                                        </Border.RenderTransform>
+                                    </Border>
+                                </Grid>
                                 <TextBlock x:Name="EditModeTextBlock" Foreground="{ThemeResource Accent.Light}"
                                            Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
 
@@ -218,6 +254,19 @@
                                         </StackPanel>
                                     </Button>
                                 </Grid>
+                                <Button x:Name="SplitSegmentButton" AutomationProperties.AutomationId="SplitSegmentButton" Padding="8,6"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                        ToolTipService.ToolTip="把光标所在片段在播放头位置（吸附关键帧）一分为二：前半段保留原生成序号，后半段取新生成序号"
+                                        Click="OnEditSplitClick">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
+                                                CornerRadius="3" Padding="5,0" VerticalAlignment="Center">
+                                            <TextBlock Text="S" FontFamily="Consolas" Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource Accent.Light}" />
+                                        </Border>
+                                        <TextBlock Text="在光标处分割片段" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                                 <Grid ColumnSpacing="6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -267,7 +316,7 @@
 
                                 <!-- 快捷键提示 -->
                                 <TextBlock Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                           Text="未选中：I / O 新建片段（可重叠）；选中：I / O 调整起止。时间轴：Ctrl+滚轮 缩放，Shift+滚轮 平移。" />
+                                           Text="未选中：I / O 新建片段（可重叠）；选中：I / O 调整起止；S 在光标处分割。列表左侧数字为排列位置（导出顺序），卡片标题为生成序号；拖拽右侧手柄排序，或按开始时间重排。时间轴：Ctrl+滚轮 缩放，Shift+滚轮 平移。" />
 
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
 

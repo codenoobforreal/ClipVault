@@ -15,6 +15,13 @@ public sealed class EditWorkspaceTests
     private const double Duration = 12.0;
     private static readonly double[] Keyframes = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0];
     private static readonly int[] ExpectedIndices = [1, 2, 3];
+    private static readonly int[] Generation240 = [2, 4];
+    private static readonly int[] Generation234 = [2, 3, 4];
+    private static readonly int[] Generation2354 = [2, 3, 5, 4];
+    private static readonly int[] Generation342 = [3, 4, 2];
+    private static readonly int[] Indices1234 = [1, 2, 3, 4];
+    private static readonly double[] Starts824 = [8.0, 2.0, 4.0];
+    private static readonly double[] Starts248 = [2.0, 4.0, 8.0];
 
     private sealed class FakeUi : IEditWorkspaceUi
     {
@@ -60,11 +67,12 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(0.0, seg.StartSeconds, 1e-9);
         Assert.AreEqual(Duration, seg.EndSeconds, 1e-9);
         Assert.AreEqual(1, seg.Index);
+        Assert.AreEqual(1, seg.GenerationIndex);
         Assert.AreSame(seg, vm.SelectedSegment);
         Assert.AreSame(seg, vm.Segments[0]);
         Assert.AreEqual("0.000", vm.EditStartText);
         Assert.AreEqual("12.000", vm.EditEndText);
-        StringAssert.Contains(vm.EditModeText, "已选中片段 1");
+        StringAssert.Contains(vm.EditModeText, "已选中第 1 个片段（位置 1）");
         StringAssert.Contains(vm.SegmentCountText, "片段 1 个");
         Assert.IsNotNull(ui.Segments);
         Assert.AreEqual(1, ui.Segments!.Count);
@@ -153,13 +161,14 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(2, vm.Segments.Count);
         var added = vm.Segments[1];
         Assert.AreEqual(2, added.Index);
+        Assert.AreEqual(2, added.GenerationIndex);
         Assert.AreEqual(2.0, added.StartSeconds, 1e-9);
         Assert.AreEqual(10.0, added.EndSeconds, 1e-9);
         Assert.IsTrue(added.StartSeconds < vm.Segments[0].EndSeconds && vm.Segments[0].StartSeconds < added.EndSeconds);
         Assert.IsNull(ws.PendingStart);
         Assert.IsNull(vm.SelectedSegment);
         Assert.IsNull(ui.DraftStart);
-        StringAssert.Contains(vm.EditMessage, "已添加片段 2");
+        StringAssert.Contains(vm.EditMessage, "已添加第 2 个片段（位置 2）");
         Assert.AreEqual(EditFeedbackSeverity.Success, vm.EditMessageSeverity);
         Assert.AreEqual(2, ui.Segments!.Count);
         Assert.IsFalse(ui.Segments.Any(s => s.IsSelected));
@@ -220,16 +229,18 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(2, vm.Segments.Count);
         Assert.AreEqual(1, vm.Segments[0].Index);
         Assert.AreEqual(2, vm.Segments[1].Index);
+        CollectionAssert.AreEqual(Generation240, vm.Segments.Select(s => s.GenerationIndex).ToArray());
         Assert.IsNull(vm.SelectedSegment);
         Assert.IsTrue(vm.CanUndoDelete);
-        StringAssert.Contains(vm.EditMessage, "已删除片段 2");
+        StringAssert.Contains(vm.EditMessage, "已删除第 3 个片段");
         StringAssert.Contains(vm.EditMessage, "可撤销");
         Assert.IsFalse(ui.Segments!.Any(s => s.IsSelected));
 
-        // 撤销：插回原位置并恢复选中态与原序号
+        // 撤销：插回原位置并恢复选中态与原生成序号
         Assert.IsTrue(ws.UndoDelete());
         Assert.AreEqual(3, vm.Segments.Count);
         CollectionAssert.AreEqual(ExpectedIndices, vm.Segments.Select(s => s.Index).ToArray());
+        CollectionAssert.AreEqual(Generation234, vm.Segments.Select(s => s.GenerationIndex).ToArray());
         var restored = vm.Segments[1];
         Assert.AreEqual(4.0, restored.StartSeconds, 1e-9);
         Assert.AreEqual(8.0, restored.EndSeconds, 1e-9);
@@ -240,13 +251,15 @@ public sealed class EditWorkspaceTests
         Assert.IsFalse(ws.UndoDelete());
         StringAssert.Contains(vm.EditMessage, "没有可撤销");
 
-        // 新的片段操作使撤销失效
+        // 新的片段操作使撤销失效；新增片段生成序号不回填空号（历史最大 4 → 新段 5）
         Assert.IsTrue(ws.RemoveSelectedSegment());
         Assert.IsTrue(vm.CanUndoDelete);
         AddSegment(ws, ui, 6.0, 8.0);
         Assert.IsFalse(vm.CanUndoDelete);
         Assert.IsFalse(ws.UndoDelete());
         Assert.AreEqual(3, vm.Segments.Count);
+        Assert.AreEqual(5, vm.Segments[2].GenerationIndex);
+        Assert.AreEqual(3, vm.Segments[2].Index);
 
         // 清空也清掉撤销并回到未选中
         ws.ClearSegments();
@@ -293,7 +306,7 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(2.0, vm.Segments[0].StartSeconds, 1e-9);
         Assert.AreEqual(12.0, vm.Segments[0].EndSeconds, 1e-9);
         Assert.AreSame(vm.Segments[0], vm.SelectedSegment);
-        StringAssert.Contains(vm.EditModeText, "已选中片段 1");
+        StringAssert.Contains(vm.EditModeText, "已选中第 1 个片段（位置 1）");
 
         // 已改动过的默认片段不再被修复
         var ws2 = NewWorkspace(out var vm2, out var ui2, 12.0, [2.0, 4.0, 10.0]);
@@ -301,5 +314,165 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(4.0, ws2.SetStartFromPlayhead()!.Value, 1e-9);
         ws2.SetKeyframes([2.0, 4.0, 10.0], complete: true);
         Assert.AreEqual(4.0, vm2.Segments[0].StartSeconds, 1e-9);
+    }
+
+    [TestMethod]
+    public void SplitAtPlayheadSplitsContainingClipAndKeepsGenerationOrderAndSelection()
+    {
+        var ws = NewWorkspace(out var vm, out var ui);
+        ws.ClearSegments();
+        // 默认整片片段已消耗生成序号 1；清空不清历史最大值 → 新建三段为 g2/g3/g4
+        AddSegment(ws, ui, 0.0, 4.0);
+        AddSegment(ws, ui, 4.0, 8.0);
+        AddSegment(ws, ui, 8.0, 12.0);
+        Assert.AreEqual(3, vm.Segments.Count);
+        CollectionAssert.AreEqual(Generation234, vm.Segments.Select(s => s.GenerationIndex).ToArray());
+        var target = vm.Segments[1];
+        ws.SelectSegment(target);
+        Assert.AreSame(target, vm.SelectedSegment);
+
+        // 光标在选中的第 3 个片段（位置 2）内（5.6 → 吸附关键帧 6.0）：前半保留 g3、后半新 g5（g4 顺延位置 4）
+        ui.PlayheadSeconds = 5.6;
+        var right = ws.SplitAtPlayhead();
+        Assert.IsNotNull(right);
+        Assert.AreEqual(4, vm.Segments.Count);
+        CollectionAssert.AreEqual(Indices1234, vm.Segments.Select(s => s.Index).ToArray());
+        CollectionAssert.AreEqual(Generation2354, vm.Segments.Select(s => s.GenerationIndex).ToArray());
+        Assert.AreSame(target, vm.Segments[1]);
+        Assert.AreEqual(4.0, target.StartSeconds, 1e-9);
+        Assert.AreEqual(6.0, target.EndSeconds, 1e-9);
+        Assert.AreSame(right, vm.Segments[2]);
+        Assert.AreEqual(5, right!.GenerationIndex);
+        Assert.AreEqual(6.0, right.StartSeconds, 1e-9);
+        Assert.AreEqual(8.0, right.EndSeconds, 1e-9);
+        Assert.AreSame(target, vm.SelectedSegment);
+        StringAssert.Contains(vm.EditModeText, "已选中第 3 个片段（位置 2）");
+        StringAssert.Contains(vm.EditMessage, "分割为第 3 个片段（位置 2）与第 5 个片段（位置 3）");
+        Assert.AreEqual(EditFeedbackSeverity.Success, vm.EditMessageSeverity);
+        Assert.IsNull(ui.DraftStart);
+        Assert.AreEqual(4, ui.Segments!.Count);
+        CollectionAssert.AreEqual(Indices1234, ui.Segments.Select(s => s.Index).ToArray());
+        Assert.IsTrue(ui.Segments[1].IsSelected);
+        Assert.IsFalse(ui.Segments[2].IsSelected);
+
+        // 选中片段不包含光标时：分割光标所在的最靠前片段，选中态按身份保留
+        var ws2 = NewWorkspace(out var vm2, out var ui2);
+        ws2.ClearSegments();
+        AddSegment(ws2, ui2, 0.0, 4.0);
+        AddSegment(ws2, ui2, 8.0, 12.0);
+        var first = vm2.Segments[0];
+        var second = vm2.Segments[1];
+        ws2.SelectSegment(first);
+        ui2.PlayheadSeconds = 9.4; // 吸附 10.0，落在 second [8,12] 内
+        var right2 = ws2.SplitAtPlayhead();
+        Assert.IsNotNull(right2);
+        Assert.AreEqual(3, vm2.Segments.Count);
+        Assert.AreSame(first, vm2.SelectedSegment);
+        Assert.AreEqual(0.0, first.StartSeconds, 1e-9);
+        Assert.AreEqual(4.0, first.EndSeconds, 1e-9);
+        Assert.AreEqual(2, second.Index);
+        Assert.AreEqual(8.0, second.StartSeconds, 1e-9);
+        Assert.AreEqual(10.0, second.EndSeconds, 1e-9);
+        Assert.AreEqual(4, right2!.GenerationIndex);
+        Assert.AreEqual(3, right2.Index);
+        Assert.AreEqual(10.0, right2.StartSeconds, 1e-9);
+        Assert.AreEqual(12.0, right2.EndSeconds, 1e-9);
+    }
+
+    [TestMethod]
+    public void SplitAtPlayheadRejectsBoundaryOutsideNonKeyframeAndNotReady()
+    {
+        var ws = NewWorkspace(out var vm, out var ui);
+        ws.ClearSegments();
+        AddSegment(ws, ui, 2.0, 8.0); // g2（g1 为默认片段）
+        Assert.AreEqual(1, vm.Segments.Count);
+
+        // 光标吸附到片段边界 → 拒绝
+        ui.PlayheadSeconds = 2.0;
+        Assert.IsNull(ws.SplitAtPlayhead());
+        Assert.AreEqual(1, vm.Segments.Count);
+        StringAssert.Contains(vm.EditMessage, "边界重合");
+        Assert.AreEqual(EditFeedbackSeverity.Warning, vm.EditMessageSeverity);
+
+        // 光标不在任何片段内部 → 拒绝
+        ui.PlayheadSeconds = 0.0;
+        Assert.IsNull(ws.SplitAtPlayhead());
+        Assert.AreEqual(1, vm.Segments.Count);
+        StringAssert.Contains(vm.EditMessage, "不在任何片段内部");
+
+        // 光标处非关键帧：吸附后落在片段内有效关键帧才分割；关键帧未就绪时拦截
+        vm.KeyframesReady = false;
+        ui.PlayheadSeconds = 4.0;
+        Assert.IsNull(ws.SplitAtPlayhead());
+        StringAssert.Contains(vm.EditMessage, "关键帧仍在补齐中");
+        Assert.AreEqual(1, vm.Segments.Count);
+
+        vm.KeyframesReady = true;
+        ui.PlayheadSeconds = 5.5; // 吸附 6.0
+        var right = ws.SplitAtPlayhead();
+        Assert.IsNotNull(right);
+        Assert.AreEqual(6.0, right!.StartSeconds, 1e-9);
+        Assert.AreEqual(3, right.GenerationIndex);
+        StringAssert.Contains(vm.EditMessage, "已吸附");
+
+        // 无片段时提示先添加
+        ws.ClearSegments();
+        ui.PlayheadSeconds = 4.0;
+        Assert.IsNull(ws.SplitAtPlayhead());
+        StringAssert.Contains(vm.EditMessage, "没有可分割的片段");
+    }
+
+    [TestMethod]
+    public void MoveSegmentAndSortByStartTimeRecomputePositionsKeepGenerationAndSelection()
+    {
+        var ws = NewWorkspace(out var vm, out var ui);
+        ws.ClearSegments();
+        AddSegment(ws, ui, 8.0, 10.0);
+        AddSegment(ws, ui, 2.0, 4.0);
+        AddSegment(ws, ui, 4.0, 6.0);
+        Assert.AreEqual(3, vm.Segments.Count);
+        CollectionAssert.AreEqual(Starts824, vm.Segments.Select(s => s.StartSeconds).ToArray());
+        CollectionAssert.AreEqual(Generation234, vm.Segments.Select(s => s.GenerationIndex).ToArray());
+        CollectionAssert.AreEqual(ExpectedIndices, vm.Segments.Select(s => s.Index).ToArray());
+
+        var selected = vm.Segments[1]; // 生成序号 3（开始 2.0）当前在位置 2
+        ws.SelectSegment(selected);
+        Assert.IsTrue(ws.MoveSegmentAt(0, 2)); // 生成序号 2（开始 8.0）拖到末尾
+        CollectionAssert.AreEqual(Starts248, vm.Segments.Select(s => s.StartSeconds).ToArray());
+        CollectionAssert.AreEqual(Generation342, vm.Segments.Select(s => s.GenerationIndex).ToArray());
+        CollectionAssert.AreEqual(ExpectedIndices, vm.Segments.Select(s => s.Index).ToArray());
+        Assert.AreSame(selected, vm.SelectedSegment);
+        Assert.AreEqual(1, selected.Index);
+        StringAssert.Contains(vm.EditMessage, "已将第 2 个片段拖到位置 3");
+        Assert.AreEqual(EditFeedbackSeverity.Success, vm.EditMessageSeverity);
+        CollectionAssert.AreEqual(Starts248, ui.Segments!.Select(s => s.Start).ToArray());
+        Assert.IsTrue(ui.Segments![0].IsSelected);
+        Assert.AreEqual(1, ui.Segments.Count(s => s.IsSelected));
+
+        // 无效拖拽/越界被忽略
+        Assert.IsFalse(ws.MoveSegmentAt(1, 1));
+        Assert.IsFalse(ws.MoveSegmentAt(-1, 0));
+        Assert.IsFalse(ws.MoveSegmentAt(0, 5));
+
+        // 移回乱序再按开始时间重排
+        Assert.IsTrue(ws.MoveSegmentAt(2, 0));
+        CollectionAssert.AreEqual(Starts824, vm.Segments.Select(s => s.StartSeconds).ToArray());
+        CollectionAssert.AreEqual(Generation234, vm.Segments.Select(s => s.GenerationIndex).ToArray());
+        Assert.IsTrue(ws.SortSegmentsByStartTime());
+        CollectionAssert.AreEqual(Starts248, vm.Segments.Select(s => s.StartSeconds).ToArray());
+        CollectionAssert.AreEqual(Generation342, vm.Segments.Select(s => s.GenerationIndex).ToArray());
+        CollectionAssert.AreEqual(ExpectedIndices, vm.Segments.Select(s => s.Index).ToArray());
+        Assert.AreSame(selected, vm.SelectedSegment);
+        StringAssert.Contains(vm.EditMessage, "已按开始时间重排：共 3 个片段");
+        CollectionAssert.AreEqual(Starts248, ui.Segments!.Select(s => s.Start).ToArray());
+
+        // 已有序时仍成功并反馈“顺序未变化”
+        Assert.IsTrue(ws.SortSegmentsByStartTime());
+        StringAssert.Contains(vm.EditMessage, "顺序未变化");
+
+        // 空列表提示
+        ws.ClearSegments();
+        Assert.IsFalse(ws.SortSegmentsByStartTime());
+        StringAssert.Contains(vm.EditMessage, "没有可重排的片段");
     }
 }

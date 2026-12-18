@@ -219,6 +219,9 @@ public sealed partial class MainWindow
             case VirtualKey.O:
                 if (_edit.IsEditing && !_vm.IsExporting) _edit.SetEndFromPlayhead();
                 break;
+            case VirtualKey.S:
+                if (_edit.IsEditing && !_vm.IsExporting) _edit.SplitAtPlayhead();
+                break;
             case VirtualKey.Escape:
                 if (_edit.IsEditing) _edit.ClearSelection();
                 break;

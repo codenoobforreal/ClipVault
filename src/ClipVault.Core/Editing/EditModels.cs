@@ -8,6 +8,11 @@ public sealed class ClipSegment
     public string SourcePath { get; set; } = "";
     public double StartSeconds { get; set; }
     public double EndSeconds { get; set; }
+
+    /// <summary>生成序号（“第 x 个片段”）：创建时分配、单调递增、不复用，不随拖拽/重排/分割改变。</summary>
+    public int GenerationIndex { get; set; } = 1;
+
+    /// <summary>排列序号（1 起始、随列表顺序连续重算）：拖拽排序/按开始时间重排/删除/分割后变化，导出按此顺序。</summary>
     public int Index { get; set; } = 1;
 
     public double DurationSeconds => Math.Max(0, EndSeconds - StartSeconds);
@@ -15,8 +20,14 @@ public sealed class ClipSegment
     public string TimeRangeText =>
         $"{FormatSeconds(StartSeconds)} → {FormatSeconds(EndSeconds)}";
 
+    /// <summary>片段身份文案：生成序号（第 x 个片段）。</summary>
+    public string GenerationText => $"第 {GenerationIndex} 个片段";
+
+    /// <summary>片段列表中的排列位置（与生成序号区分）。</summary>
+    public string PositionText => $"位置 {Index}";
+
     public string SummaryText =>
-        $"{Index}. {TimeRangeText}（{DurationSeconds:0.00}s）";
+        $"{GenerationText}（{PositionText}）. {TimeRangeText}（{DurationSeconds:0.00}s）";
 
     /// <summary>卡片副标题：时长（两位小数）。</summary>
     public string DurationText => DurationSeconds.ToString("0.00", CultureInfo.InvariantCulture) + "s";

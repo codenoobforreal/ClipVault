@@ -73,6 +73,85 @@ public sealed class ThumbnailServiceTests
     }
 
     [TestMethod]
+    public async Task ProgressiveStripExtractsFramesSequentiallyThenComposesAndCaches()
+    {
+        string dir = TestPaths.NewDirectory("thumbsprog");
+        string ffmpeg = TestPaths.NewFile(dir, "ffmpeg.exe");
+        string video = TestPaths.NewFile(dir, "video.mp4");
+        string fp = "stprog" + Guid.NewGuid().ToString("N");
+        string? stripOut = null;
+        try
+        {
+            var fake = new FakeMediaProcess
+            {
+                Handler = (call, _, _) =>
+                {
+                    int size = call.Args.Contains("-filter_complex") ? 900 : 800;
+                    File.WriteAllBytes(call.LastArg, new byte[size]);
+                    return Task.FromResult(new MediaProcessResult { ToolName = "ffmpeg", ExitCode = 0 });
+                },
+            };
+            var frameCallbacks = new List<int>();
+            var callCountAtCallback = new List<int>();
+            var frameTimes = new List<string>();
+            stripOut = await ThumbnailService.EnsureStripProgressiveAsync(
+                ffmpeg,
+                video,
+                fp,
+                12.0,
+                (index, path) =>
+                {
+                    Assert.IsTrue(File.Exists(path), $"回调时帧文件应仍存在：{path}");
+                    Assert.IsTrue(new FileInfo(path).Length > 0);
+                    frameCallbacks.Add(index);
+                    callCountAtCallback.Add(fake.Calls.Count);
+                    return Task.CompletedTask;
+                },
+                fake);
+
+            Assert.AreEqual(ThumbnailService.StripPath(fp), stripOut);
+            CollectionAssert.AreEqual(Enumerable.Range(0, ThumbnailService.StripFrames).ToArray(), frameCallbacks);
+            CollectionAssert.AreEqual(Enumerable.Range(1, ThumbnailService.StripFrames).ToArray(), callCountAtCallback);
+            Assert.AreEqual(ThumbnailService.StripFrames + 1, fake.Calls.Count);
+            for (int k = 0; k < ThumbnailService.StripFrames; k++)
+            {
+                var call = fake.Calls[k];
+                int ssIndex = call.Args.ToList().IndexOf("-ss");
+                Assert.IsTrue(ssIndex >= 0, $"第 {k + 1} 帧缺少输入侧 -ss");
+                Assert.IsTrue(call.Args.ToList().IndexOf("-i") == ssIndex + 2, "单帧抽取应使用输入侧快速定位 -ss 后接 -i");
+                Assert.IsFalse(call.Args.Any(a => a.Contains("tile=", StringComparison.Ordinal)));
+                frameTimes.Add(call.Args[ssIndex + 1]);
+                Assert.IsTrue(call.Args.Any(a => a.Contains("scale=160:90", StringComparison.Ordinal)));
+                CollectionAssert.Contains(call.Args, "-frames:v");
+                StringAssert.EndsWith(call.LastArg, $".jpg");
+            }
+            Assert.AreEqual("0.6", frameTimes[0]);
+            Assert.AreEqual("11.4", frameTimes[^1]);
+
+            var compose = fake.Calls[^1];
+            Assert.AreEqual(ThumbnailService.StripFrames, compose.Args.Count(a => a == "-i"));
+            Assert.IsTrue(compose.Args.Any(a => a == "hstack=inputs=10"));
+            StringAssert.Contains(compose.LastArg, ".part-");
+            StringAssert.EndsWith(compose.LastArg, ".jpg");
+            Assert.AreEqual(900, new FileInfo(stripOut!).Length);
+
+            // 缓存命中：不再抽帧、不再回调、不启动新进程
+            int callsBefore = fake.Calls.Count;
+            int callbacksBefore = frameCallbacks.Count;
+            Assert.AreEqual(stripOut, await ThumbnailService.EnsureStripProgressiveAsync(
+                ffmpeg, video, fp, 12.0, (i, p) => { frameCallbacks.Add(i); return Task.CompletedTask; }, fake));
+            Assert.AreEqual(callsBefore, fake.Calls.Count);
+            Assert.AreEqual(callbacksBefore, frameCallbacks.Count);
+        }
+        finally
+        {
+            if (stripOut != null) MediaFiles.TryDelete(stripOut);
+            MediaFiles.TryDelete(ThumbnailService.StripPath(fp));
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
+
+    [TestMethod]
     public async Task ThumbnailServiceFakeAdapterCommitsAndCaches()
     {
         string dir = TestPaths.NewDirectory("thumbs");

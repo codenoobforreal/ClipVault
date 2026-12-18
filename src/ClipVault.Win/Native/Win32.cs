@@ -107,6 +107,25 @@ internal static class Win32
     public static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName,
         uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
 
+    private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc callback, IntPtr lParam);
+
+    /// <summary>查找宿主下指定窗口类的子窗口（用于定位 libmpv 嵌入窗口）。</summary>
+    public static IntPtr FindChildWindow(IntPtr parent, string className)
+    {
+        if (parent == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(parent, (hwnd, _) =>
+        {
+            if (!string.Equals(GetWindowClassName(hwnd), className, StringComparison.Ordinal)) return true;
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyWindow(IntPtr hwnd);
 

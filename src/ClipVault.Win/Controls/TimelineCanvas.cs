@@ -58,6 +58,10 @@ public sealed partial class TimelineCanvas : UserControl
     private IReadOnlyList<double> _keyframes = Array.Empty<double>();
     private IReadOnlyList<SegmentRange>? _segments;
     private CanvasBitmap? _strip;
+    private CanvasBitmap?[]? _stripFrames;
+    private int _stripFramesReady;
+    private double _stripPartialStart;
+    private double _stripPartialEnd;
     private double _stripStart;
     private double _stripEnd;
     private int _stripVersion;
@@ -197,8 +201,14 @@ public sealed partial class TimelineCanvas : UserControl
         }
     }
 
-    /// <summary>剪辑台缩略图条是否已加载（未加载时保持普通播放时间轴外观）。</summary>
+    /// <summary>整片缩略图条是否已完整加载（缓存条或全部帧拼好）；渐进生成过程中为 false。</summary>
     public bool HasThumbnailStrip => _strip != null;
+
+    /// <summary>渐进生成过程中已显示的帧数（0..10）；完整条加载后清零。</summary>
+    public int PartialStripFramesReady => _stripFramesReady;
+
+    /// <summary>时间轴是否已进入缩略图条外观（完整条或渐进生成的任一帧已就绪）。</summary>
+    private bool HasStripVisual => _strip != null || (_stripFrames != null && _stripFramesReady > 0);
 
     public string StripPath { get; private set; } = "";
 
@@ -297,6 +307,7 @@ public sealed partial class TimelineCanvas : UserControl
             return false;
         }
         _strip?.Dispose();
+        DisposePartialFrames();
         _strip = bmp;
         _stripStart = stripStart;
         _stripEnd = stripEnd;
@@ -305,11 +316,56 @@ public sealed partial class TimelineCanvas : UserControl
         return true;
     }
 
+    /// <summary>
+    /// 渐进显示一帧缩略图：从 path 加载位图放到总帧数 totalFrames 中的 index 槽位，覆盖 [stripStart, stripEnd]。
+    /// 完整缩略图条加载或 ClearStrip 后，旧的帧回调自动失效（版本号校验）。
+    /// </summary>
+    public async Task<bool> LoadStripFrameAsync(int index, int totalFrames, string path, double stripStart, double stripEnd)
+    {
+        if (index < 0 || totalFrames <= 0 || index >= totalFrames) return false;
+        int version = _stripVersion;
+        var bmp = await CanvasBitmap.LoadAsync(_canvas, path, 96f);
+        if (version != _stripVersion)
+        {
+            bmp.Dispose();
+            return false;
+        }
+        if (_stripFrames == null || _stripFrames.Length != totalFrames)
+        {
+            DisposePartialFrames();
+            _stripFrames = new CanvasBitmap?[totalFrames];
+        }
+        if (_stripFrames[index] != null)
+        {
+            _stripFrames[index]!.Dispose();
+        }
+        else
+        {
+            _stripFramesReady++;
+        }
+        _stripFrames[index] = bmp;
+        _stripPartialStart = stripStart;
+        _stripPartialEnd = stripEnd;
+        Invalidate();
+        return true;
+    }
+
+    private void DisposePartialFrames()
+    {
+        if (_stripFrames != null)
+        {
+            foreach (var frame in _stripFrames) frame?.Dispose();
+        }
+        _stripFrames = null;
+        _stripFramesReady = 0;
+    }
+
     public void ClearStrip()
     {
         _stripVersion++;
         _strip?.Dispose();
         _strip = null;
+        DisposePartialFrames();
         _stripStart = 0;
         _stripEnd = 0;
         StripPath = "";
@@ -372,7 +428,10 @@ public sealed partial class TimelineCanvas : UserControl
         if (w <= PadX * 2 || h <= 0) return;
 
         var strip = _strip;
-        bool hasStrip = strip != null && h >= 44;
+        var partialFrames = strip == null ? _stripFrames : null;
+        bool hasFullStrip = strip != null && h >= 44;
+        bool hasPartialStrip = partialFrames != null && _stripFramesReady > 0 && h >= 44;
+        bool hasStrip = hasFullStrip || hasPartialStrip;
         float stripX = (float)PadX;
         float stripY = 2f;
         float stripW = w - (float)PadX * 2;
@@ -391,24 +450,31 @@ public sealed partial class TimelineCanvas : UserControl
             return;
         }
 
-        if (strip != null && hasStrip)
+        if (hasStrip)
         {
             // 缩略图条背景 + 图像（按时间映射到视口，只绘制落在缩略图条区域内的部分）
             ds.FillRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _stripBackColor);
-            double iw = strip.Size.Width;
-            double ih = strip.Size.Height;
-            double fullX = SecondsToX(_stripStart);
-            double fullW = SecondsToX(_stripEnd) - fullX;
-            if (fullW > 1 && fullX < stripX + stripW && fullX + fullW > stripX)
+            if (hasFullStrip && strip != null)
             {
-                double destH = Math.Max(stripH, ih * (fullW / Math.Max(1, iw)));
-                double drawTop = stripY + (stripH - destH) / 2;
-                using (ds.CreateLayer(1f, stripRect))
+                double iw = strip.Size.Width;
+                double ih = strip.Size.Height;
+                double fullX = SecondsToX(_stripStart);
+                double fullW = SecondsToX(_stripEnd) - fullX;
+                if (fullW > 1 && fullX < stripX + stripW && fullX + fullW > stripX)
                 {
-                    ds.DrawImage(strip,
-                        new Rect(fullX, drawTop, fullW, destH),
-                        new Rect(0, 0, iw, ih));
+                    double destH = Math.Max(stripH, ih * (fullW / Math.Max(1, iw)));
+                    double drawTop = stripY + (stripH - destH) / 2;
+                    using (ds.CreateLayer(1f, stripRect))
+                    {
+                        ds.DrawImage(strip,
+                            new Rect(fullX, drawTop, fullW, destH),
+                            new Rect(0, 0, iw, ih));
+                    }
                 }
+            }
+            else if (partialFrames != null)
+            {
+                DrawPartialStrip(ds, partialFrames, stripRect, stripY, stripH);
             }
             ds.DrawRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _trackColor, 1f);
 
@@ -456,6 +522,34 @@ public sealed partial class TimelineCanvas : UserControl
             }
             ds.FillCircle(px, cy, 9f, _knobRingColor);
             ds.FillCircle(px, cy, 6f, _knobColor);
+        }
+    }
+
+    /// <summary>绘制渐进到达的缩略图帧：每帧绘制在自己均匀时间槽内，未就绪的槽位保留背景色。</summary>
+    private void DrawPartialStrip(CanvasDrawingSession ds, CanvasBitmap?[] frames, Rect stripRect, float stripY, float stripH)
+    {
+        double span = _stripPartialEnd - _stripPartialStart;
+        if (span <= 0 || frames.Length == 0) return;
+        double fullX = SecondsToX(_stripPartialStart);
+        double fullW = SecondsToX(_stripPartialEnd) - fullX;
+        if (fullW <= 1 || fullX >= stripRect.X + stripRect.Width || fullX + fullW <= stripRect.X) return;
+        using (ds.CreateLayer(1f, stripRect))
+        {
+            for (int i = 0; i < frames.Length; i++)
+            {
+                var bmp = frames[i];
+                if (bmp == null) continue;
+                double slotStart = _stripPartialStart + span * i / frames.Length;
+                double slotEnd = _stripPartialStart + span * (i + 1) / frames.Length;
+                double x = SecondsToX(slotStart);
+                double w = SecondsToX(slotEnd) - x;
+                if (w <= 0.5) continue;
+                double iw = Math.Max(1, bmp.Size.Width);
+                double ih = bmp.Size.Height;
+                double destH = Math.Max(stripH, ih * (w / iw));
+                double drawTop = stripY + (stripH - destH) / 2;
+                ds.DrawImage(bmp, new Rect(x, drawTop, w, destH), new Rect(0, 0, iw, ih));
+            }
         }
     }
 
@@ -650,7 +744,7 @@ public sealed partial class TimelineCanvas : UserControl
         var segs = _segments;
         if (segs == null || segs.Count == 0 || _duration <= 0) return -1;
         double h = ActualHeight;
-        bool hasStrip = _strip != null && h >= 44;
+        bool hasStrip = HasStripVisual && h >= 44;
         float stripY = 2f;
         float stripH = hasStrip ? (float)Math.Min(44.0, h - 24.0) : 0f;
         float cy = hasStrip ? (float)h - 11f : (float)h * 0.5f + 2f;
