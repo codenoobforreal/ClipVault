@@ -159,6 +159,12 @@
 //      suite starts. The error names file:line and the fix (remove "--" from comments).
 //      Checked on the working tree.
 //      (rules 22-33: 22-32 on both trees, 33 on the working tree)
+//  34. Live surfaces only name existing test sources: every tests/ClipVault.Tests/... path
+//      (glob * checks its parent directory) and every *Tests identifier mentioned in
+//      README/AGENTS/.agents must match a real file or [TestClass] under tests/. Splitting
+//      MediaModuleTests into Integration/Media/* left stale MediaModuleTests references in
+//      README and the media-process feature recipe; rule 13 only covered scripts. The error
+//      names file:line, the missing path/identifier and the fix. Working tree only.
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -280,6 +286,7 @@ try
         errors.AddRange(CheckMainWorktreeClean(root));
         errors.AddRange(CheckFeatureRecipeFormat(root));
         errors.AddRange(CheckTestXmlConfigs(root));
+        errors.AddRange(CheckTestReferences(root));
     }
 }
 catch (Exception ex)
@@ -302,7 +309,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, and test-xml-config rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, and test-reference rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -853,6 +860,74 @@ static List<string> CheckTestXmlConfigs(string root)
             errors.Add($"{rel}:{line}: XML 解析失败（{ex.Message}）；测试配置必须保持良构：XML 注释内不能写连续的 \"--\"" +
                        "（例如 --filter、--full 要改写成 filter/full 或在注释外写），特殊字符转义为 &amp;/&lt;；" +
                        "改完运行 dotnet test --no-build 验证，不要用 sed 直接改写 XML");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 34
+
+static List<string> CheckTestReferences(string root)
+{
+    var errors = new List<string>();
+    var knownNames = new HashSet<string>(StringComparer.Ordinal);
+    string testsDir = Path.Combine(root, "tests", "ClipVault.Tests");
+    if (Directory.Exists(testsDir))
+    {
+        var nameRe = new Regex(@"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)");
+        foreach (var file in Directory.EnumerateFiles(testsDir, "*.cs", SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") ||
+                file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            {
+                continue;
+            }
+            knownNames.Add(Path.GetFileNameWithoutExtension(file));
+            foreach (Match match in nameRe.Matches(File.ReadAllText(file)))
+            {
+                knownNames.Add(match.Groups[1].Value);
+            }
+        }
+    }
+    var pathRe = new Regex(@"tests/ClipVault\.Tests/[A-Za-z0-9_./*-]+");
+    // 只检查文档里用反引号标出的测试类名（如 FooTests），避免把脚本函数名 RunTests 误报。
+    var nameTokenRe = new Regex("`([A-Z][A-Za-z0-9_]*Tests)`");
+    foreach (var (rel, text) in LiveSurfaceFiles(root, null))
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            foreach (Match match in pathRe.Matches(line))
+            {
+                string referenced = match.Value.TrimEnd('.');
+                bool ok;
+                if (referenced.EndsWith("/*", StringComparison.Ordinal))
+                {
+                    string dir = Path.Combine(root, referenced[..^2]);
+                    ok = Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any();
+                }
+                else
+                {
+                    string full = Path.Combine(root, referenced.TrimEnd('/'));
+                    ok = File.Exists(full) || Directory.Exists(full);
+                }
+                if (!ok)
+                {
+                    errors.Add($"{rel}:{lineno}: 引用了不存在的测试路径 {referenced}；测试移动/改名后同步更新这条说明，" +
+                               "只写真实存在的 tests/ClipVault.Tests/... 路径（分层见 docs/test-architecture.md）");
+                }
+            }
+            foreach (Match match in nameTokenRe.Matches(line))
+            {
+                string token = match.Groups[1].Value;
+                if (knownNames.Contains(token))
+                {
+                    continue;
+                }
+                errors.Add($"{rel}:{lineno}: 引用了不存在的测试类/文件标识 {token}；测试拆分/改名后同步更新文档" +
+                           "（如 MediaModuleTests 已拆到 Integration/Media/* 与 Integration/Playback/*），未知名字会被维护者当成可复制的真实现");
+            }
         }
     }
     return errors;
