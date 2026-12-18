@@ -699,7 +699,8 @@ public sealed partial class MainWindow
             return false;
         }
         LastSystemPlayerProcess = null;
-        var err = SystemPlayer.Open(path, null, p => LastSystemPlayerProcess = p);
+        // 自测可注入 launcher 回调：只验证按钮路径与反馈，不触发 ShellExecute（避免外部播放器首次运行弹窗）
+        var err = SystemPlayer.Open(path, SystemOpenLauncherOverride, p => LastSystemPlayerProcess = p);
         if (err != null)
         {
             _vm.ReportEditFeedback("系统播放器打开失败：" + err, severity: EditFeedbackSeverity.Error);

@@ -16,7 +16,7 @@ namespace ClipVault.Win;
 /// 未选中 I/O 新建与重叠、Esc 取消选中/待定起点、删除与一级撤销、清空与时间轴区间、
 /// 时间轴缩放与视口区间缩略图条重抽/恢复、监听音量（静音/步进/滑块/写回 mpv 与 config.json）、
 /// 剪辑中 720p 代理预览切换、单段无损裁剪、参数一致多段无损合并、参数不一致拒绝合并并反馈差异、
-/// 导出取消与清理、真实外部播放器进程与播放失败系统播放器兜底。
+/// 导出取消与清理、系统播放器按钮路径（测试注入，不触发 Shell 关联弹窗）与播放失败系统播放器兜底。
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -613,53 +613,18 @@ public sealed partial class MainWindow
                 volumeUiInitial && stepOk && muteOk && sliderOk && unmuteOk && savedOk && restoredOk,
                 $"初始={volumeUiInitial}；↓×2→{stepPercent:0}%（滑块 {stepSliderValue:0}，mpv volume={mv1:0.##}，文字 {stepText}）={stepOk}；M 静音 mpv mute={muteOn}（提示「{_vm.MuteTooltip}」）={muteOk}；滑块 40%→mpv volume={mv2:0.##} 静音保持={sliderOk}；M 取消静音 mpv mute={muteOff}={unmuteOk}；写盘 volumePercent=40/muted=false={savedOk}；恢复 100/未静音={restoredOk}");
 
-            // ---------- 14. 真实外部播放器进程（剪辑台「系统播放器打开原片」按钮） ----------
-            LastSystemPlayerProcess = null;
+            // ---------- 14. 系统播放器打开原片按钮（测试注入路径，避免触发 Windows 首次运行弹窗） ----------
+            // 真实 .mp4 关联由用户手动验证；自动化注入 launcher 后 SystemPlayer.Open 不再调用 ShellExecute。
+            string? launchedByButton = null;
+            SystemOpenLauncherOverride = p => launchedByButton = p;
             bool sysButtonOk = OpenCurrentInSystemPlayer();
-            var ext = LastSystemPlayerProcess;
-            int extPid = 0;
-            string extName = "", extExe = "", extTitle = "";
-            bool extAlive = false, extCleanupKilled = false, extExited = false;
-            if (ext != null)
-            {
-                try
-                {
-                    await Task.Delay(900); // 固定等待：系统外部播放器进程起来后刷新枚举
-                    ext.Refresh();
-                    extPid = ext.Id;
-                    extAlive = !ext.HasExited;
-                    extName = ext.ProcessName;
-                    try { extExe = ext.MainModule?.FileName ?? ""; } catch { /* 权限不足忽略 */ }
-                    try { extTitle = ext.MainWindowTitle ?? ""; } catch { /* 忽略 */ }
-                    if (!ext.HasExited && ext.Id != Environment.ProcessId)
-                    {
-                        ext.Kill(entireProcessTree: true);
-                        extCleanupKilled = true;
-                        await WaitUntilAsync(() =>
-                        {
-                            try { ext.Refresh(); return ext.HasExited; }
-                            catch { return true; }
-                        }, 4000);
-                    }
-                    ext.Refresh();
-                    extExited = ext.HasExited;
-                }
-                catch (Exception ex)
-                {
-                    DiagLog.Write("m4 external player inspect failed: " + ex.Message);
-                }
-            }
-            bool sysProcOk = sysButtonOk && ext != null && extPid > 0 && extName.Length > 0
-                             && extCleanupKilled && extExited
+            SystemOpenLauncherOverride = null;
+            bool sysPathOk = sysButtonOk && launchedByButton != null && PathEquals(launchedByButton!, videoPath)
                              && _vm.StatusText.Contains("系统默认播放器打开原片")
                              && _vm.EditMessage.Contains("系统默认播放器打开原片");
-            report.Metrics["external_player_pid"] = extPid;
-            report.Metrics["external_player_process"] = extName;
-            report.Metrics["external_player_exe"] = extExe;
-            report.Metrics["external_player_title"] = extTitle;
-            report.Metrics["external_player_cleaned"] = extCleanupKilled && extExited;
-            report.AddCheck("真实外部播放器进程（系统播放器打开原片按钮）", sysProcOk,
-                $"按钮返回={sysButtonOk}，pid={extPid}，进程={extName}，可执行={extExe}，标题=「{extTitle}」，启动后存活={extAlive}，已清理退出={extExited}，状态栏=「{_vm.StatusText}」");
+            report.Metrics["external_player_launched"] = launchedByButton ?? "";
+            report.AddCheck("系统播放器打开原片按钮：路径与反馈（测试注入，不触发 Shell 首次运行弹窗）", sysPathOk,
+                $"按钮返回={sysButtonOk}，注入回调收到路径=「{launchedByButton ?? "空"}」，期望=「{videoPath}」，状态栏=「{_vm.StatusText}」，剪辑台反馈=「{_vm.EditMessage}」；真实 Shell 关联未由自动化触发");
 
             // ---------- 15. 退出剪辑台恢复 ----------
             ExitEditMode();
