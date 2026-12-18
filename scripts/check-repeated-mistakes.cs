@@ -148,7 +148,11 @@
 //      leftovers) build green — the first WinUI port had no analyzer and 6 OneTime x:Bind
 //      warnings appeared only after it was added. Checked on both trees so `--ref` proves
 //      the historical gap.
-//      (rules 22-31 are checked on both trees)
+//  32. Every AppWindow.Resize call scales DIP dimensions by Win32.GetDpiForWindow(hwnd)/96:
+//      AppWindow.Resize takes physical pixels, and three call sites in the first WinUI port
+//      passed raw DIP numbers (MainWindow, DialogUtil, Phase1ValidationWindow), shrinking
+//      windows and dialogs on high-DPI displays. Checked on both trees.
+//      (rules 22-32 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -246,6 +250,7 @@ try
     errors.AddRange(CheckXamlTypography(root, gitRef));
     errors.AddRange(CheckUiAsyncStoreCalls(root, gitRef));
     errors.AddRange(CheckWinUiAnalyzer(root, gitRef));
+    errors.AddRange(CheckDpiScaledResize(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckReleaseNotes(root, gitRef));
     errors.AddRange(CheckColors(root, gitRef));
@@ -288,7 +293,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1493,6 +1498,35 @@ static List<string> CheckWinUiAnalyzer(string root, string? gitRef)
     else if (!Regex.IsMatch(reference.Value, @"(?:<PrivateAssets>\s*all\s*</PrivateAssets>|PrivateAssets=""all"")"))
     {
         errors.Add($"{Csproj}: {package} 必须保留 PrivateAssets=all（分析器只随本工程构建运行，不传递到 Core/测试工程）");
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 32
+
+static List<string> CheckDpiScaledResize(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    const string call = "AppWindow.Resize(";
+    foreach (var (rel, text) in SourceFiles(root, gitRef))
+    {
+        if (!rel.StartsWith(WinSrc + "/", StringComparison.Ordinal))
+        {
+            continue;
+        }
+        int idx = 0;
+        while ((idx = text.IndexOf(call, idx, StringComparison.Ordinal)) >= 0)
+        {
+            int from = Math.Max(0, idx - 1500);
+            int to = Math.Min(text.Length, idx + 600);
+            if (!text[from..to].Contains("GetDpiForWindow", StringComparison.Ordinal))
+            {
+                errors.Add($"{rel}:{LineNumberAt(text, idx)}: AppWindow.Resize 使用物理像素且未按 DPI 缩放；" +
+                           "先按 Win32.GetDpiForWindow(hwnd)/96 缩放 DIP 尺寸再 Resize（参考 DialogUtil.PositionOverOwner / MainWindow 构造），" +
+                           "否则高 DPI 下窗口与对话框偏小");
+            }
+            idx += call.Length;
+        }
     }
     return errors;
 }

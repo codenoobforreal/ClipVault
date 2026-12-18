@@ -62,7 +62,11 @@ public sealed partial class Phase1ValidationWindow : Window
         VideoPath = videoOverride ?? Path.Combine(AppPaths.BundleRoot, "testdata", "clip_4k_h264.mp4");
         try
         {
-            AppWindow.Resize(new Windows.Graphics.SizeInt32(1280, 800));
+            // AppWindow.Resize 使用物理像素：按窗口 DPI 缩放，保持 1280×800 逻辑尺寸
+            double scale = Win32.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+            if (scale <= 0) scale = 1.0;
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(
+                (int)Math.Round(1280 * scale), (int)Math.Round(800 * scale)));
         }
         catch
         {
