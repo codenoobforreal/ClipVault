@@ -18,6 +18,15 @@ public sealed class ClipSegment
     public string SummaryText =>
         $"{Index}. {TimeRangeText}（{DurationSeconds:0.00}s）";
 
+    /// <summary>卡片副标题：时长（两位小数）。</summary>
+    public string DurationText => DurationSeconds.ToString("0.00", CultureInfo.InvariantCulture) + "s";
+
+    /// <summary>界面选中标记（集合重建时由工作台写入；模板据此绘制左侧强调竖条）。</summary>
+    public bool IsSelected { get; set; }
+
+    /// <summary>选中强调竖条的不透明度（XAML Opacity 绑定用）。</summary>
+    public double SelectionBarOpacity => IsSelected ? 1 : 0;
+
     public static string FormatSeconds(double seconds)
     {
         if (double.IsNaN(seconds) || seconds < 0) seconds = 0;
@@ -25,8 +34,8 @@ public sealed class ClipSegment
     }
 }
 
-/// <summary>时间轴上叠加显示的片段区间（供 TimelineControl 绘制）。</summary>
-public readonly record struct SegmentRange(double Start, double End, int Index);
+/// <summary>时间轴上叠加显示的片段区间（供 TimelineCanvas 绘制）；IsSelected 用于高亮当前选中片段。</summary>
+public readonly record struct SegmentRange(double Start, double End, int Index, bool IsSelected = false);
 
 /// <summary>FFmpeg -progress 进度回报（单段裁剪与多段合并共用，Fraction 为整体进度）。</summary>
 public sealed class EditProgress

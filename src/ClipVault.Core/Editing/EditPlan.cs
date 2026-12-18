@@ -83,6 +83,36 @@ public sealed class EditPlan
         return true;
     }
 
+    /// <summary>校验并原地调整片段区间（用于选中片段按 I/O 改起止）；规则与添加一致，允许与其他片段重叠。</summary>
+    public bool TryUpdateSegment(int index, double start, double end, out string error)
+    {
+        if (index < 0 || index >= _segments.Count)
+        {
+            error = "片段不存在";
+            return false;
+        }
+        var validation = Validate(start, end);
+        if (!validation.Ok)
+        {
+            error = validation.Error;
+            return false;
+        }
+        if (Duration > 0 && Math.Abs(end - Duration) <= KeyframeSnap.EndToleranceSeconds) end = Duration;
+        var seg = _segments[index];
+        seg.StartSeconds = start;
+        seg.EndSeconds = end;
+        error = "";
+        return true;
+    }
+
+    /// <summary>在指定位置插回片段（一级撤销删除用）；越界位置收敛到两端并重排序号。</summary>
+    public void InsertAt(int index, ClipSegment segment)
+    {
+        index = Math.Clamp(index, 0, _segments.Count);
+        _segments.Insert(index, segment);
+        Renumber();
+    }
+
     /// <summary>追加已准备好的片段（多源合并等场景）；索引重排，导出时仍会校验裁剪点。</summary>
     public void AddPlannedSegment(ClipSegment segment)
     {

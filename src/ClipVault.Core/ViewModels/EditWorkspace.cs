@@ -9,12 +9,14 @@ public interface IEditWorkspaceUi
 {
     double? PlayheadSeconds { get; }
     Task<string?> PickExportPathAsync(string suggestedFileName);
-    void UpdateTimelineSegments(IReadOnlyList<SegmentRange>? segments);
+    void UpdateTimelineSegments(IReadOnlyList<SegmentRange>? segments, double? draftStart);
 }
 
 /// <summary>
 /// 剪辑工作台 module：持有剪辑规划（EditPlan）与剪辑台界面状态编排——
-/// 裁剪点吸附与校验、片段增删/重排、导出取消与进度/文案。窗口只做绑定、选择器、面板切换与缩略图位图显示。
+/// 进入剪辑即生成并选中「整片」默认片段；未选中时 I/O 新建片段（I 设待定起点、O 设终点并回到未选中，允许与已有片段重叠），
+/// 选中时 I/O 调整该片段起止；起点必须早于终点；删除选中片段保留一级撤销；导出取消与进度/文案。
+/// 窗口只做绑定、选择器、面板切换与缩略图位图显示。
 /// </summary>
 public sealed class EditWorkspace
 {
@@ -25,6 +27,13 @@ public sealed class EditWorkspace
     private readonly EditPlan _plan = new();
     private bool _editing;
     private CancellationTokenSource? _exportCts;
+    private double? _pendingStart;
+    private ClipSegment? _defaultSegment;
+    private bool _defaultTouched;
+    private bool _syncingSegments;
+    private DeletedSegment? _lastDeleted;
+
+    private sealed record DeletedSegment(int Position, int Index, string SourcePath, double StartSeconds, double EndSeconds);
 
     public EditWorkspace(MainViewModel vm, IEditWorkspaceUi ui, string ffmpegPath, string ffprobePath)
     {
@@ -37,6 +46,9 @@ public sealed class EditWorkspace
     public bool IsEditing => _editing;
     public EditPlan Plan => _plan;
     public MergeResult? LastMergeResult { get; private set; }
+
+    /// <summary>未选中片段时已按 I 设下、尚未按 O 敲定终点的待定起点。</summary>
+    public double? PendingStart => _pendingStart;
 
     public static bool TryParseSeconds(string? text, out double seconds)
     {
@@ -52,12 +64,19 @@ public sealed class EditWorkspace
 
     // ---------------------------------------------------------------- 进入 / 退出剪辑台
 
-    /// <summary>开始剪辑会话：登记原片 / 时长 / 关键帧，清空片段并初始化默认裁剪点与界面状态。</summary>
+    /// <summary>
+    /// 开始剪辑会话：登记原片 / 时长 / 关键帧，清空片段并生成覆盖整片的默认片段（初始即选中），
+    /// 取消选中后由 I/O 新建片段。
+    /// </summary>
     public void BeginSession(string originalPath, double duration, IReadOnlyList<double> keyframes)
     {
         _plan.Begin(originalPath, duration);
         _plan.SetKeyframes(keyframes);
         _editing = true;
+        _pendingStart = null;
+        _lastDeleted = null;
+        _defaultTouched = false;
+        _vm.CanUndoDelete = false;
         _vm.IsEditing = true;
         _vm.EditButtonLabel = "退出剪辑";
         _vm.ReportExportFeedback("");
@@ -69,17 +88,42 @@ public sealed class EditWorkspace
         var kfs = _plan.Keyframes;
         double start = kfs.Count > 0 ? Math.Max(0, kfs[0]) : 0;
         double end = duration > 0 ? duration : kfs.Count > 0 ? kfs[^1] : 0;
-        _vm.EditStartText = FormatEditSeconds(start);
-        _vm.EditEndText = FormatEditSeconds(end);
-        SyncSegments(null);
-        _vm.ReportEditFeedback("用「起点/终点 = 播放头」吸附关键帧，再点击「添加片段」；多段按顺序裁剪并合并。");
+        _defaultSegment = null;
+        int? selectIndex = null;
+        if (end > start + 0.001)
+        {
+            _defaultSegment = new ClipSegment
+            {
+                SourcePath = originalPath,
+                StartSeconds = start,
+                EndSeconds = end,
+                Index = 1,
+            };
+            _plan.AddPlannedSegment(_defaultSegment);
+            selectIndex = 0;
+        }
+        SyncSegments(selectIndex);
+        _vm.ReportEditFeedback("已默认选中整片片段：按 I / O 调整起点 / 终点；按 Esc 取消选中后可用 I / O 新建片段。");
     }
 
-    /// <summary>渐进补齐过程中刷新规划使用的关键帧列表（补齐完成前界面按钮禁用，避免基于部分列表校验）。</summary>
-    public void SetKeyframes(IReadOnlyList<double> keyframes)
+    /// <summary>
+    /// 渐进补齐过程中刷新规划使用的关键帧列表（补齐完成前界面按钮禁用，避免基于部分列表校验）。
+    /// 补齐完成时若默认片段未被改动且首关键帧晚于 0，则把默认起点对齐到首关键帧。
+    /// </summary>
+    public void SetKeyframes(IReadOnlyList<double> keyframes, bool complete = false)
     {
         if (!_editing) return;
         _plan.SetKeyframes(keyframes);
+        if (!complete || _defaultTouched || _defaultSegment == null || keyframes.Count == 0) return;
+        double first = keyframes[0];
+        var segs = _plan.Segments;
+        if (segs.Count == 0 || !ReferenceEquals(segs[0], _defaultSegment)) return;
+        if (first <= 0.001 || _defaultSegment.StartSeconds >= first - KeyframeSnap.AlignToleranceSeconds) return;
+        double repaired = Math.Min(first, _defaultSegment.EndSeconds - 0.001);
+        if (repaired <= _defaultSegment.StartSeconds) return;
+        _defaultSegment.StartSeconds = repaired;
+        int? select = ReferenceEquals(_vm.SelectedSegment, _defaultSegment) ? 0 : null;
+        SyncSegments(select);
     }
 
     /// <summary>结束剪辑会话：取消导出、清空片段并恢复播放器时间轴状态。</summary>
@@ -89,8 +133,15 @@ public sealed class EditWorkspace
         CancelExport();
         _editing = false;
         _plan.End();
+        _pendingStart = null;
+        _defaultSegment = null;
+        _lastDeleted = null;
+        _defaultTouched = false;
+        _vm.SelectedSegment = null;
+        _vm.CanUndoDelete = false;
         _vm.IsEditing = false;
         _vm.EditButtonLabel = "剪辑";
+        _vm.EditModeText = "";
         SyncSegments(null);
         _vm.ReportEditFeedback("");
         _vm.ReportExportFeedback("");
@@ -99,126 +150,329 @@ public sealed class EditWorkspace
         _vm.IsExporting = false;
     }
 
-    // ---------------------------------------------------------------- 裁剪点与片段
+    // ---------------------------------------------------------------- 起止点（I / O）与选中
 
-    /// <summary>起点 = 当前播放头位置，吸附到最近关键帧。</summary>
-    public double? SetCutStartFromPlayhead()
+    /// <summary>
+    /// 「设为起点」：选中片段时把该片段起点吸附到当前播放头；未选中时设置新片段的待定起点。
+    /// 起点必须早于终点（严格小于），非法改点被拒绝并保留原值。
+    /// </summary>
+    public double? SetStartFromPlayhead()
     {
-        if (!_editing || _ui.PlayheadSeconds is not double playhead || !_vm.HasFile)
-        {
-            _vm.ReportEditFeedback("请先进入剪辑台并打开原片");
-            return null;
-        }
-        double raw = double.IsNaN(playhead) || playhead < 0 ? 0 : playhead;
+        if (!TryGetPlayhead(out double raw)) return null;
         if (_plan.SnapStart(raw) is not SnapResult snap)
         {
-            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附起点");
+            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附起点", severity: EditFeedbackSeverity.Error);
             return null;
         }
-        _vm.EditStartText = FormatEditSeconds(snap.Time);
-        _vm.ReportEditFeedback(snap.Snapped
-            ? $"起点已吸附到关键帧 {FormatEditSeconds(snap.Time)}s（播放头 {FormatEditSeconds(raw)}s，偏移 {snap.Distance:0.000}s）"
-            : $"起点设为 {FormatEditSeconds(snap.Time)}s（已在关键帧上）");
+        string snapNote = SnapNote(snap, raw);
+        var selected = _vm.SelectedSegment;
+        if (selected != null)
+        {
+            int idx = IndexOf(selected);
+            if (idx < 0) return null;
+            if (snap.Time >= selected.EndSeconds - 0.0005)
+            {
+                _vm.ReportEditFeedback(
+                    $"无法调整片段 {selected.Index} 起点：起点 {FormatEditSeconds(snap.Time)}s 不能晚于或等于终点 {FormatEditSeconds(selected.EndSeconds)}s，已保留原起点",
+                    severity: EditFeedbackSeverity.Warning);
+                return null;
+            }
+            if (!_plan.TryUpdateSegment(idx, snap.Time, selected.EndSeconds, out string error))
+            {
+                _vm.ReportEditFeedback($"无法调整片段 {selected.Index} 起点：{error}", severity: EditFeedbackSeverity.Warning);
+                return null;
+            }
+            InvalidateUndo();
+            if (ReferenceEquals(selected, _defaultSegment)) _defaultTouched = true;
+            SyncSegments(idx);
+            _vm.ReportEditFeedback($"片段 {selected.Index} 起点已设为 {FormatEditSeconds(snap.Time)}s{snapNote}", transient: true, severity: EditFeedbackSeverity.Success);
+            return snap.Time;
+        }
+
+        _pendingStart = snap.Time;
+        InvalidateUndo();
+        SyncSegments(null);
+        _vm.ReportEditFeedback($"新片段起点已设为 {FormatEditSeconds(snap.Time)}s{snapNote}；在播放头按 O 设终点完成添加（Esc 取消）", severity: EditFeedbackSeverity.Info);
         return snap.Time;
     }
 
-    /// <summary>终点 = 当前播放头位置，吸附到最近关键帧或片尾。</summary>
-    public double? SetCutEndFromPlayhead()
+    /// <summary>
+    /// 「设为终点」：选中片段时把该片段终点吸附到当前播放头（关键帧或片尾）；未选中时敲定待定片段的终点，
+    /// 添加成功（追加到列表末尾，允许与已有片段重叠）后回到未选中状态。
+    /// </summary>
+    public double? SetEndFromPlayhead()
     {
-        if (!_editing || _ui.PlayheadSeconds is not double playhead || !_vm.HasFile)
-        {
-            _vm.ReportEditFeedback("请先进入剪辑台并打开原片");
-            return null;
-        }
-        double dur = _plan.Duration;
-        double raw = Math.Clamp(playhead, 0, dur > 0 ? dur : 1e9);
+        if (!TryGetPlayhead(out double raw)) return null;
         if (_plan.SnapEnd(raw) is not SnapResult snap)
         {
-            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附终点");
+            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附终点", severity: EditFeedbackSeverity.Error);
             return null;
         }
-        _vm.EditEndText = FormatEditSeconds(snap.Time);
-        bool isEof = dur > 0 && Math.Abs(snap.Time - dur) <= 1e-6;
-        _vm.ReportEditFeedback(snap.Snapped
-            ? $"终点已吸附到{(isEof ? "片尾" : "关键帧")} {FormatEditSeconds(snap.Time)}s（播放头 {FormatEditSeconds(raw)}s，偏移 {snap.Distance:0.000}s）"
-            : $"终点设为 {FormatEditSeconds(snap.Time)}s（{(isEof ? "片尾" : "已在关键帧上")}）");
+        bool isEof = _plan.Duration > 0 && Math.Abs(snap.Time - _plan.Duration) <= 1e-6;
+        string snapNote = SnapNote(snap, raw);
+        string eofNote = isEof ? "（片尾）" : "";
+        var selected = _vm.SelectedSegment;
+        if (selected != null)
+        {
+            int idx = IndexOf(selected);
+            if (idx < 0) return null;
+            if (snap.Time <= selected.StartSeconds + 0.0005)
+            {
+                _vm.ReportEditFeedback(
+                    $"无法调整片段 {selected.Index} 终点：终点 {FormatEditSeconds(snap.Time)}s 必须晚于起点 {FormatEditSeconds(selected.StartSeconds)}s，已保留原终点",
+                    severity: EditFeedbackSeverity.Warning);
+                return null;
+            }
+            if (!_plan.TryUpdateSegment(idx, selected.StartSeconds, snap.Time, out string error))
+            {
+                _vm.ReportEditFeedback($"无法调整片段 {selected.Index} 终点：{error}", severity: EditFeedbackSeverity.Warning);
+                return null;
+            }
+            InvalidateUndo();
+            if (ReferenceEquals(selected, _defaultSegment)) _defaultTouched = true;
+            SyncSegments(idx);
+            _vm.ReportEditFeedback($"片段 {selected.Index} 终点已设为 {FormatEditSeconds(snap.Time)}s{eofNote}{snapNote}", transient: true, severity: EditFeedbackSeverity.Success);
+            return snap.Time;
+        }
+
+        if (_pendingStart is not double pending)
+        {
+            _vm.ReportEditFeedback("当前未选中片段：请先按 I 在播放头设置新片段起点，再按 O 设终点", severity: EditFeedbackSeverity.Warning);
+            return null;
+        }
+        if (snap.Time <= pending + 0.0005)
+        {
+            _vm.ReportEditFeedback(
+                $"无法添加片段：终点 {FormatEditSeconds(snap.Time)}s 必须晚于起点 {FormatEditSeconds(pending)}s；已保留待定起点，可移动播放头后重按 O",
+                severity: EditFeedbackSeverity.Warning);
+            return null;
+        }
+        if (!_plan.TryAddSegment(pending, snap.Time, out var seg, out string addError))
+        {
+            _vm.ReportEditFeedback("无法添加片段：" + addError, severity: EditFeedbackSeverity.Warning);
+            return null;
+        }
+        _pendingStart = null;
+        InvalidateUndo();
+        SyncSegments(null);
+        _vm.ReportEditFeedback(
+            $"已添加片段 {seg!.Index}：{seg.TimeRangeText}（{seg.DurationSeconds:0.00}s）{eofNote}；当前未选中，按 I 可继续新建，点击片段可调整",
+            transient: true, severity: EditFeedbackSeverity.Success);
         return snap.Time;
     }
 
-    /// <summary>按输入框中的起止秒数添加片段；裁剪点不在关键帧上时拒绝并在编辑提示中说明。</summary>
-    public bool AddSegmentFromFields()
+    /// <summary>选中片段（点击列表卡片或时间轴色块）；传 null 仅清除选中，不影响待定起点。</summary>
+    public void SelectSegment(ClipSegment? segment)
     {
-        if (!_editing || _plan.OriginalPath == null)
+        if (!_editing) return;
+        if (segment == null)
         {
-            _vm.ReportEditFeedback("请先进入剪辑台并打开原片");
-            return false;
+            if (_vm.SelectedSegment == null) return;
+            SyncSegments(null);
+            return;
         }
-        if (!TryParseSeconds(_vm.EditStartText, out var start) || !TryParseSeconds(_vm.EditEndText, out var end))
-        {
-            _vm.ReportEditFeedback("无法添加片段：起点和终点必须为数字秒数");
-            return false;
-        }
-        if (!_plan.TryAddSegment(start, end, out var seg, out var error))
-        {
-            _vm.ReportEditFeedback("无法添加片段：" + error);
-            return false;
-        }
-        SyncSegments(_plan.SegmentCount - 1);
-        _vm.ReportEditFeedback($"已添加片段 {seg!.Index}：{seg.TimeRangeText}（{seg.DurationSeconds:0.00}s）", transient: true);
+        int idx = IndexOf(segment);
+        if (idx < 0) return;
+        _pendingStart = null;
+        SyncSegments(idx);
+    }
+
+    /// <summary>Esc：清除选中并取消待定起点；没有任何可清除状态时返回 false。</summary>
+    public bool ClearSelection()
+    {
+        if (!_editing) return false;
+        bool hadSelected = _vm.SelectedSegment != null;
+        bool hadPending = _pendingStart != null;
+        if (!hadSelected && !hadPending) return false;
+        _pendingStart = null;
+        SyncSegments(null);
+        _vm.ReportEditFeedback(
+            hadSelected ? "已取消选中：现在按 I / O 将新建片段" : "已取消待定起点",
+            transient: true, severity: EditFeedbackSeverity.Info);
         return true;
     }
 
-    public void RemoveSelectedSegment()
+    // ---------------------------------------------------------------- 片段删除与撤销
+
+    /// <summary>删除选中片段（Delete 键 / 卡片垃圾桶 / 面板按钮）：回到未选中并保留一级撤销。</summary>
+    public bool RemoveSelectedSegment()
     {
         var sel = _vm.SelectedSegment;
         if (sel == null)
         {
-            _vm.ReportEditFeedback("请先在片段列表中选择要移除的片段");
-            return;
+            _vm.ReportEditFeedback("请先选中要删除的片段（点击列表卡片或时间轴色块）", severity: EditFeedbackSeverity.Warning);
+            return false;
         }
-        int idx = _vm.Segments.IndexOf(sel);
-        if (idx < 0) return;
+        int idx = IndexOf(sel);
+        if (idx < 0) return false;
+        var deleted = new DeletedSegment(idx, sel.Index, sel.SourcePath, sel.StartSeconds, sel.EndSeconds);
         _plan.RemoveAt(idx);
-        int? newSel = _plan.SegmentCount == 0 ? null : Math.Min(idx, _plan.SegmentCount - 1);
-        SyncSegments(newSel);
-        _vm.ReportEditFeedback($"已移除片段（剩余 {_plan.SegmentCount} 段）", transient: true);
+        _pendingStart = null;
+        _lastDeleted = deleted;
+        _vm.CanUndoDelete = true;
+        if (ReferenceEquals(sel, _defaultSegment)) _defaultSegment = null;
+        SyncSegments(null);
+        _vm.ReportEditFeedback(
+            $"已删除片段 {deleted.Index}（{FormatEditSeconds(deleted.StartSeconds)}s → {FormatEditSeconds(deleted.EndSeconds)}s），剩余 {_plan.SegmentCount} 段；可撤销",
+            severity: EditFeedbackSeverity.Success);
+        return true;
+    }
+
+    /// <summary>撤销上一次删除：按原位置插回并恢复序号与选中态。</summary>
+    public bool UndoDelete()
+    {
+        if (!_editing || _lastDeleted is not DeletedSegment d)
+        {
+            _vm.ReportEditFeedback("没有可撤销的删除", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        var seg = new ClipSegment
+        {
+            SourcePath = d.SourcePath,
+            StartSeconds = d.StartSeconds,
+            EndSeconds = d.EndSeconds,
+        };
+        _plan.InsertAt(d.Position, seg);
+        _pendingStart = null;
+        _lastDeleted = null;
+        _vm.CanUndoDelete = false;
+        int restored = IndexOf(seg);
+        SyncSegments(restored);
+        _vm.ReportEditFeedback(
+            $"已撤销删除：恢复片段 {seg.Index}（{seg.TimeRangeText}）",
+            transient: true, severity: EditFeedbackSeverity.Success);
+        return true;
     }
 
     /// <summary>移除指定序号的片段（0 起始，自测用）。</summary>
     public bool RemoveSegmentAt(int index)
     {
         if (index < 0 || index >= _plan.SegmentCount) return false;
-        _vm.SelectedSegment = _vm.Segments[index];
-        RemoveSelectedSegment();
-        return true;
+        SyncSegments(index);
+        return RemoveSelectedSegment();
     }
 
     public void ClearSegments()
     {
         _plan.Clear();
+        _pendingStart = null;
+        _defaultSegment = null;
+        _defaultTouched = false;
+        InvalidateUndo();
         SyncSegments(null);
-        _vm.ReportEditFeedback("已清空片段列表", transient: true);
+        _vm.ReportEditFeedback("已清空片段列表", transient: true, severity: EditFeedbackSeverity.Info);
     }
 
     /// <summary>直接登记已准备的片段（多源合并等场景）；索引重排并同步界面。</summary>
     public void AddPlannedSegments(IEnumerable<ClipSegment> segments)
     {
+        _pendingStart = null;
+        _defaultSegment = null;
+        InvalidateUndo();
         foreach (var s in segments) _plan.AddPlannedSegment(s);
         SyncSegments(_plan.SegmentCount > 0 ? _plan.SegmentCount - 1 : null);
     }
 
+    private void InvalidateUndo()
+    {
+        _lastDeleted = null;
+        _vm.CanUndoDelete = false;
+    }
+
+    private int IndexOf(ClipSegment segment)
+    {
+        for (int i = 0; i < _plan.SegmentCount; i++)
+        {
+            if (ReferenceEquals(_plan.Segments[i], segment)) return i;
+        }
+        if (_vm.SelectedSegment == segment)
+        {
+            _vm.SelectedSegment = null;
+        }
+        return -1;
+    }
+
+    private bool TryGetPlayhead(out double raw)
+    {
+        raw = 0;
+        if (!_editing || _plan.OriginalPath == null || !_vm.HasFile)
+        {
+            _vm.ReportEditFeedback("请先进入剪辑台并打开原片", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        if (!_vm.KeyframesReady)
+        {
+            _vm.ReportEditFeedback("关键帧仍在补齐中，稍候再按 I / O 设置裁剪点", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        if (_ui.PlayheadSeconds is not double p || double.IsNaN(p))
+        {
+            _vm.ReportEditFeedback("当前没有可用的播放头位置", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        raw = p < 0 ? 0 : p;
+        return true;
+    }
+
+    private static string SnapNote(SnapResult snap, double raw)
+        => snap.Snapped
+            ? $"（播放头 {FormatEditSeconds(raw)}s，偏移 {snap.Distance:0.000}s，已吸附）"
+            : "（已在关键帧上）";
+
     private void SyncSegments(int? selectIndex)
     {
-        _vm.Segments.Clear();
-        foreach (var s in _plan.Segments) _vm.Segments.Add(s);
-        _vm.SelectedSegment = selectIndex is int i && i >= 0 && i < _vm.Segments.Count ? _vm.Segments[i] : null;
-        _vm.NotifySegmentsChanged();
-        _vm.SegmentCountText = _plan.SegmentCount == 0
-            ? "片段 0 个"
-            : $"片段 {_plan.SegmentCount} 个 · 合计 {_plan.TotalDurationSeconds:0.00}s";
-        _ui.UpdateTimelineSegments(_editing
-            ? _plan.Segments.Select(s => new SegmentRange(s.StartSeconds, s.EndSeconds, s.Index)).ToList()
-            : null);
+        // 重建绑定集合时会同步触发列表控件的选中变更事件并回调 SelectSegment；
+        // 重建期间忽略重入，避免在集合修改中途再次修改集合（WinUI 会抛灾难性故障）。
+        if (_syncingSegments) return;
+        _syncingSegments = true;
+        try
+        {
+            int? effectiveSelect = selectIndex is int candidate && candidate >= 0 && candidate < _plan.SegmentCount ? candidate : null;
+            _vm.Segments.Clear();
+            for (int idx = 0; idx < _plan.SegmentCount; idx++)
+            {
+                var s = _plan.Segments[idx];
+                s.IsSelected = effectiveSelect == idx;
+                _vm.Segments.Add(s);
+            }
+            _vm.SelectedSegment = effectiveSelect is int si ? _vm.Segments[si] : null;
+            _vm.NotifySegmentsChanged();
+            _vm.SegmentCountText = _plan.SegmentCount == 0
+                ? "片段 0 个"
+                : $"片段 {_plan.SegmentCount} 个 · 合计 {_plan.TotalDurationSeconds:0.00}s";
+            var sel = _vm.SelectedSegment;
+            if (!_editing)
+            {
+                _vm.EditStartText = "—";
+                _vm.EditEndText = "—";
+                _vm.EditModeText = "";
+            }
+            else if (sel != null)
+            {
+                _vm.EditStartText = FormatEditSeconds(sel.StartSeconds);
+                _vm.EditEndText = FormatEditSeconds(sel.EndSeconds);
+                _vm.EditModeText = $"已选中片段 {sel.Index} · 按 I / O 调整起点 / 终点";
+            }
+            else if (_pendingStart is double pending)
+            {
+                _vm.EditStartText = FormatEditSeconds(pending);
+                _vm.EditEndText = "待定";
+                _vm.EditModeText = $"待定起点 {FormatEditSeconds(pending)}s · 按 O 设终点完成片段，Esc 取消";
+            }
+            else
+            {
+                _vm.EditStartText = "—";
+                _vm.EditEndText = "—";
+                _vm.EditModeText = "未选中片段 · 在播放头按 I 设起点、O 设终点新建片段";
+            }
+            _ui.UpdateTimelineSegments(_editing
+                ? _plan.Segments.Select(s => new SegmentRange(s.StartSeconds, s.EndSeconds, s.Index, ReferenceEquals(s, sel))).ToList()
+                : null, _editing ? _pendingStart : null);
+        }
+        finally
+        {
+            _syncingSegments = false;
+        }
     }
 
     // ---------------------------------------------------------------- 导出（无损裁剪 / 合并）
@@ -229,12 +483,12 @@ public sealed class EditWorkspace
         if (!_editing) return null;
         if (_vm.IsExporting)
         {
-            _vm.ReportEditFeedback("正在导出中，请等待完成或取消");
+            _vm.ReportEditFeedback("正在导出中，请等待完成或取消", severity: EditFeedbackSeverity.Warning);
             return null;
         }
         if (!_plan.HasSegments)
         {
-            _vm.ReportEditFeedback("没有可导出的片段，请先添加至少一个片段");
+            _vm.ReportEditFeedback("没有可导出的片段，请先按 I / O 添加至少一个片段", severity: EditFeedbackSeverity.Warning);
             return null;
         }
         string? path;
@@ -247,7 +501,7 @@ public sealed class EditWorkspace
         }
         catch (Exception ex)
         {
-            _vm.ReportEditFeedback("选择输出文件失败：" + ex.Message);
+            _vm.ReportEditFeedback("选择输出文件失败：" + ex.Message, severity: EditFeedbackSeverity.Error);
             return null;
         }
         if (string.IsNullOrWhiteSpace(path)) return null;
@@ -259,22 +513,22 @@ public sealed class EditWorkspace
     {
         if (!_editing || _plan.OriginalPath == null)
         {
-            _vm.ReportEditFeedback("请先进入剪辑台并添加片段");
+            _vm.ReportEditFeedback("请先进入剪辑台并添加片段", severity: EditFeedbackSeverity.Warning);
             return null;
         }
         if (_vm.IsExporting)
         {
-            _vm.ReportEditFeedback("正在导出中，请等待完成或取消");
+            _vm.ReportEditFeedback("正在导出中，请等待完成或取消", severity: EditFeedbackSeverity.Warning);
             return null;
         }
         if (!_plan.HasSegments)
         {
-            _vm.ReportEditFeedback("没有可导出的片段，请先添加至少一个片段");
+            _vm.ReportEditFeedback("没有可导出的片段，请先按 I / O 添加至少一个片段", severity: EditFeedbackSeverity.Warning);
             return null;
         }
         if (string.IsNullOrWhiteSpace(outputPath))
         {
-            _vm.ReportEditFeedback("输出路径为空");
+            _vm.ReportEditFeedback("输出路径为空", severity: EditFeedbackSeverity.Warning);
             return null;
         }
 

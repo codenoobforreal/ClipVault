@@ -8,10 +8,14 @@ using ClipVault.ViewModels;
 using ClipVault.Win.Native;
 using ClipVault.Win.Views;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.UI.Core;
 
 namespace ClipVault.Win;
 
@@ -40,6 +44,8 @@ public sealed partial class MainWindow : Window, IDisposable
     private KeyframeSession? _keyframeSession;
     private long? _currentEntryId;
     private MediaInfo? _mediaInfo;
+    private bool _syncingVolume;
+    private int _volumeSaveGen;
 
     public MainWindow()
     {
@@ -54,6 +60,11 @@ public sealed partial class MainWindow : Window, IDisposable
         Timeline.ScrubStarted += HandleTimelineScrubStarted;
         Timeline.ScrubPreview += HandleTimelineScrubPreview;
         Timeline.ScrubCompleted += HandleTimelineScrubCompleted;
+        Timeline.ZoomChanged += HandleTimelineZoomChanged;
+        Timeline.SegmentClicked += HandleTimelineSegmentClicked;
+        var savedConfig = AppServices.Config;
+        _vm.VolumePercent = savedConfig.VolumePercent;
+        _vm.IsMuted = savedConfig.Muted;
         ParseCommandLine(Program.RawArgs);
         try
         {
@@ -379,8 +390,11 @@ public sealed partial class MainWindow : Window, IDisposable
             case nameof(MainViewModel.EditKeyframeText):
             case nameof(MainViewModel.EditStartText):
             case nameof(MainViewModel.EditEndText):
+            case nameof(MainViewModel.EditModeText):
             case nameof(MainViewModel.EditMessage):
             case nameof(MainViewModel.HasEditMessage):
+            case nameof(MainViewModel.EditMessageSeverity):
+            case nameof(MainViewModel.CanUndoDelete):
             case nameof(MainViewModel.SegmentCountText):
             case nameof(MainViewModel.HasSegments):
             case nameof(MainViewModel.SelectedSegment):
@@ -389,6 +403,11 @@ public sealed partial class MainWindow : Window, IDisposable
             case nameof(MainViewModel.ExportProgressText):
             case nameof(MainViewModel.ExportStatusText):
                 SyncEditState();
+                break;
+            case nameof(MainViewModel.VolumeText):
+            case nameof(MainViewModel.IsEffectivelyMuted):
+            case nameof(MainViewModel.MuteTooltip):
+                SyncVolumeUi();
                 break;
         }
     }
@@ -409,6 +428,7 @@ public sealed partial class MainWindow : Window, IDisposable
         Timeline.Position = _vm.PositionSeconds;
         Timeline.Keyframes = _vm.Keyframes;
         SyncEditState();
+        SyncVolumeUi();
     }
 
     // ---------------------------------------------------------------- 快捷键
@@ -813,17 +833,15 @@ public sealed partial class MainWindow : Window, IDisposable
     }
 
     /// <summary>
-    /// 播放器视图内空格键统一为播放/暂停：在路由到聚焦控件之前拦截，
-    /// 避免焦点落在任意按钮上时空格触发该按钮（打开文件选择框、切换剪辑等）。
-    /// 文本框输入与画质下拉展开时让位；焦点在播放/暂停按钮自身时交给按钮原生处理（效果一致且避免双触发）。
+    /// 播放器视图内键盘快捷键统一入口（在路由到聚焦控件之前拦截）：
+    ///  - 空格：播放/暂停（焦点在按钮自身时交给按钮原生处理，避免双触发）
+    ///  - M：静音开关；↑/↓：音量 ±5%（焦点在滑块/列表/下拉/文本框时让位给控件自身）
+    ///  - 剪辑台内：I 设起点、O 设终点、Esc 取消选中/待定起点、Delete 删除选中片段
+    /// 文本框输入与画质下拉展开时一律让位。
     /// </summary>
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         _ = sender;
-        if (e.Key != Windows.System.VirtualKey.Space)
-        {
-            return;
-        }
         if (IsTextInputFocused() || QualityBox.IsDropDownOpen)
         {
             return;
@@ -832,12 +850,203 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             return;
         }
-        if (Root.XamlRoot is not null && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), PlayPauseButton))
+        if (e.Key == Windows.System.VirtualKey.Space)
+        {
+            if (Root.XamlRoot is not null && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), PlayPauseButton))
+            {
+                return;
+            }
+            TogglePlayPause();
+            e.Handled = true;
+            return;
+        }
+        bool ctrl = IsKeyDown(Windows.System.VirtualKey.Control);
+        bool alt = IsKeyDown(Windows.System.VirtualKey.Menu);
+        if (alt || ctrl)
         {
             return;
         }
-        TogglePlayPause();
-        e.Handled = true;
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.M:
+                ToggleMute();
+                e.Handled = true;
+                return;
+            case Windows.System.VirtualKey.Up:
+            case Windows.System.VirtualKey.Down:
+                if (IsVolumeStepBlockedByFocus())
+                {
+                    return;
+                }
+                StepVolume(e.Key == Windows.System.VirtualKey.Up ? 5 : -5);
+                e.Handled = true;
+                return;
+        }
+        if (!_edit.IsEditing)
+        {
+            return;
+        }
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.I:
+                if (!_vm.IsExporting)
+                {
+                    _edit.SetStartFromPlayhead();
+                }
+                e.Handled = true;
+                return;
+            case Windows.System.VirtualKey.O:
+                if (!_vm.IsExporting)
+                {
+                    _edit.SetEndFromPlayhead();
+                }
+                e.Handled = true;
+                return;
+            case Windows.System.VirtualKey.Escape:
+                if (_edit.ClearSelection())
+                {
+                    e.Handled = true;
+                }
+                return;
+            case Windows.System.VirtualKey.Delete:
+                if (!_vm.IsExporting)
+                {
+                    _edit.RemoveSelectedSegment();
+                }
+                e.Handled = true;
+                return;
+        }
+    }
+
+    private static bool IsKeyDown(Windows.System.VirtualKey key)
+        => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
+
+    /// <summary>焦点在滑块 / 列表 / 下拉 / 滚动条时 ↑/↓ 让位给控件自身（否则会抢走列表导航与滑块调节）。</summary>
+    private bool IsVolumeStepBlockedByFocus()
+    {
+        if (Root.XamlRoot is null)
+        {
+            return false;
+        }
+        object? focused = FocusManager.GetFocusedElement(Root.XamlRoot);
+        return focused is Slider or ListView or ListViewItem or ComboBox or TextBox or ScrollBar;
+    }
+
+    // ---------------------------------------------------------------- 监听音量（播放与剪辑共用）
+
+    private void OnMuteClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        ToggleMute();
+    }
+
+    private void OnVolumeSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        _ = sender;
+        if (_syncingVolume)
+        {
+            return;
+        }
+        SetVolumePercent((int)Math.Round(e.NewValue), persist: true);
+    }
+
+    private void ToggleMute() => SetMuted(!_vm.IsMuted);
+
+    private void SetMuted(bool muted)
+    {
+        _vm.IsMuted = muted;
+        _player?.SetMute(muted);
+        SyncVolumeUi();
+        PersistVolumeSoon();
+        DiagLog.Write($"volume mute={muted}");
+    }
+
+    private void SetVolumePercent(int percent, bool persist)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        _vm.VolumePercent = percent;
+        _player?.SetVolume(percent);
+        SyncVolumeUi();
+        if (persist)
+        {
+            PersistVolumeSoon();
+        }
+        DiagLog.Write($"volume percent={percent}");
+    }
+
+    private void StepVolume(int delta)
+    {
+        int current = (int)Math.Round(_vm.VolumePercent);
+        int next = Math.Clamp(current + delta, 0, 100);
+        if (next == current)
+        {
+            return;
+        }
+        SetVolumePercent(next, persist: true);
+    }
+
+    /// <summary>把 VM 音量状态同步到播放条控件（滑块、百分比、静音按钮图标与提示）。</summary>
+    private void SyncVolumeUi()
+    {
+        if (VolumeSlider is null || _syncingVolume)
+        {
+            return;
+        }
+        _syncingVolume = true;
+        try
+        {
+            double v = Math.Round(_vm.VolumePercent);
+            if (Math.Abs(VolumeSlider.Value - v) > 0.01)
+            {
+                VolumeSlider.Value = v;
+            }
+            VolumeTextBlock.Text = _vm.VolumeText;
+            bool muted = _vm.IsEffectivelyMuted;
+            if (MuteButton.IsChecked != muted)
+            {
+                MuteButton.IsChecked = muted;
+            }
+            string glyph = muted ? "\uE74F" : "\uE767";
+            if (MuteIcon.Text != glyph)
+            {
+                MuteIcon.Text = glyph;
+            }
+            ToolTipService.SetToolTip(MuteButton, _vm.MuteTooltip);
+            AutomationProperties.SetName(MuteButton, _vm.MuteTooltip);
+        }
+        finally
+        {
+            _syncingVolume = false;
+        }
+    }
+
+    /// <summary>音量/静音变更防抖 400ms 后写入 config.json（滑块拖动过程中不反复写盘）。</summary>
+    private void PersistVolumeSoon()
+    {
+        int gen = ++_volumeSaveGen;
+        _ = PersistVolumeAfterAsync(gen);
+    }
+
+    private async Task PersistVolumeAfterAsync(int generation)
+    {
+        try
+        {
+            await Task.Delay(400);
+        }
+        catch
+        {
+            // 忽略
+        }
+        if (generation != _volumeSaveGen || _closing)
+        {
+            return;
+        }
+        var cfg = AppServices.Config;
+        cfg.VolumePercent = (int)Math.Round(_vm.VolumePercent);
+        cfg.Muted = _vm.IsMuted;
+        bool saved = cfg.TrySave(AppPaths.ConfigPath);
+        DiagLog.Write($"volume saved={saved} percent={cfg.VolumePercent} muted={cfg.Muted}");
     }
 
     // ---------------------------------------------------------------- 媒体库条目 → 播放器 / 系统播放器
@@ -928,6 +1137,8 @@ public sealed partial class MainWindow : Window, IDisposable
             var player = new MpvPlayer();
             WirePlayerEvents(player);
             player.Initialize(child);
+            player.SetVolume((int)Math.Round(_vm.VolumePercent));
+            player.SetMute(_vm.IsMuted);
             _player = player;
             _source.Player = player;
             RepositionChild();

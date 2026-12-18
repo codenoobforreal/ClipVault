@@ -12,6 +12,7 @@
     <SolidColorBrush x:Key="Bg.Toolbar" Color="#141821" />
     <SolidColorBrush x:Key="Bg.Item" Color="#151A23" />
     <SolidColorBrush x:Key="Bg.List" Color="#0F131A" />
+    <SolidColorBrush x:Key="Bg.Transparent" Color="#00000000" />
     <SolidColorBrush x:Key="List.Selected" Color="#1E3A5F" />
     <SolidColorBrush x:Key="Border.Subtle" Color="#1E2430" />
     <SolidColorBrush x:Key="Border.Default" Color="#232A36" />
@@ -37,4 +38,5 @@
     <SolidColorBrush x:Key="Timeline.Playhead" Color="#F8FAFC" Opacity="0.85" />
     <SolidColorBrush x:Key="Timeline.StripKeyframe" Color="#E2E8F0" Opacity="0.5" />
     <SolidColorBrush x:Key="Timeline.SegmentFill" Color="#3B82F6" Opacity="0.24" />
+    <SolidColorBrush x:Key="Timeline.SegmentFillSelected" Color="#3B82F6" Opacity="0.52" />
 </ResourceDictionary>

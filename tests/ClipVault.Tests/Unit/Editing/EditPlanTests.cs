@@ -9,6 +9,7 @@ public sealed class EditPlanTests
 {
     private static readonly double[] Keyframes = [0.0, 2.0, 4.0, 10.0];
     private static readonly int[] ExpectedIndices = [1, 2];
+    private static readonly int[] ThreeIndices = [1, 2, 3];
     private const double Duration = 12.0;
 
     [TestMethod]
@@ -104,6 +105,66 @@ public sealed class EditPlanTests
         plan.SetKeyframes([]);
         Assert.IsNull(plan.SnapStart(1));
         Assert.IsNull(plan.SnapEnd(1));
+    }
+
+    [TestMethod]
+    public void TryUpdateSegmentValidatesAllowsOverlapAndNormalizesEnd()
+    {
+        var plan = Planned();
+        Assert.IsTrue(plan.TryAddSegment(0.0, 12.0, out _, out _));
+        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out _, out _));
+
+        // 允许与已有片段重叠；终点近片尾规范化为时长
+        Assert.IsTrue(plan.TryUpdateSegment(1, 2.0, 11.995, out var updateError), updateError);
+        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds, 1e-9);
+        Assert.AreEqual(Duration, plan.Segments[1].EndSeconds, 1e-9);
+
+        // 起点必须早于终点
+        Assert.IsFalse(plan.TryUpdateSegment(1, 6.0, 6.0, out var orderError));
+        StringAssert.Contains(orderError, "起点必须早于终点");
+        Assert.IsFalse(plan.TryUpdateSegment(1, 8.0, 4.0, out var inverseError));
+        StringAssert.Contains(inverseError, "起点必须早于终点");
+        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds, 1e-9);
+        Assert.AreEqual(Duration, plan.Segments[1].EndSeconds, 1e-9);
+
+        // 非关键帧起点 / 终点被拒绝
+        Assert.IsFalse(plan.TryUpdateSegment(1, 2.5, 10.0, out var kfStartError));
+        StringAssert.Contains(kfStartError, "不在关键帧上");
+        Assert.IsFalse(plan.TryUpdateSegment(1, 2.0, 5.5, out var kfEndError));
+        StringAssert.Contains(kfEndError, "终点");
+        StringAssert.Contains(kfEndError, "不在关键帧上");
+
+        // 越界下标
+        Assert.IsFalse(plan.TryUpdateSegment(-1, 0.0, 2.0, out var rangeError));
+        StringAssert.Contains(rangeError, "片段不存在");
+        Assert.IsFalse(plan.TryUpdateSegment(5, 0.0, 2.0, out _));
+        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds, 1e-9);
+        Assert.AreEqual(Duration, plan.Segments[1].EndSeconds, 1e-9);
+    }
+
+    [TestMethod]
+    public void InsertAtRestoresPositionAndRenumbers()
+    {
+        var plan = Planned();
+        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out _, out _));
+        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out _, out _));
+        Assert.IsTrue(plan.TryAddSegment(10.0, 12.0, out _, out _));
+        Assert.IsTrue(plan.RemoveAt(1));
+
+        plan.InsertAt(1, new ClipSegment { SourcePath = "a.mp4", StartSeconds = 4, EndSeconds = 10, Index = 99 });
+        CollectionAssert.AreEqual(ThreeIndices, plan.Segments.Select(s => s.Index).ToArray());
+        Assert.AreEqual(2.0, plan.Segments[0].StartSeconds);
+        Assert.AreEqual(4.0, plan.Segments[1].StartSeconds);
+        Assert.AreEqual(10.0, plan.Segments[1].EndSeconds);
+        Assert.AreEqual(10.0, plan.Segments[2].StartSeconds);
+
+        plan.Clear();
+        plan.InsertAt(99, new ClipSegment { SourcePath = "b.mp4", StartSeconds = 2, EndSeconds = 4, Index = 7 });
+        plan.InsertAt(-5, new ClipSegment { SourcePath = "c.mp4", StartSeconds = 0, EndSeconds = 2, Index = 7 });
+        Assert.AreEqual(2, plan.SegmentCount);
+        Assert.AreEqual(0.0, plan.Segments[0].StartSeconds);
+        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds);
+        CollectionAssert.AreEqual(ExpectedIndices, plan.Segments.Select(s => s.Index).ToArray());
     }
 
     private static EditPlan Planned()

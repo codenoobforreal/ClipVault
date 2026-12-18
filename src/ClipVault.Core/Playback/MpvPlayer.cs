@@ -49,6 +49,12 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     public long VideoWidth { get; private set; }
     public long VideoHeight { get; private set; }
 
+    /// <summary>监听音量（0–100），仅影响应用内播放，不改变导出音轨。</summary>
+    public int Volume { get; private set; } = 100;
+
+    /// <summary>监听静音开关。</summary>
+    public bool IsMuted { get; private set; }
+
     public void Initialize(IntPtr wid)
     {
         if (_ctx != IntPtr.Zero) throw new InvalidOperationException("MpvPlayer 已初始化");
@@ -122,6 +128,27 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
         if (ctx == IntPtr.Zero) return;
         int rc = MpvNative.mpv_set_property_string(ctx, "pause", paused ? "yes" : "no");
         if (rc < 0) DiagLog.Write("set pause failed: " + MpvNative.ErrorString(rc));
+    }
+
+    /// <summary>设置监听音量（0–100）：直接写 mpv volume 属性，立即生效。</summary>
+    public void SetVolume(int volume)
+    {
+        volume = Math.Clamp(volume, 0, 100);
+        Volume = volume;
+        var ctx = _ctx;
+        if (ctx == IntPtr.Zero) return;
+        int rc = MpvNative.mpv_set_property_string(ctx, "volume", volume.ToString(CultureInfo.InvariantCulture));
+        if (rc < 0) DiagLog.Write("set volume failed: " + MpvNative.ErrorString(rc));
+    }
+
+    /// <summary>设置监听静音：mpv mute 属性，保留原音量值。</summary>
+    public void SetMute(bool muted)
+    {
+        IsMuted = muted;
+        var ctx = _ctx;
+        if (ctx == IntPtr.Zero) return;
+        int rc = MpvNative.mpv_set_property_string(ctx, "mute", muted ? "yes" : "no");
+        if (rc < 0) DiagLog.Write("set mute failed: " + MpvNative.ErrorString(rc));
     }
 
     public void Stop()

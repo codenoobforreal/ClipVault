@@ -166,6 +166,35 @@ public sealed partial class MainWindow
             report.AddCheck("空格恢复播放与按钮文案同步", spaceResumeOk,
                 $"按空格后 pause={player.IsPaused}，vm.IsPaused={_vm.IsPaused}，文案={_vm.PlayPauseLabel}（期望 暂停），位置 {leftLanded:0.000}s → {player.Position:0.000}s，耗时 {spaceResumeMs} ms");
 
+            // ---------- 3c. 监听音量（播放态）：↑/↓ 步进、M 静音并写回 mpv 与 config.json ----------
+            bool volumeUiInitial = Math.Abs(VolumeSlider.Value - 100) < 0.01 && VolumeTextBlock.Text == "100%"
+                                   && MuteButton.IsChecked != true && !_vm.IsMuted && Math.Abs(_vm.VolumePercent - 100) < 0.01;
+            RaiseWindowKey(VirtualKey.Down);
+            double stepVolume = _vm.VolumePercent;
+            double stepSlider = VolumeSlider.Value;
+            string stepVolumeText = VolumeTextBlock.Text;
+            string mpvVol = player.GetPropertyString("volume") ?? "";
+            bool volStepOk = Math.Abs(_vm.VolumePercent - 95) < 0.01 && VolumeTextBlock.Text == "95%"
+                             && Math.Abs(VolumeSlider.Value - 95) < 0.01
+                             && double.TryParse(mpvVol, System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out double volNum)
+                             && Math.Abs(volNum - 95) < 0.05;
+            RaiseWindowKey(VirtualKey.M);
+            string muteOn = player.GetPropertyString("mute") ?? "";
+            bool volMuteOk = _vm.IsMuted && MuteButton.IsChecked == true && (muteOn is "yes" or "true" or "1");
+            RaiseWindowKey(VirtualKey.M);
+            RaiseWindowKey(VirtualKey.Up);
+            await Task.Delay(700); // 固定等待：音量防抖 400ms 后写盘落定
+            var cfgVol = ClipVault.Config.AppConfig.LoadOrCreate(AppPaths.ConfigPath);
+            string cfgVolJson = File.Exists(AppPaths.ConfigPath) ? File.ReadAllText(AppPaths.ConfigPath) : "";
+            bool volRestoredOk = !_vm.IsMuted && Math.Abs(_vm.VolumePercent - 100) < 0.01
+                                 && MuteButton.IsChecked != true && VolumeTextBlock.Text == "100%"
+                                 && (player.GetPropertyString("mute") ?? "") is "no" or "false" or "0"
+                                 && cfgVol.VolumePercent == 100 && !cfgVol.Muted
+                                 && cfgVolJson.Contains("\"volumePercent\": 100") && cfgVolJson.Contains("\"muted\": false");
+            report.AddCheck("监听音量（播放态）：↑/↓ 步进并写回 mpv、M 静音/取消、保存到 config.json",
+                volumeUiInitial && volStepOk && volMuteOk && volRestoredOk,
+                $"初始={volumeUiInitial}；↓→{stepVolume:0}%（滑块 {stepSlider:0}，mpv volume=「{mpvVol}」，文字 {stepVolumeText}）={volStepOk}；M→mpv mute=「{muteOn}」={volMuteOk}；恢复 100/未静音并写盘={volRestoredOk}");
+
             // ---------- 4. 暂停态精确 seek ----------
             player.SetPaused(true);
             bool pausedOk = await WaitUntilAsync(() => player.IsPaused, 2000);

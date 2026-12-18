@@ -1,18 +1,22 @@
 using System.Diagnostics;
 using System.Globalization;
+using ClipVault.Config;
 using ClipVault.Editing;
 using ClipVault.Media;
 using ClipVault.Verification;
 using ClipVault.ViewModels;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.System;
 
 namespace ClipVault.Win;
 
 /// <summary>
-/// M4 自测：剪辑台进入/退出、关键帧列表与播放头吸附、缩略图条预抽缓存、
-/// 片段增删与时间轴区间、剪辑中 720p 代理预览切换、
-/// 单段无损裁剪、参数一致多段无损合并、参数不一致拒绝合并并反馈差异、导出取消与清理、
-/// 真实外部播放器进程与播放失败系统播放器兜底。
+/// M4 自测：剪辑台进入/退出、默认整片片段已选中、关键帧列表与 I/O 起止点吸附调整/非法拒绝、
+/// 未选中 I/O 新建与重叠、Esc 取消选中/待定起点、删除与一级撤销、清空与时间轴区间、
+/// 时间轴缩放与视口区间缩略图条重抽/恢复、监听音量（静音/步进/滑块/写回 mpv 与 config.json）、
+/// 剪辑中 720p 代理预览切换、单段无损裁剪、参数一致多段无损合并、参数不一致拒绝合并并反馈差异、
+/// 导出取消与清理、真实外部播放器进程与播放失败系统播放器兜底。
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -63,24 +67,51 @@ public sealed partial class MainWindow
             player.SetPaused(true);
             ApplyPlaybackUi(true, false);
 
-            // ---------- 1. 进入剪辑台 ----------
+            async Task SeekToAsync(double seconds)
+            {
+                player.SetPaused(true);
+                player.SeekExact(seconds);
+                await WaitSeekSettledAsync(seconds, 0.25, 4000);
+            }
+
+            // 经与窗口快捷键相同的处理函数（RaiseWindowKey → RaiseWindowKey 的 I/O 分支）用播放头起止点添加片段
+            async Task<bool> AddByKeysAsync(double startSeek, double endSeek)
+            {
+                await SeekToAsync(startSeek);
+                RaiseWindowKey(VirtualKey.I);
+                if (_edit.PendingStart is not double) return false;
+                await SeekToAsync(endSeek);
+                int before = _vm.Segments.Count;
+                RaiseWindowKey(VirtualKey.O);
+                return _edit.PendingStart == null && _vm.SelectedSegment == null && _vm.Segments.Count == before + 1;
+            }
+
+            // ---------- 1. 进入剪辑台：默认整片片段并选中 ----------
             bool entered = await EnterEditModeAsync();
             // 进入剪辑台后关键帧才开始渐进解析：等后台补齐（短测试片为毫秒级）
             bool kfReady = entered && await WaitUntilAsync(() => _vm.KeyframesReady, 8000, 20);
             bool panelOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
+                           && TimelineZoomBar.Visibility == Visibility.Visible
                            && _vm.EditButtonLabel == "退出剪辑" && kfReady && _keyframeSession is not null;
             var kfs = _vm.Keyframes;
             bool kfOk = kfs.Count >= 6 && kfs[0] <= 0.01 && kfs.Any(k => Math.Abs(k - 2.0) < 0.01)
                         && kfs.Any(k => Math.Abs(k - 10.0) < 0.01);
-            double startVal = 0, endVal = 0;
-            bool startParsed = EditWorkspace.TryParseSeconds(_vm.EditStartText, out startVal);
-            bool endParsed = EditWorkspace.TryParseSeconds(_vm.EditEndText, out endVal);
-            bool defaultsOk = startParsed && endParsed
-                              && Math.Abs(startVal - (kfs.Count > 0 ? kfs[0] : 0)) < 0.002
-                              && Math.Abs(endVal - sourceDuration) < 0.002
-                              && _vm.Segments.Count == 0 && Timeline.Segments != null && Timeline.Segments!.Count == 0;
-            report.AddCheck("进入剪辑台：面板/关键帧列表/默认裁剪点", panelOk && kfOk && defaultsOk,
-                $"进入={entered}，关键帧就绪={kfReady}，会话已启动={_keyframeSession is not null}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；起点={_vm.EditStartText}，终点={_vm.EditEndText}，时长={sourceDuration:0.000}s；{_vm.EditSourceText}");
+            var defaultSeg = _vm.Segments.Count == 1 ? _vm.Segments[0] : null;
+            bool defaultsOk = defaultSeg != null
+                              && Math.Abs(defaultSeg.StartSeconds - (kfs.Count > 0 ? kfs[0] : 0)) < 0.002
+                              && Math.Abs(defaultSeg.EndSeconds - sourceDuration) < 0.002
+                              && defaultSeg.Index == 1
+                              && ReferenceEquals(_vm.SelectedSegment, defaultSeg)
+                              && ReferenceEquals(SegmentList.SelectedItem, defaultSeg)
+                              && SegmentList.Items.Count == 1
+                              && _vm.EditStartText == "0.000"
+                              && _vm.EditEndText == sourceDuration.ToString("0.000", CultureInfo.InvariantCulture)
+                              && _vm.EditModeText.Contains("已选中片段 1")
+                              && Timeline.Segments != null && Timeline.Segments!.Count == 1
+                              && Timeline.Segments![0].IsSelected;
+            bool timelineDefaultSelected = Timeline.Segments is { Count: > 0 } tlDefault && tlDefault[0].IsSelected;
+            report.AddCheck("进入剪辑台：默认整片片段已选中、面板/关键帧列表/模式文案", panelOk && kfOk && defaultsOk,
+                $"进入={entered}，关键帧就绪={kfReady}，会话已启动={_keyframeSession is not null}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，ZoomBar.Visible={TimelineZoomBar.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，选中={(_vm.SelectedSegment == null ? "无" : _vm.SelectedSegment.SummaryText)}，文案=「{_vm.EditModeText}」，起止={_vm.EditStartText}/{_vm.EditEndText}，时间轴选中={timelineDefaultSelected}；{_vm.EditSourceText}");
 
             // ---------- 2. 缩略图条预抽与缓存 ----------
             bool thumbLoaded = await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);
@@ -96,93 +127,168 @@ public sealed partial class MainWindow
                 mtime2 = File.GetLastWriteTimeUtc(stripPath);
             }
             bool bmpOk = Timeline.StripPixelWidth == ThumbnailService.StripFrames * ThumbnailService.FrameWidth
-                         && Timeline.StripPixelHeight == ThumbnailService.FrameHeight;
+                         && Timeline.StripPixelHeight == ThumbnailService.FrameHeight
+                         && Math.Abs(Timeline.StripStart) < 0.001 && Math.Abs(Timeline.StripEnd - sourceDuration) < 0.001;
             bool thumbOk = thumbLoaded && stripFileOk && bmpOk
                            && cachedPath == stripPath && mtime2 == mtime1;
             report.Metrics["thumbnail_strip_path"] = stripPath;
             report.Metrics["thumbnail_strip_size"] = stripFileOk ? new FileInfo(stripPath).Length : 0;
-            report.AddCheck("时间轴缩略图条：FFmpeg 预抽 10 帧并缓存复用", thumbOk,
-                $"加载={thumbLoaded}，Bitmap={(bmpOk ? $"{Timeline.StripPixelWidth}×{Timeline.StripPixelHeight}" : "无")}，文件={stripPath}（{(stripFileOk ? new FileInfo(stripPath).Length : 0)} bytes），缓存命中={cachedPath == stripPath && mtime2 == mtime1}，提示={_vm.EditKeyframeText}");
+            report.AddCheck("时间轴缩略图条：FFmpeg 预抽 10 帧并缓存复用（整片覆盖）", thumbOk,
+                $"加载={thumbLoaded}，Bitmap={(bmpOk ? $"{Timeline.StripPixelWidth}×{Timeline.StripPixelHeight}" : "无")}，覆盖={Timeline.StripStart:0.000}-{Timeline.StripEnd:0.000}s，文件={stripPath}（{(stripFileOk ? new FileInfo(stripPath).Length : 0)} bytes），缓存命中={cachedPath == stripPath && mtime2 == mtime1}，提示={_vm.EditKeyframeText}");
 
-            // ---------- 3. 裁剪点 = 播放头吸附 ----------
-            player.SetPaused(true);
-            player.SeekExact(2.5);
-            await WaitSeekSettledAsync(2.5, 0.25, 3000);
-            double? s1 = _edit.SetCutStartFromPlayhead();
-            string startMsg = _vm.EditMessage;
-            bool startSnapOk = s1 is double s1v && Math.Abs(s1v - 2.0) < 0.002 && _vm.EditStartText == "2.000"
-                               && startMsg.Contains("吸附") && startMsg.Contains("偏移");
+            // ---------- 3. 选中片段时 I/O 调整起止：吸附关键帧/片尾，非法改点拒绝并保留原值 ----------
+            await SeekToAsync(2.5);
+            RaiseWindowKey(VirtualKey.I);
+            string adjStartMsg = _vm.EditMessage;
+            bool adjStartOk = defaultSeg != null && Math.Abs(defaultSeg.StartSeconds - 2.0) < 0.002
+                              && Math.Abs(defaultSeg.EndSeconds - sourceDuration) < 0.002
+                              && ReferenceEquals(_vm.SelectedSegment, defaultSeg)
+                              && _vm.EditStartText == "2.000"
+                              && adjStartMsg.Contains("吸附") && adjStartMsg.Contains("偏移")
+                              && Timeline.Segments != null && Timeline.Segments![0].IsSelected;
+            await SeekToAsync(5.6);
+            RaiseWindowKey(VirtualKey.O);
+            string adjEndMsg = _vm.EditMessage;
+            bool adjEndOk = defaultSeg != null && Math.Abs(defaultSeg.EndSeconds - 6.0) < 0.002
+                            && ReferenceEquals(_vm.SelectedSegment, defaultSeg)
+                            && _vm.EditEndText == "6.000" && adjEndMsg.Contains("吸附");
 
-            player.SeekExact(5.6);
-            await WaitSeekSettledAsync(5.6, 0.25, 3000);
-            double? e1 = _edit.SetCutEndFromPlayhead();
-            string endMsg = _vm.EditMessage;
-            bool endSnapOk = e1 is double e1v && Math.Abs(e1v - 6.0) < 0.002 && _vm.EditEndText == "6.000"
-                             && endMsg.Contains("吸附");
+            // 起点不能晚于/等于终点：播放头吸附到 6.0 与终点相同 → 拒绝并保留起点 2.0
+            await SeekToAsync(7.0);
+            RaiseWindowKey(VirtualKey.I);
+            string badStartMsg = _vm.EditMessage;
+            bool badStartOk = defaultSeg != null && Math.Abs(defaultSeg.StartSeconds - 2.0) < 0.002
+                              && ReferenceEquals(_vm.SelectedSegment, defaultSeg)
+                              && badStartMsg.Contains("不能晚于或等于")
+                              && _vm.EditMessageSeverity == EditFeedbackSeverity.Warning
+                              && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Warning;
 
-            player.SeekExact(Math.Max(0.1, sourceDuration - 0.2));
-            await WaitUntilAsync(() => player.Position >= sourceDuration - 0.55, 2000, 40);
-            double? e2 = _edit.SetCutEndFromPlayhead();
+            // 终点必须晚于起点：播放头吸附到 0.0 早于起点 2.0 → 拒绝并保留终点 6.0
+            await SeekToAsync(1.0);
+            RaiseWindowKey(VirtualKey.O);
+            string badEndMsg = _vm.EditMessage;
+            bool badEndOk = defaultSeg != null && Math.Abs(defaultSeg.EndSeconds - 6.0) < 0.002
+                            && badEndMsg.Contains("必须晚于起点");
+
+            // 终点近片尾吸附片尾
+            await SeekToAsync(sourceDuration - 0.3);
+            RaiseWindowKey(VirtualKey.O);
             string eofMsg = _vm.EditMessage;
-            bool eofOk = e2 is double e2v && Math.Abs(e2v - sourceDuration) < 0.002 && _vm.EditEndText == sourceDuration.ToString("0.000", CultureInfo.InvariantCulture)
-                         && eofMsg.Contains("片尾");
-            report.AddCheck("裁剪点 = 播放头：起点/终点吸附关键帧，终点可吸附片尾", startSnapOk && endSnapOk && eofOk,
-                $"起点：播放头 2.5s → {_vm.EditStartText}（{startMsg}）；终点：播放头 5.6s → {_vm.EditEndText}（{endMsg}）；终点近片尾 → 片尾={eofOk}（{eofMsg}）");
+            bool eofOk = defaultSeg != null && Math.Abs(defaultSeg.EndSeconds - sourceDuration) < 0.002
+                         && _vm.EditEndText == sourceDuration.ToString("0.000", CultureInfo.InvariantCulture)
+                         && eofMsg.Contains("片尾") && _vm.Segments.Count == 1 && ReferenceEquals(_vm.SelectedSegment, defaultSeg);
+            report.AddCheck("选中片段时 I/O 调整起止：吸附关键帧与片尾，起≥终/终≤起被拒绝并保留原值",
+                adjStartOk && adjEndOk && badStartOk && badEndOk && eofOk,
+                $"起点：2.5s→{_vm.EditStartText}（{adjStartMsg}）；终点：5.6s→{_vm.EditEndText}（{adjEndMsg}）；起点=6.0s→拒绝={badStartOk}（{badStartMsg}，InfoBar={EditInfoBar.Severity}）；终点=0.0s→拒绝={badEndOk}（{badEndMsg}）；近片尾→{_vm.EditEndText}（{eofMsg}）");
 
-            // ---------- 4. 非关键帧 / 非法区间拒绝 ----------
-            _vm.EditStartText = "2.500";
-            _vm.EditEndText = "6.000";
-            bool addBad1 = _edit.AddSegmentFromFields();
-            string msgBad1 = _vm.EditMessage;
-            _vm.EditStartText = "2.000";
-            _vm.EditEndText = "5.500";
-            bool addBad2 = _edit.AddSegmentFromFields();
-            string msgBad2 = _vm.EditMessage;
-            _vm.EditStartText = "6.000";
-            _vm.EditEndText = "4.000";
-            bool addBad3 = _edit.AddSegmentFromFields();
-            string msgBad3 = _vm.EditMessage;
-            _vm.EditStartText = "abc";
-            _vm.EditEndText = "6.000";
-            bool addBad4 = _edit.AddSegmentFromFields();
-            string msgBad4 = _vm.EditMessage;
-            bool rejectOk = !addBad1 && msgBad1.Contains("不在关键帧上")
-                            && !addBad2 && msgBad2.Contains("终点") && msgBad2.Contains("不在关键帧上")
-                            && !addBad3 && msgBad3.Contains("起点必须早于终点")
-                            && !addBad4 && msgBad4.Contains("数字")
-                            && _vm.Segments.Count == 0;
-            report.AddCheck("非关键帧裁剪点与非法区间被拒绝并提示", rejectOk,
-                $"起点2.5→拒绝={!addBad1}「{msgBad1}」；终点5.5→拒绝={!addBad2}「{msgBad2}」；起≥终→拒绝={!addBad3}「{msgBad3}」；非数字→拒绝={!addBad4}「{msgBad4}」；片段数={_vm.Segments.Count}");
+            // ---------- 4. Esc 取消选中 + 未选中 I/O 新建（允许重叠）与非法顺序拒绝 ----------
+            RaiseWindowKey(VirtualKey.Escape);
+            bool escSelectedOk = _vm.SelectedSegment == null && SegmentList.SelectedItem == null
+                                 && _vm.EditModeText.Contains("未选中")
+                                 && Timeline.Segments != null && Timeline.Segments!.Count == 1 && !Timeline.Segments![0].IsSelected
+                                 && _vm.EditMessage.Contains("取消选中");
 
-            // ---------- 5. 手动字段添加多段片段 + 时间轴区间 ----------
-            _vm.EditStartText = "2.000";
-            _vm.EditEndText = "6.000";
-            bool addA = _edit.AddSegmentFromFields();
-            _vm.EditStartText = "8.000";
-            _vm.EditEndText = "12.000";
-            bool addB = _edit.AddSegmentFromFields();
-            bool segsOk = addA && addB && _vm.Segments.Count == 2
-                          && _vm.Segments[0].Index == 1 && Math.Abs(_vm.Segments[0].StartSeconds - 2) < 0.001
-                          && Math.Abs(_vm.Segments[0].EndSeconds - 6) < 0.001
-                          && _vm.Segments[1].Index == 2 && Math.Abs(_vm.Segments[1].StartSeconds - 8) < 0.001
-                          && Math.Abs(_vm.Segments[1].EndSeconds - 12) < 0.001
-                          && _vm.SelectedSegment == _vm.Segments[1]
-                          && _vm.SegmentCountText.Contains("片段 2 个") && _vm.SegmentCountText.Contains("8.00s")
-                          && Timeline.Segments != null && Timeline.Segments!.Count == 2
-                          && Math.Abs(Timeline.Segments![0].Start - 2) < 0.001 && Math.Abs(Timeline.Segments![1].End - 12) < 0.001
-                          && SegmentList.Items.Count == 2;
-            report.AddCheck("手动字段添加多段片段并显示在列表与时间轴", segsOk,
-                $"添加={addA}/{addB}，片段数={_vm.Segments.Count}，摘要=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，计数={_vm.SegmentCountText}，时间轴区间={Timeline.Segments?.Count}，列表项={SegmentList.Items.Count}");
+            await SeekToAsync(10.0);
+            RaiseWindowKey(VirtualKey.O);
+            string orphanEndMsg = _vm.EditMessage;
+            bool orphanEndOk = _vm.Segments.Count == 1 && _edit.PendingStart == null
+                               && orphanEndMsg.Contains("先按 I")
+                               && _vm.EditMessageSeverity == EditFeedbackSeverity.Warning;
 
-            // ---------- 6. 移除 / 清空 / 无片段导出拒绝 ----------
-            bool removed = _edit.RemoveSegmentAt(1);
-            bool removeOk = removed && _vm.Segments.Count == 1 && _vm.Segments[0].Index == 1
-                            && _vm.SegmentCountText.Contains("片段 1 个")
-                            && Timeline.Segments != null && Timeline.Segments!.Count == 1;
+            await SeekToAsync(2.5);
+            RaiseWindowKey(VirtualKey.I);
+            string pendingMsg = _vm.EditMessage;
+            bool pendingOk = _edit.PendingStart is double ps0 && Math.Abs(ps0 - 2.0) < 0.002
+                             && _vm.Segments.Count == 1 && _vm.SelectedSegment == null
+                             && _vm.EditStartText == "2.000" && _vm.EditEndText == "待定"
+                             && _vm.EditModeText.Contains("待定起点")
+                             && !double.IsNaN(Timeline.DraftStart) && Math.Abs(Timeline.DraftStart - 2.0) < 0.002
+                             && pendingMsg.Contains("按 O 设终点");
+
+            await SeekToAsync(9.4);
+            RaiseWindowKey(VirtualKey.O);
+            string commitMsg = _vm.EditMessage;
+            var overlapSeg = _vm.Segments.Count == 2 ? _vm.Segments[1] : null;
+            bool commitOk = overlapSeg != null
+                            && Math.Abs(overlapSeg.StartSeconds - 2.0) < 0.002 && Math.Abs(overlapSeg.EndSeconds - 10.0) < 0.002
+                            && overlapSeg.Index == 2
+                            && _edit.PendingStart == null && _vm.SelectedSegment == null
+                            && double.IsNaN(Timeline.DraftStart)
+                            && _vm.Segments.Count == 2 && Timeline.Segments != null && Timeline.Segments!.Count == 2
+                            && _vm.Segments[0].EndSeconds > overlapSeg.StartSeconds
+                            && _vm.Segments[0].StartSeconds < overlapSeg.EndSeconds
+                            && commitMsg.Contains("已添加片段 2")
+                            && _vm.EditMessageSeverity == EditFeedbackSeverity.Success
+                            && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Success;
+
+            // 待定起点后终点更早：拒绝并保留待定起点
+            await SeekToAsync(6.0);
+            RaiseWindowKey(VirtualKey.I);
+            await SeekToAsync(4.0);
+            RaiseWindowKey(VirtualKey.O);
+            string earlyEndMsg = _vm.EditMessage;
+            bool earlyEndOk = _edit.PendingStart is double ps1 && Math.Abs(ps1 - 6.0) < 0.002
+                              && _vm.Segments.Count == 2 && earlyEndMsg.Contains("必须晚于起点")
+                              && !double.IsNaN(Timeline.DraftStart) && Math.Abs(Timeline.DraftStart - 6.0) < 0.002;
+            await SeekToAsync(8.0);
+            RaiseWindowKey(VirtualKey.O);
+            bool thirdOk = _vm.Segments.Count == 3 && _edit.PendingStart == null && _vm.SelectedSegment == null
+                           && Math.Abs(_vm.Segments[2].StartSeconds - 6.0) < 0.002 && Math.Abs(_vm.Segments[2].EndSeconds - 8.0) < 0.002;
+
+            // 连续两次 I：重设待定起点；Esc 取消待定起点
+            await SeekToAsync(4.0);
+            RaiseWindowKey(VirtualKey.I);
+            await SeekToAsync(10.0);
+            RaiseWindowKey(VirtualKey.I);
+            bool redoPendingOk = _edit.PendingStart is double ps2 && Math.Abs(ps2 - 10.0) < 0.002 && _vm.Segments.Count == 3;
+            RaiseWindowKey(VirtualKey.Escape);
+            bool cancelDraftOk = _edit.PendingStart == null && _vm.SelectedSegment == null && _vm.Segments.Count == 3
+                                 && double.IsNaN(Timeline.DraftStart) && _vm.EditMessage.Contains("取消待定起点");
+            report.AddCheck("Esc 取消选中后 I/O 新建片段：O 无起点被拒、待定起点/终点更早被拒、重叠允许、提交后回到未选中",
+                escSelectedOk && orphanEndOk && pendingOk && commitOk && earlyEndOk && thirdOk && redoPendingOk && cancelDraftOk,
+                $"Esc 取消选中={escSelectedOk}；无起点按 O→拒绝={orphanEndOk}「{orphanEndMsg}」；I 待定={pendingOk}（{pendingMsg}）；O 提交重叠片段 2={commitOk}（{commitMsg}，片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]）；终点早于起点→拒绝={earlyEndOk}「{earlyEndMsg}」；第三段={thirdOk}；重设待定={redoPendingOk}；Esc 取消待定={cancelDraftOk}");
+
+            // ---------- 5. 删除选中片段（Delete 键）与一级撤销（恢复原序号与选中态） ----------
+            var toDelete = _vm.Segments.Count >= 2 ? _vm.Segments[1] : null;
+            if (toDelete != null) _edit.SelectSegment(toDelete);
+            bool selectOk = toDelete != null && ReferenceEquals(_vm.SelectedSegment, toDelete)
+                            && ReferenceEquals(SegmentList.SelectedItem, toDelete)
+                            && _vm.EditModeText.Contains("已选中片段 2")
+                            && Timeline.Segments != null && Timeline.Segments!.Count == 3 && Timeline.Segments![1].IsSelected;
+            RaiseWindowKey(VirtualKey.Delete);
+            string delMsg = _vm.EditMessage;
+            bool delOk = _vm.Segments.Count == 2 && _vm.SelectedSegment == null
+                         && _vm.Segments[0].Index == 1 && _vm.Segments[1].Index == 2
+                         && _vm.SegmentCountText.Contains("片段 2 个")
+                         && _vm.CanUndoDelete && EditUndoButton.Visibility == Visibility.Visible
+                         && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Success
+                         && delMsg.Contains("已删除片段 2") && delMsg.Contains("可撤销")
+                         && Timeline.Segments != null && Timeline.Segments!.Count == 2;
+            bool undoOk = _edit.UndoDelete();
+            bool undoCheck = undoOk && _vm.Segments.Count == 3
+                             && _vm.Segments[0].Index == 1 && _vm.Segments[1].Index == 2 && _vm.Segments[2].Index == 3
+                             && Math.Abs(_vm.Segments[1].StartSeconds - 2.0) < 0.002 && Math.Abs(_vm.Segments[1].EndSeconds - 10.0) < 0.002
+                             && ReferenceEquals(_vm.SelectedSegment, _vm.Segments[1])
+                             && ReferenceEquals(SegmentList.SelectedItem, _vm.Segments[1])
+                             && _vm.EditModeText.Contains("已选中片段 2")
+                             && !_vm.CanUndoDelete && EditUndoButton.Visibility != Visibility.Visible
+                             && _vm.EditMessage.Contains("已撤销删除");
+            // 未选中时 Delete 不删除并提示
+            RaiseWindowKey(VirtualKey.Escape);
+            RaiseWindowKey(VirtualKey.Delete);
+            bool delUnselectedOk = _vm.Segments.Count == 3 && _vm.EditMessage.Contains("请先选中");
+            report.AddCheck("删除选中片段（Delete）回到未选中并可一级撤销（恢复原序号与选中态）；未选中删除被提示",
+                selectOk && delOk && undoCheck && delUnselectedOk,
+                $"选中={selectOk}，删除后={delOk}（{delMsg}，片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]），撤销={undoCheck}（{_vm.EditMessage}），未选中删除={delUnselectedOk}「{_vm.EditMessage}」");
+
+            // ---------- 6. 清空 / 无片段导出拒绝 / 用 I/O 重新建立两段 ----------
             _edit.ClearSegments();
             bool clearOk = _vm.Segments.Count == 0 && _vm.SelectedSegment == null && !_vm.HasSegments
+                           && !_vm.CanUndoDelete && EditUndoButton.Visibility != Visibility.Visible
                            && _vm.SegmentCountText == "片段 0 个"
-                           && Timeline.Segments != null && Timeline.Segments!.Count == 0;
+                           && _vm.EditModeText.Contains("未选中")
+                           && Timeline.Segments != null && Timeline.Segments!.Count == 0
+                           && _vm.EditMessage.Contains("已清空");
             bool pickerCalledOnEmpty = false;
             EditExportPathOverride = () =>
             {
@@ -193,18 +299,76 @@ public sealed partial class MainWindow
             EditExportPathOverride = null;
             bool emptyOk = emptyExport == null && !pickerCalledOnEmpty
                            && _vm.EditMessage.Contains("没有可导出的片段");
-            report.AddCheck("移除/清空片段同步列表与时间轴；无片段导出被拒绝", removeOk && clearOk && emptyOk,
-                $"移除={removeOk}（余 {1} 段），清空={clearOk}，无片段导出={emptyExport == null}，未弹选择器={!pickerCalledOnEmpty}，提示=「{_vm.EditMessage}」");
+            bool add1 = await AddByKeysAsync(2.0, 6.0);
+            bool add2 = await AddByKeysAsync(8.0, sourceDuration - 0.3);
+            bool reAddOk = add1 && add2 && _vm.Segments.Count == 2 && _vm.SelectedSegment == null
+                           && _vm.Segments[0].Index == 1 && Math.Abs(_vm.Segments[0].StartSeconds - 2.0) < 0.002
+                           && Math.Abs(_vm.Segments[0].EndSeconds - 6.0) < 0.002
+                           && _vm.Segments[1].Index == 2 && Math.Abs(_vm.Segments[1].StartSeconds - 8.0) < 0.002
+                           && Math.Abs(_vm.Segments[1].EndSeconds - sourceDuration) < 0.002
+                           && Timeline.Segments != null && Timeline.Segments!.Count == 2
+                           && SegmentList.Items.Count == 2
+                           && _vm.SegmentCountText.Contains("片段 2 个") && _vm.SegmentCountText.Contains("8.00s");
+            report.AddCheck("清空片段与无片段导出被拒；未选中用 I/O 新建两段（含终点吸附片尾）同步列表与时间轴",
+                clearOk && emptyOk && reAddOk,
+                $"清空={clearOk}，无片段导出={emptyExport == null}，未弹选择器={!pickerCalledOnEmpty}（{_vm.EditMessage}），I/O 新建={add1}/{add2}，片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，时间轴={Timeline.Segments?.Count}，列表项={SegmentList.Items.Count}，计数={_vm.SegmentCountText}");
 
-            // 重新添加两段供后续代理、单段、合并测试使用
-            _vm.EditStartText = "2.000";
-            _vm.EditEndText = "6.000";
-            _edit.AddSegmentFromFields();
-            _vm.EditStartText = "8.000";
-            _vm.EditEndText = "12.000";
-            _edit.AddSegmentFromFields();
+            // ---------- 7. 时间轴缩放：倍率/视口/工具行与视口区间缩略图条重抽、缓存与恢复整片条 ----------
+            bool zoomInitialOk = Math.Abs(Timeline.Zoom - 1.0) < 1e-6 && !Timeline.IsZoomed
+                                 && TimelineZoomTextBlock.Text == "1.0×"
+                                 && !TimelineFitButton.IsEnabled && !TimelineScrollBar.IsEnabled
+                                 && TimelineZoomBar.Visibility == Visibility.Visible
+                                 && TimelineZoomSlider.IsEnabled == (Timeline.MaxZoom > 1.0001);
+            double maxZoom = Timeline.MaxZoom;
+            double anchor = sourceDuration * 0.5;
+            Timeline.SetZoom(maxZoom, anchor);
+            double expectedSpan = sourceDuration / maxZoom;
+            double expectedStart = anchor - expectedSpan * 0.5;
+            double expectedEnd = expectedStart + expectedSpan;
+            bool zoomUiOk = Math.Abs(Timeline.Zoom - maxZoom) < 1e-6 && Timeline.IsZoomed
+                            && Math.Abs(Timeline.ViewStart - expectedStart) < 0.01
+                            && Math.Abs(Timeline.ViewEnd - expectedEnd) < 0.01
+                            && Math.Abs(Timeline.MinVisibleSpan - expectedSpan) < 0.01
+                            && TimelineZoomTextBlock.Text == $"{maxZoom:0.0}×"
+                            && Math.Abs(TimelineZoomSlider.Value - 100) < 1.0
+                            && TimelineFitButton.IsEnabled && TimelineScrollBar.IsEnabled
+                            && Math.Abs(TimelineScrollBar.ViewportSize - expectedSpan / sourceDuration) < 0.01;
+            bool rangeStripLoaded = await WaitUntilAsync(
+                () => Timeline.HasThumbnailStrip
+                      && Timeline.StripPath != stripPath
+                      && Math.Abs(Timeline.StripStart - expectedStart) < 0.06
+                      && Math.Abs(Timeline.StripEnd - expectedEnd) < 0.06,
+                20000, 50);
+            string rangeStripPath = Timeline.StripPath;
+            bool rangeFileOk = rangeStripLoaded && ThumbnailService.IsUsableFile(rangeStripPath)
+                               && ThumbnailService.RangeStripPath(_source.Fingerprint, expectedStart, expectedEnd) == rangeStripPath
+                               && Timeline.StripPixelWidth == ThumbnailService.StripFrames * ThumbnailService.FrameWidth
+                               && Timeline.StripPixelHeight == ThumbnailService.FrameHeight;
+            bool rangeCacheOk = false;
+            if (rangeFileOk)
+            {
+                DateTime rm1 = File.GetLastWriteTimeUtc(rangeStripPath);
+                string cachedRange = await ThumbnailService.EnsureRangeStripAsync(
+                    _tools.FfmpegPath, videoPath, _source.Fingerprint, sourceDuration, expectedStart, expectedEnd);
+                DateTime rm2 = File.GetLastWriteTimeUtc(rangeStripPath);
+                rangeCacheOk = cachedRange == rangeStripPath && rm2 == rm1;
+            }
+            Timeline.ResetZoom();
+            bool zoomResetUiOk = Math.Abs(Timeline.Zoom - 1.0) < 1e-6 && !Timeline.IsZoomed
+                                 && Math.Abs(Timeline.ViewStart) < 1e-6 && TimelineZoomTextBlock.Text == "1.0×"
+                                 && !TimelineFitButton.IsEnabled && !TimelineScrollBar.IsEnabled;
+            bool baseStripBack = await WaitUntilAsync(
+                () => Timeline.HasThumbnailStrip && Timeline.StripPath == stripPath
+                      && Math.Abs(Timeline.StripStart) < 0.001 && Math.Abs(Timeline.StripEnd - sourceDuration) < 0.001,
+                8000, 50);
+            report.Metrics["timeline_max_zoom"] = Math.Round(maxZoom, 3);
+            report.Metrics["timeline_range_strip"] = rangeStripPath;
+            report.Metrics["timeline_range_span_s"] = Math.Round(expectedSpan, 3);
+            report.AddCheck("时间轴缩放：1× 适配 → 最大倍率锚点放大（工具行/视口条同步）→ 区间缩略图条重抽缓存 → 恢复整片条",
+                zoomInitialOk && zoomUiOk && rangeFileOk && rangeCacheOk && zoomResetUiOk && baseStripBack,
+                $"初始={zoomInitialOk}；MaxZoom={maxZoom:0.00}（可视跨度 {expectedSpan:0.00}s），视口 [{Timeline.ViewStart:0.000},{Timeline.ViewEnd:0.000}]s，倍率文字={TimelineZoomTextBlock.Text}，滑块={TimelineZoomSlider.Value:0.0}，工具行/视口条={zoomUiOk}；区间条={rangeStripLoaded}（{rangeStripPath}，{Timeline.StripStart:0.000}-{Timeline.StripEnd:0.000}s，Bitmap={Timeline.StripPixelWidth}×{Timeline.StripPixelHeight}，缓存复用={rangeCacheOk}）；重置={zoomResetUiOk}，整片条恢复={baseStripBack}");
 
-            // ---------- 7. 剪辑中切换 720p 代理预览并切回原片 ----------
+            // ---------- 8. 剪辑中切换 720p 代理预览并切回原片 ----------
             player.SetPaused(true);
             long seqBeforeProxy = _source.FileLoadedSeq;
             var swProxy = Stopwatch.StartNew();
@@ -217,6 +381,7 @@ public sealed partial class MainWindow
             long proxyMs = swProxy.ElapsedMilliseconds;
             if (proxyReady) await Task.Delay(300); // 固定等待：代理切换后的编辑态与时间轴重绘落定再取样
             bool editKept = _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
+                            && TimelineZoomBar.Visibility == Visibility.Visible
                             && Timeline.HasThumbnailStrip && _vm.Segments.Count == 2;
             string proxyBadge = _vm.PlaybackBadge;
             bool proxyBadgeOk = proxyReady && _source.CurrentSourceLabel.Contains("720p 代理")
@@ -225,12 +390,12 @@ public sealed partial class MainWindow
             string proxySnapMsg = "";
             if (proxyReady)
             {
-                player.SetPaused(true);
-                player.SeekExact(4.4);
-                await WaitSeekSettledAsync(4.4, 0.3, 3000);
-                double? ps = _edit.SetCutStartFromPlayhead();
+                _edit.SelectSegment(_vm.Segments[0]);
+                await SeekToAsync(4.4);
+                double? ps = _edit.SetStartFromPlayhead();
                 proxySnapMsg = _vm.EditMessage;
-                proxySnapOk = ps is double pv && Math.Abs(pv - 4.0) < 0.002 && _vm.EditStartText == "4.000";
+                proxySnapOk = ps is double pv && Math.Abs(pv - 4.0) < 0.002 && _vm.EditStartText == "4.000"
+                              && Math.Abs(_vm.Segments[0].StartSeconds - 4.0) < 0.002;
             }
 
             long seqBeforeSource = _source.FileLoadedSeq;
@@ -251,17 +416,15 @@ public sealed partial class MainWindow
                               && _player != null && _player.VideoWidth >= 3840;
             report.AddCheck("剪辑中切换 720p 代理预览（生成/保持剪辑状态/坐标一致）并切回原片",
                 proxyReady && proxyBadgeOk && editKept && proxySnapOk && sourceKept,
-                $"代理就绪={proxyReady}（{proxyMs} ms），播放源={_source.CurrentSourceLabel}，徽标=「{proxyBadge}」，剪辑状态保留={editKept}，代理下吸附={proxySnapMsg}，切回原片={sourceKept}，最终播放源={_source.CurrentSourceLabel}，渲染={_player?.VideoWidth}×{_player?.VideoHeight}，hwdec={_player?.HwdecCurrent}");
+                $"代理就绪={proxyReady}（{proxyMs} ms），播放源={_source.CurrentSourceLabel}，徽标=「{proxyBadge}」，剪辑状态保留={editKept}，代理下选中片段 I 吸附={proxySnapMsg}，切回原片={sourceKept}，最终播放源={_source.CurrentSourceLabel}，渲染={_player?.VideoWidth}×{_player?.VideoHeight}，hwdec={_player?.HwdecCurrent}");
 
             // 源参数（用于比对无损输出）
             var sourceTech = await ClipProbe.ProbeAsync(_tools.FfprobePath, videoPath);
             report.Metrics["source_signature"] = sourceTech.Signature;
 
-            // ---------- 8. 单段无损裁剪（经导出选择器按钮路径） ----------
+            // ---------- 9. 单段无损裁剪（经导出选择器按钮路径） ----------
             _edit.ClearSegments();
-            _vm.EditStartText = "2.000";
-            _vm.EditEndText = "6.000";
-            _edit.AddSegmentFromFields();
+            await AddByKeysAsync(2.0, 6.0);
             string cutOut = Path.Combine(outDir, "cut_single.mp4");
             bool cutPickerCalled = false;
             EditExportPathOverride = () =>
@@ -295,14 +458,10 @@ public sealed partial class MainWindow
                     ? $"导出失败：{_vm.ExportStatusText}"
                     : $"模式={cutRes.Mode}，无损={cutRes.Lossless}，时长={cutRes.DurationSeconds:0.000}s，大小={MediaProbe.FormatSize(cutRes.SizeBytes)}，耗时={cutRes.ElapsedMs} ms；输出={cutTech?.Summary}；参数签名一致={cutTech?.Signature == sourceTech.Signature}；关键帧 {cutKfs.Count} 个 [首 {cutKfs.FirstOrDefault():0.000}s]；路径={cutOut}");
 
-            // ---------- 9. 参数一致多段无损合并 ----------
+            // ---------- 10. 参数一致多段无损合并 ----------
             _edit.ClearSegments();
-            _vm.EditStartText = "2.000";
-            _vm.EditEndText = "6.000";
-            _edit.AddSegmentFromFields();
-            _vm.EditStartText = "8.000";
-            _vm.EditEndText = "12.000";
-            _edit.AddSegmentFromFields();
+            await AddByKeysAsync(2.0, 6.0);
+            await AddByKeysAsync(8.0, sourceDuration - 0.3);
             string mergeOut = Path.Combine(outDir, "merged_lossless.mp4");
             EditExportPathOverride = () => Task.FromResult<string?>(mergeOut);
             var mergeRes = await _edit.ExportWithPickerAsync();
@@ -322,12 +481,12 @@ public sealed partial class MainWindow
                            && _vm.ExportStatusText.Contains("无损合并完成");
             report.Metrics["lossless_merge_source.Duration_s"] = mergeRes?.DurationSeconds ?? 0;
             report.Metrics["lossless_merge_size_bytes"] = mergeRes?.SizeBytes ?? 0;
-            report.AddCheck("多段参数一致无损合并（裁剪多段 → concat demuxer -c copy）", mergeOk,
+            report.AddCheck("多段参数一致无损合并（I/O 新建两段 → 裁剪多段 → concat demuxer -c copy）", mergeOk,
                 mergeRes == null
                     ? $"导出失败：{_vm.ExportStatusText}"
                     : $"模式={mergeRes.Mode}，无损={mergeRes.Lossless}，段数={mergeRes.SegmentCount}，时长={mergeRes.DurationSeconds:0.000}s，大小={MediaProbe.FormatSize(mergeRes.SizeBytes)}，耗时={mergeRes.ElapsedMs} ms；输出={mergeTech?.Summary}；参数签名一致={mergeTech?.Signature == sourceTech.Signature}；消息={mergeRes.Message}");
 
-            // ---------- 10. 参数不一致拒绝合并并反馈差异 ----------
+            // ---------- 11. 参数不一致拒绝合并并反馈差异 ----------
             _edit.ClearSegments();
             _edit.AddPlannedSegments(new[]
             {
@@ -356,14 +515,10 @@ public sealed partial class MainWindow
             report.AddCheck("参数不一致拒绝合并并反馈差异（不生成输出）", mismatchRejected,
                 $"选择器被调用={mismatchPickerCalled}，结果为空={mismatchRes == null}，导出反馈=「{mismatchStatus}」，状态栏=「{mismatchState}」，输出不存在={!File.Exists(mismatchOut)}，无 .part 残留={mismatchNoPart}，导出中={_vm.IsExporting}");
 
-            // ---------- 11. 导出取消（fake 媒体进程阻塞，取消后清理） ----------
+            // ---------- 12. 导出取消（fake 媒体进程阻塞，取消后清理） ----------
             _edit.ClearSegments();
-            _vm.EditStartText = "2.000";
-            _vm.EditEndText = "6.000";
-            _edit.AddSegmentFromFields();
-            _vm.EditStartText = "8.000";
-            _vm.EditEndText = "12.000";
-            _edit.AddSegmentFromFields();
+            await AddByKeysAsync(2.0, 6.0);
+            await AddByKeysAsync(8.0, sourceDuration - 0.3);
             var slowProcess = new FakeMediaProcess
             {
                 Handler = async (_, onProgress, ct) =>
@@ -388,7 +543,7 @@ public sealed partial class MainWindow
             report.AddCheck("导出可取消：裁剪阶段取消后清理输出与临时文件", cancelOk,
                 $"进入裁剪阶段={phaseSeen}，进度文案曾为「{_vm.ExportProgressText}」，结果为空={cancelRes == null}，状态=「{_vm.ExportStatusText}」，导出中={_vm.IsExporting}，输出不存在={noOut}，无 .part 残留={noPart}");
 
-            // ---------- 11a. 剪辑规划导出前置校验：非关键帧裁剪点在启动 FFmpeg 前被拒绝 ----------
+            // ---------- 12a. 剪辑规划导出前置校验：非关键帧裁剪点在启动 FFmpeg 前被拒绝 ----------
             var guardPlan = new EditPlan();
             guardPlan.Begin(videoPath, sourceDuration);
             guardPlan.SetKeyframes(_vm.Keyframes);
@@ -401,13 +556,64 @@ public sealed partial class MainWindow
             report.AddCheck("剪辑规划导出前置校验：非关键帧裁剪点在启动 FFmpeg 前被拒绝", guardOk,
                 $"错误=「{guardErr}」，输出存在={File.Exists(guardOut)}");
 
-            // 恢复一个正常片段（供后续真实外部播放器 / 退出测试观察状态）
+            // 恢复一个正常片段（供后续音量 / 外部播放器 / 退出测试观察状态）
             _edit.ClearSegments();
-            _vm.EditStartText = "2.000";
-            _vm.EditEndText = "6.000";
-            _edit.AddSegmentFromFields();
+            await AddByKeysAsync(2.0, 6.0);
 
-            // ---------- 12. 真实外部播放器进程（剪辑台「系统播放器打开原片」按钮） ----------
+            // ---------- 13. 监听音量（剪辑台内同一播放条）：M 静音、↑/↓ 步进、滑块、写回 mpv 与 config.json ----------
+            double savedVolumeBefore = _vm.VolumePercent;
+            bool volumeUiInitial = Math.Abs(VolumeSlider.Value - 100) < 0.01 && VolumeTextBlock.Text == "100%"
+                                   && MuteButton.IsChecked != true && !_vm.IsMuted && Math.Abs(savedVolumeBefore - 100) < 0.01;
+            RaiseWindowKey(VirtualKey.Down);
+            RaiseWindowKey(VirtualKey.Down);
+            double stepPercent = _vm.VolumePercent;
+            double stepSliderValue = VolumeSlider.Value;
+            string stepText = VolumeTextBlock.Text;
+            bool TryReadMpvDouble(string prop, out double value)
+            {
+                value = double.NaN;
+                string? text = player.GetPropertyString(prop);
+                return !string.IsNullOrEmpty(text)
+                       && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            }
+            double mv1 = double.NaN;
+            double mv2 = double.NaN;
+            bool stepOk = Math.Abs(_vm.VolumePercent - 90) < 0.01 && VolumeTextBlock.Text == "90%"
+                          && Math.Abs(VolumeSlider.Value - 90) < 0.01
+                          && TryReadMpvDouble("volume", out mv1) && Math.Abs(mv1 - 90) < 0.05;
+            RaiseWindowKey(VirtualKey.M);
+            string muteOn = player.GetPropertyString("mute") ?? "";
+            bool muteOk = _vm.IsMuted && MuteButton.IsChecked == true && _vm.IsEffectivelyMuted
+                          && (muteOn is "yes" or "true" or "1")
+                          && _vm.MuteTooltip.Contains("取消静音");
+            // 模拟拖动滑块到 40%（静音保持）
+            VolumeSlider.Value = 40;
+            bool sliderOk = Math.Abs(_vm.VolumePercent - 40) < 0.01 && VolumeTextBlock.Text == "40%"
+                            && MuteButton.IsChecked == true
+                            && TryReadMpvDouble("volume", out mv2) && Math.Abs(mv2 - 40) < 0.05
+                            && (player.GetPropertyString("mute") ?? "") is "yes" or "true" or "1";
+            RaiseWindowKey(VirtualKey.M);
+            string muteOff = player.GetPropertyString("mute") ?? "";
+            bool unmuteOk = !_vm.IsMuted && MuteButton.IsChecked != true && Math.Abs(_vm.VolumePercent - 40) < 0.01
+                            && (muteOff is "no" or "false" or "0");
+            await Task.Delay(700); // 固定等待：音量防抖 400ms 后写盘落定
+            var cfgSaved = AppConfig.LoadOrCreate(AppPaths.ConfigPath);
+            string cfgJson = File.Exists(AppPaths.ConfigPath) ? File.ReadAllText(AppPaths.ConfigPath) : "";
+            bool savedOk = cfgSaved.VolumePercent == 40 && !cfgSaved.Muted
+                           && cfgJson.Contains("\"volumePercent\": 40") && cfgJson.Contains("\"muted\": false");
+            // 恢复默认音量与未静音并等写盘落定，避免污染同根后续运行
+            VolumeSlider.Value = 100;
+            await Task.Delay(700); // 固定等待：恢复音量后的防抖写盘落定
+            var cfgRestored = AppConfig.LoadOrCreate(AppPaths.ConfigPath);
+            bool restoredOk = Math.Abs(_vm.VolumePercent - 100) < 0.01 && !_vm.IsMuted
+                              && cfgRestored.VolumePercent == 100 && !cfgRestored.Muted && VolumeTextBlock.Text == "100%";
+            report.Metrics["volume_step_mpv"] = mv1;
+            report.Metrics["volume_slider_mpv"] = mv2;
+            report.AddCheck("监听音量（剪辑台播放条）：↑/↓ 步进 5、M 静音/取消静音、滑块拖动均写回 mpv 并保存到 config.json",
+                volumeUiInitial && stepOk && muteOk && sliderOk && unmuteOk && savedOk && restoredOk,
+                $"初始={volumeUiInitial}；↓×2→{stepPercent:0}%（滑块 {stepSliderValue:0}，mpv volume={mv1:0.##}，文字 {stepText}）={stepOk}；M 静音 mpv mute={muteOn}（提示「{_vm.MuteTooltip}」）={muteOk}；滑块 40%→mpv volume={mv2:0.##} 静音保持={sliderOk}；M 取消静音 mpv mute={muteOff}={unmuteOk}；写盘 volumePercent=40/muted=false={savedOk}；恢复 100/未静音={restoredOk}");
+
+            // ---------- 14. 真实外部播放器进程（剪辑台「系统播放器打开原片」按钮） ----------
             LastSystemPlayerProcess = null;
             bool sysButtonOk = OpenCurrentInSystemPlayer();
             var ext = LastSystemPlayerProcess;
@@ -455,17 +661,19 @@ public sealed partial class MainWindow
             report.AddCheck("真实外部播放器进程（系统播放器打开原片按钮）", sysProcOk,
                 $"按钮返回={sysButtonOk}，pid={extPid}，进程={extName}，可执行={extExe}，标题=「{extTitle}」，启动后存活={extAlive}，已清理退出={extExited}，状态栏=「{_vm.StatusText}」");
 
-            // ---------- 13. 退出剪辑台恢复 ----------
+            // ---------- 15. 退出剪辑台恢复 ----------
             ExitEditMode();
             bool exitOk = !_edit.IsEditing && !_vm.IsEditing && EditPanel.Visibility != Visibility.Visible && Timeline.Height == 40
+                          && TimelineZoomBar.Visibility != Visibility.Visible
+                          && Math.Abs(Timeline.Zoom - 1.0) < 1e-6 && !Timeline.IsZoomed
                           && !Timeline.HasThumbnailStrip && Timeline.Segments == null
                           && _vm.Segments.Count == 0 && !_vm.HasSegments && _vm.EditButtonLabel == "剪辑"
                           && _vm.Keyframes.Count >= 6 && _vm.HasFile
                           && _keyframeSession is null && !_vm.KeyframesReady;
-            report.AddCheck("退出剪辑台：面板隐藏、时间轴恢复、片段清空、关键帧保留", exitOk,
-                $"编辑中={_edit.IsEditing}，Panel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，缩略图条={(!Timeline.HasThumbnailStrip ? "清空" : "残留")}，片段数={_vm.Segments.Count}，按钮={_vm.EditButtonLabel}，关键帧数={_vm.Keyframes.Count}，播放器仍有文件={_vm.HasFile}，关键帧会话已停={_keyframeSession is null}");
+            report.AddCheck("退出剪辑台：面板与缩放行隐藏、时间轴恢复 1×/无片段、片段清空、关键帧保留", exitOk,
+                $"编辑中={_edit.IsEditing}，Panel.Visible={EditPanel.Visibility == Visibility.Visible}，ZoomBar.Visible={TimelineZoomBar.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，Zoom={Timeline.Zoom:0.0}，缩略图条={(!Timeline.HasThumbnailStrip ? "清空" : "残留")}，片段数={_vm.Segments.Count}，按钮={_vm.EditButtonLabel}，关键帧数={_vm.Keyframes.Count}，播放器仍有文件={_vm.HasFile}，关键帧会话已停={_keyframeSession is null}");
 
-            // ---------- 14. 应用内播放失败 → 系统默认播放器兜底 ----------
+            // ---------- 16. 应用内播放失败 → 系统默认播放器兜底 ----------
             string? launchedPath = null;
             SystemOpenLauncherOverride = p => launchedPath = p;
             _systemFallbackAttempted = false;

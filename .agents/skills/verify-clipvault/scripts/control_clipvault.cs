@@ -143,6 +143,14 @@ static Dictionary<string, string?> TargetOptions(string cmd, string[] argv, para
     return opts;
 }
 
+static Dictionary<string, string?> TargetOptionsWithFlags(string cmd, string[] argv, string[] extraValueFlags, string[] flagFlags)
+{
+    string[] valueFlags = ["--target", "--root", .. extraValueFlags];
+    var opts = ParseOptions(cmd, argv, valueFlags, flagFlags);
+    RequireChoice(Opt(opts, "--target", "dev"), ["dev", "dist"], "--target");
+    return opts;
+}
+
 // --------------------------------------------------------------------------- commands
 
 static int CmdDoctor(string[] argv)
@@ -628,7 +636,7 @@ static int CmdCleanup(string[] argv)
 
 static int CmdCapture(string[] argv)
 {
-    var opts = TargetOptions("capture", argv, "--video", "--out", "--settle");
+    var opts = TargetOptionsWithFlags("capture", argv, ["--video", "--out", "--settle"], ["--edit"]);
     if (!opts.TryGetValue("--out", out var outArg) || outArg is null)
     {
         throw new CliExit("FAIL: capture needs --out <png>", 2);
@@ -1580,12 +1588,12 @@ static class Ctx
     // or silently-extended scenario cannot pass unnoticed.
     public static readonly Dictionary<string, int> ExpectedChecks = new()
     {
-        ["default"] = 22,
+        ["default"] = 23,
         ["proxy-failure"] = 6,
         ["library"] = 23,
         ["m2"] = 22,
         ["m3"] = 11,
-        ["m4"] = 18,
+        ["m4"] = 20,
         ["m5"] = 11,
         ["media"] = 3,
         ["eof"] = 6,

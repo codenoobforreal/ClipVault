@@ -4,20 +4,28 @@ using ClipVault.Media;
 using ClipVault.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace ClipVault.Win;
 
 /// <summary>
-/// M4 剪辑台视图：面板 / 时间轴缩略图条 / 片段叠加显示与事件转发；
-/// 裁剪点约束、片段规划与导出编排在 EditWorkspace / EditPlan。
+/// M4 剪辑台视图：WinUI 风格面板（片段卡片 / 键帽提示 / InfoBar 反馈与撤销删除）、
+/// 时间轴缩略图条与视口区间条联动、缩放工具行与视口条、片段叠加与事件转发；
+/// 裁剪点约束、片段规划与导出编排在 EditWorkspace / EditPlan，视口计算在 TimelineViewport。
 /// </summary>
 public sealed partial class MainWindow
 {
+    private const int StripRangeDebounceMs = 300;
+
     private readonly EditWorkspace _edit;
     private CancellationTokenSource? _thumbCts;
+    private CancellationTokenSource? _stripRangeCts;
     private int _editGeneration;
+    private int _stripRequestVersion;
     private bool _syncingEdit;
     private bool _thumbReady;
+    private bool _suppressZoomUi;
+    private string _baseStripPath = "";
 
     /// <summary>最近一次剪辑导出结果。</summary>
     public MergeResult? LastMergeResult => _edit.LastMergeResult;
@@ -25,6 +33,7 @@ public sealed partial class MainWindow
     /// <summary>释放窗口持有的可释放资源（缩略图取消源）；窗口关闭与显式释放共用，幂等。</summary>
     public void Dispose()
     {
+        CancelStripRangeWork();
         var cts = _thumbCts;
         _thumbCts = null;
         if (cts is null)
@@ -94,35 +103,98 @@ public sealed partial class MainWindow
     {
         _ = sender;
         _ = e;
-        _edit.SetCutStartFromPlayhead();
+        if (!_vm.IsExporting)
+        {
+            _edit.SetStartFromPlayhead();
+        }
     }
 
     private void OnEditSetEndClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        _edit.SetCutEndFromPlayhead();
+        if (!_vm.IsExporting)
+        {
+            _edit.SetEndFromPlayhead();
+        }
     }
 
-    private void OnEditAddSegmentClick(object sender, RoutedEventArgs e)
+    private void OnEditClearSelectionClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        _edit.AddSegmentFromFields();
+        _edit.ClearSelection();
     }
 
     private void OnEditRemoveSegmentClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        _edit.RemoveSelectedSegment();
+        if (!_vm.IsExporting)
+        {
+            _edit.RemoveSelectedSegment();
+        }
+    }
+
+    private void OnSegmentDeleteClick(object sender, RoutedEventArgs e)
+    {
+        _ = e;
+        if (_vm.IsExporting)
+        {
+            return;
+        }
+        if (sender is FrameworkElement { Tag: ClipSegment seg })
+        {
+            _edit.SelectSegment(seg);
+            _edit.RemoveSelectedSegment();
+        }
+    }
+
+    private void OnEditUndoDeleteClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (!_vm.IsExporting)
+        {
+            _edit.UndoDelete();
+        }
     }
 
     private void OnEditClearSegmentsClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
-        _edit.ClearSegments();
+        if (!_vm.IsExporting && _vm.IsEditing)
+        {
+            Observe(ConfirmClearSegmentsAsync(), "clear segments");
+        }
+    }
+
+    private async Task ConfirmClearSegmentsAsync()
+    {
+        if (!_edit.IsEditing || !_vm.HasSegments)
+        {
+            return;
+        }
+        if (_vm.Segments.Count <= 1 || Root.XamlRoot is null)
+        {
+            _edit.ClearSegments();
+            return;
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = "清空全部片段？",
+            Content = $"将删除全部 {_vm.Segments.Count} 个片段（不可撤销）。",
+            PrimaryButtonText = "清空",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Primary && _edit.IsEditing)
+        {
+            _edit.ClearSegments();
+        }
     }
 
     private void OnEditExportClick(object sender, RoutedEventArgs e)
@@ -146,7 +218,7 @@ public sealed partial class MainWindow
         OpenCurrentInSystemPlayer();
     }
 
-    /// <summary>进入剪辑台（当前已加载原片）：显示面板、启动关键帧渐进解析（仅剪辑台内运行）并加载缩略图条。</summary>
+    /// <summary>进入剪辑台（当前已加载原片）：显示面板与缩放工具行、重置视口、启动关键帧渐进解析并加载缩略图条。</summary>
     public Task<bool> EnterEditModeAsync()
     {
         if (_closing)
@@ -163,10 +235,15 @@ public sealed partial class MainWindow
         int gen = _editGeneration;
         EditPanel.Visibility = Visibility.Visible;
         Timeline.Height = 68;
+        TimelineZoomBar.Visibility = Visibility.Visible;
+        Timeline.ResetZoom();
+        UpdateZoomUi();
         _vm.EditSourceText = $"{Path.GetFileName(_source.OriginalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
         _vm.KeyframesReady = false;
         _vm.Keyframes = Array.Empty<double>();
         _thumbReady = false;
+        _baseStripPath = "";
+        CancelStripRangeWork();
 
         // 关键帧只在进入剪辑台后才开始解析：播放态不解析；退出剪辑即停止
         StopKeyframeSession();
@@ -196,8 +273,12 @@ public sealed partial class MainWindow
         }
         else if (session.IsComplete)
         {
+            // 缓存命中时后台任务可能在快照与完成判定之间结束：完成判定后重新取快照，避免界面拿到空列表
+            kfs = session.Snapshot();
+            _vm.Keyframes = kfs;
             _vm.KeyframesReady = true;
-            _edit.SetKeyframes(kfs);
+            _edit.SetKeyframes(kfs, complete: true);
+            UpdateEditKeyframeText();
         }
         UpdateEditKeyframeText();
 
@@ -215,13 +296,14 @@ public sealed partial class MainWindow
             return;
         }
         _vm.Keyframes = list;
-        _edit.SetKeyframes(list);
         bool complete = session.IsComplete;
-        if (complete && !_vm.KeyframesReady)
+        bool wasReady = _vm.KeyframesReady;
+        _vm.KeyframesReady = complete;
+        _edit.SetKeyframes(list, complete);
+        if (complete && !wasReady)
         {
             DiagLog.Write($"edit keyframes complete: count={list.Count}; path={session.FilePath}");
         }
-        _vm.KeyframesReady = complete;
         UpdateEditKeyframeText();
     }
 
@@ -259,7 +341,7 @@ public sealed partial class MainWindow
         _vm.EditKeyframeText = kfPart + thumbPart;
     }
 
-    /// <summary>退出剪辑台：停止关键帧解析并取消导出 / 缩略图任务，隐藏面板并恢复普通播放时间轴。</summary>
+    /// <summary>退出剪辑台：停止关键帧解析并取消导出 / 缩略图 / 视口条任务，隐藏面板与缩放行并恢复普通播放时间轴。</summary>
     public void ExitEditMode()
     {
         if (!_edit.IsEditing)
@@ -269,6 +351,8 @@ public sealed partial class MainWindow
         StopKeyframeSession();
         _vm.KeyframesReady = false;
         _thumbReady = false;
+        _baseStripPath = "";
+        CancelStripRangeWork();
         try
         {
             _thumbCts?.Cancel();
@@ -281,7 +365,10 @@ public sealed partial class MainWindow
         _editGeneration++;
         _edit.EndSession();
         EditPanel.Visibility = Visibility.Collapsed;
+        TimelineZoomBar.Visibility = Visibility.Collapsed;
         Timeline.Height = 40;
+        Timeline.ResetZoom();
+        UpdateZoomUi();
         Timeline.ClearStrip();
         RepositionChild();
     }
@@ -312,7 +399,7 @@ public sealed partial class MainWindow
         _ = await EnterEditModeAsync();
     }
 
-    // ---------------------------------------------------------------- 缩略图条（Win2D 位图）
+    // ---------------------------------------------------------------- 缩略图条（Win2D 位图）与视口区间条
 
     private async Task LoadThumbnailStripAsync()
     {
@@ -343,13 +430,15 @@ public sealed partial class MainWindow
             {
                 return;
             }
-            bool loaded = await Timeline.LoadStripAsync(stripPath);
+            bool loaded = await Timeline.LoadStripAsync(stripPath, 0, dur);
             if (!loaded || ct.IsCancellationRequested || !_edit.IsEditing || gen != _editGeneration)
             {
                 return;
             }
+            _baseStripPath = stripPath;
             _thumbReady = true;
             UpdateEditKeyframeText();
+            UpdateZoomUi();
             DiagLog.Write($"edit thumbnails ready: {stripPath} ({new FileInfo(stripPath).Length} bytes)");
         }
         catch (OperationCanceledException)
@@ -361,7 +450,7 @@ public sealed partial class MainWindow
             DiagLog.Write("edit thumbnail strip failed: " + ex.Message);
             if (_edit.IsEditing && gen == _editGeneration)
             {
-                _vm.ReportEditFeedback("缩略图条生成失败：" + ex.Message);
+                _vm.ReportEditFeedback("缩略图条生成失败：" + ex.Message, severity: EditFeedbackSeverity.Warning);
             }
         }
         finally
@@ -375,6 +464,225 @@ public sealed partial class MainWindow
         }
     }
 
+    private void CancelStripRangeWork()
+    {
+        _stripRequestVersion++;
+        var prev = _stripRangeCts;
+        _stripRangeCts = null;
+        try
+        {
+            prev?.Cancel();
+        }
+        catch
+        {
+            // 已取消或已释放
+        }
+    }
+
+    /// <summary>视口缩放/平移变化：同步缩放工具行与视口条，并在放大停稳后按可视区间重抽高分辨率缩略图条。</summary>
+    private void HandleTimelineZoomChanged()
+    {
+        if (_closing)
+        {
+            return;
+        }
+        UpdateZoomUi();
+        if (!_edit.IsEditing || !_thumbReady)
+        {
+            return;
+        }
+        Observe(RefreshStripForViewportAsync(), "range strip");
+    }
+
+    /// <summary>放大停稳（防抖 300ms）后为可视区间生成/加载高分辨率缩略图条；恢复 1× 时切回整片条。</summary>
+    private async Task RefreshStripForViewportAsync()
+    {
+        int version = ++_stripRequestVersion;
+        var prev = _stripRangeCts;
+        var cts = new CancellationTokenSource();
+        _stripRangeCts = cts;
+        try
+        {
+            prev?.Cancel();
+        }
+        catch
+        {
+            // 已取消或已释放
+        }
+        var ct = cts.Token;
+        int gen = _editGeneration;
+        try
+        {
+            await Task.Delay(StripRangeDebounceMs, ct);
+            if (ct.IsCancellationRequested || version != _stripRequestVersion || !_edit.IsEditing || !_thumbReady || gen != _editGeneration || _source.OriginalPath == null)
+            {
+                return;
+            }
+            string originalPath = _source.OriginalPath;
+            string fp = _source.Fingerprint;
+            double dur = _source.Duration;
+            if (dur <= 0) return;
+            if (!Timeline.IsZoomed)
+            {
+                if (_baseStripPath.Length > 0 && !(Timeline.StripStart <= 0.001 && Timeline.StripEnd >= dur - 0.001 && Timeline.StripPath == _baseStripPath))
+                {
+                    await Timeline.LoadStripAsync(_baseStripPath, 0, dur);
+                }
+                return;
+            }
+            double viewStart = Timeline.ViewStart;
+            double viewEnd = Timeline.ViewEnd;
+            string rangePath = await Task.Run(
+                () => ThumbnailService.EnsureRangeStripAsync(_tools.FfmpegPath, originalPath, fp, dur, viewStart, viewEnd, ct: ct), ct);
+            if (ct.IsCancellationRequested || version != _stripRequestVersion || !_edit.IsEditing || !_thumbReady || gen != _editGeneration)
+            {
+                return;
+            }
+            await Timeline.LoadStripAsync(rangePath, viewStart, viewEnd);
+            DiagLog.Write($"edit range strip ready: {viewStart:0.00}-{viewEnd:0.00}s path={rangePath}");
+        }
+        catch (OperationCanceledException)
+        {
+            // 视口再次变化或退出剪辑取消
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("edit range strip failed: " + ex.Message);
+            // 回退整片条（保留视口映射，画质较低但可用）
+            if (version == _stripRequestVersion && _edit.IsEditing && _baseStripPath.Length > 0)
+            {
+                try
+                {
+                    await Timeline.LoadStripAsync(_baseStripPath, 0, _source.Duration);
+                }
+                catch (Exception fallbackEx)
+                {
+                    DiagLog.Write("edit range strip fallback failed: " + fallbackEx.Message);
+                }
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_stripRangeCts, cts))
+            {
+                _stripRangeCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    // ---------------------------------------------------------------- 时间轴缩放工具行与视口条
+
+    private void OnTimelineZoomInClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        Timeline.ZoomIn();
+    }
+
+    private void OnTimelineZoomOutClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        Timeline.ZoomOut();
+    }
+
+    private void OnTimelineFitClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        Timeline.ResetZoom();
+    }
+
+    private void OnTimelineZoomSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_suppressZoomUi)
+        {
+            return;
+        }
+        double maxZoom = Timeline.MaxZoom;
+        if (maxZoom <= 1.0001)
+        {
+            return;
+        }
+        double t = Math.Clamp(e.NewValue, 0, 100);
+        double zoom = Math.Pow(maxZoom, t / 100.0);
+        double anchor = _player?.Position ?? 0;
+        if (anchor < Timeline.ViewStart - 1e-6 || anchor > Timeline.ViewEnd + 1e-6)
+        {
+            anchor = (Timeline.ViewStart + Timeline.ViewEnd) * 0.5;
+        }
+        Timeline.SetZoom(zoom, anchor);
+    }
+
+    private void OnTimelineScrollBarChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        _ = sender;
+        if (_suppressZoomUi)
+        {
+            return;
+        }
+        if (!_edit.IsEditing || !Timeline.IsZoomed || _source.Duration <= 0)
+        {
+            return;
+        }
+        Timeline.PanToFraction(e.NewValue / _source.Duration);
+    }
+
+    private void HandleTimelineSegmentClicked(int index)
+    {
+        if (!_edit.IsEditing || _vm.IsExporting)
+        {
+            return;
+        }
+        if (index >= 0 && index < _vm.Segments.Count)
+        {
+            _edit.SelectSegment(_vm.Segments[index]);
+        }
+    }
+
+    /// <summary>同步缩放工具行（对数滑块 / 倍率文字 / 视口条）与按钮可用态。</summary>
+    private void UpdateZoomUi()
+    {
+        if (TimelineZoomBar is null || Timeline is null)
+        {
+            return;
+        }
+        _suppressZoomUi = true;
+        try
+        {
+            bool editing = _edit.IsEditing;
+            double maxZoom = Timeline.MaxZoom;
+            bool canZoom = editing && maxZoom > 1.0001;
+            double zoom = Math.Max(1.0, Timeline.Zoom);
+            double sliderValue = canZoom ? Math.Log(zoom) / Math.Log(maxZoom) * 100.0 : 0;
+            if (Math.Abs(TimelineZoomSlider.Value - sliderValue) > 0.01)
+            {
+                TimelineZoomSlider.Value = sliderValue;
+            }
+            TimelineZoomSlider.IsEnabled = canZoom;
+            TimelineZoomTextBlock.Text = $"{zoom:0.0}×";
+            double dur = _source.Duration > 0 ? _source.Duration : _vm.DurationSeconds;
+            double viewport = dur > 0 ? Math.Clamp(Timeline.MinVisibleSpan / dur, 0.0001, 1) : 1;
+            double maxStart = Math.Max(0, 1 - viewport);
+            TimelineScrollBar.ViewportSize = viewport;
+            TimelineScrollBar.Maximum = 1;
+            double startFraction = dur > 0 ? Math.Clamp(Timeline.ViewStart / dur, 0, maxStart) : 0;
+            if (Math.Abs(TimelineScrollBar.Value - startFraction) > 1e-6)
+            {
+                TimelineScrollBar.Value = startFraction;
+            }
+            TimelineScrollBar.IsEnabled = editing && Timeline.IsZoomed;
+            TimelineZoomInButton.IsEnabled = editing && zoom < maxZoom - 1e-6;
+            TimelineZoomOutButton.IsEnabled = editing && Timeline.IsZoomed;
+            TimelineFitButton.IsEnabled = editing && Timeline.IsZoomed;
+        }
+        finally
+        {
+            _suppressZoomUi = false;
+        }
+    }
+
     // ---------------------------------------------------------------- 系统播放器打开原片
 
     public bool OpenCurrentInSystemPlayer()
@@ -382,48 +690,30 @@ public sealed partial class MainWindow
         var path = _source.OriginalPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
-            _vm.ReportEditFeedback("原片不存在，无法用系统播放器打开");
+            _vm.ReportEditFeedback("原片不存在，无法用系统播放器打开", severity: EditFeedbackSeverity.Warning);
             return false;
         }
         if (!IsVideoPath(path))
         {
-            _vm.ReportEditFeedback("仅支持用系统播放器打开视频文件：" + Path.GetFileName(path));
+            _vm.ReportEditFeedback("仅支持用系统播放器打开视频文件：" + Path.GetFileName(path), severity: EditFeedbackSeverity.Warning);
             return false;
         }
         LastSystemPlayerProcess = null;
         var err = SystemPlayer.Open(path, null, p => LastSystemPlayerProcess = p);
         if (err != null)
         {
-            _vm.ReportEditFeedback("系统播放器打开失败：" + err);
+            _vm.ReportEditFeedback("系统播放器打开失败：" + err, severity: EditFeedbackSeverity.Error);
             _vm.ReportStatus("系统播放器打开失败：" + err);
             return false;
         }
         string msg = $"已用系统默认播放器打开原片：{Path.GetFileName(path)}";
-        _vm.ReportEditFeedback(msg);
+        _vm.ReportEditFeedback(msg, severity: EditFeedbackSeverity.Success);
         _vm.ReportStatus(msg);
         DiagLog.Write("edit open system player: " + path);
         return true;
     }
 
     // ---------------------------------------------------------------- 视图模型 → 剪辑台控件
-
-    private void OnEditTextBoxChanged(object sender, TextChangedEventArgs e)
-    {
-        _ = e;
-        if (_syncingEdit)
-        {
-            return;
-        }
-        var box = (TextBox)sender;
-        if (ReferenceEquals(box, EditStartBox))
-        {
-            _vm.EditStartText = box.Text;
-        }
-        else if (ReferenceEquals(box, EditEndBox))
-        {
-            _vm.EditEndText = box.Text;
-        }
-    }
 
     private void OnSegmentSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -433,7 +723,12 @@ public sealed partial class MainWindow
         {
             return;
         }
-        _vm.SelectedSegment = SegmentList.SelectedItem as ClipSegment;
+        var selected = SegmentList.SelectedItem as ClipSegment;
+        if (ReferenceEquals(selected, _vm.SelectedSegment))
+        {
+            return;
+        }
+        _edit.SelectSegment(selected);
     }
 
     private void SyncEditState()
@@ -444,11 +739,30 @@ public sealed partial class MainWindow
         }
         EditSourceTextBlock.Text = _vm.EditSourceText;
         EditKeyframeTextBlock.Text = _vm.EditKeyframeText;
-        PushEditText(EditStartBox, _vm.EditStartText);
-        PushEditText(EditEndBox, _vm.EditEndText);
-        EditMessageTextBlock.Text = _vm.EditMessage;
-        EditMessageTextBlock.Visibility = Vis(_vm.HasEditMessage);
+        EditStartTextBlock.Text = _vm.EditStartText;
+        EditEndTextBlock.Text = _vm.EditEndText;
+        EditModeTextBlock.Text = _vm.EditModeText;
+        EditModeTextBlock.Visibility = Vis(!string.IsNullOrEmpty(_vm.EditModeText));
         SegmentCountTextBlock.Text = _vm.SegmentCountText;
+
+        // InfoBar 反馈（严重级别 + 撤销删除按钮）
+        EditInfoBar.IsOpen = _vm.HasEditMessage;
+        if (_vm.HasEditMessage)
+        {
+            EditInfoBar.Severity = _vm.EditMessageSeverity switch
+            {
+                EditFeedbackSeverity.Success => InfoBarSeverity.Success,
+                EditFeedbackSeverity.Warning => InfoBarSeverity.Warning,
+                EditFeedbackSeverity.Error => InfoBarSeverity.Error,
+                _ => InfoBarSeverity.Informational,
+            };
+            if (EditInfoBar.Message != _vm.EditMessage)
+            {
+                EditInfoBar.Message = _vm.EditMessage;
+            }
+        }
+        EditUndoButton.Visibility = Vis(_vm.CanUndoDelete && _vm.IsEditing && !_vm.IsExporting);
+
         if (!ReferenceEquals(SegmentList.SelectedItem, _vm.SelectedSegment))
         {
             _syncingEdit = true;
@@ -461,15 +775,18 @@ public sealed partial class MainWindow
                 _syncingEdit = false;
             }
         }
+        bool editing = _vm.IsEditing;
+        bool hasSelection = _vm.SelectedSegment != null;
         bool hasSegments = _vm.HasSegments;
         bool kfReady = _vm.KeyframesReady;
-        SetStartButton.IsEnabled = kfReady;
-        SetEndButton.IsEnabled = kfReady;
-        AddSegmentButton.IsEnabled = kfReady;
-        RemoveSegmentButton.IsEnabled = hasSegments;
-        ClearSegmentsButton.IsEnabled = hasSegments;
         bool exporting = _vm.IsExporting;
-        ExportButton.IsEnabled = !exporting && kfReady;
+        bool canEdit = editing && kfReady && !exporting;
+        SetStartButton.IsEnabled = canEdit;
+        SetEndButton.IsEnabled = canEdit;
+        ClearSelectionButton.IsEnabled = editing && !exporting;
+        RemoveSegmentButton.IsEnabled = editing && hasSelection && !exporting;
+        ClearSegmentsButton.IsEnabled = editing && hasSegments && !exporting;
+        ExportButton.IsEnabled = editing && !exporting && kfReady;
         CancelExportButton.IsEnabled = exporting;
         ExportProgressBar.Value = _vm.ExportProgress;
         ExportProgressBar.Visibility = Vis(exporting);
@@ -479,28 +796,11 @@ public sealed partial class MainWindow
         ExportStatusTextBlock.Visibility = Vis(!string.IsNullOrEmpty(_vm.ExportStatusText));
     }
 
-    private void PushEditText(TextBox box, string value)
-    {
-        if (box.Text == value)
-        {
-            return;
-        }
-        _syncingEdit = true;
-        try
-        {
-            box.Text = value;
-        }
-        finally
-        {
-            _syncingEdit = false;
-        }
-    }
-
     private static Visibility Vis(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
     // ---------------------------------------------------------------- 剪辑工作台界面适配器
 
-    /// <summary>剪辑工作台界面适配器：把导出路径选择与时间轴片段区间更新接到窗口控件。</summary>
+    /// <summary>剪辑工作台界面适配器：把导出路径选择与时间轴片段区间/待定起点更新接到窗口控件。</summary>
     private sealed class EditWorkspaceUi : IEditWorkspaceUi
     {
         private readonly MainWindow _w;
@@ -528,7 +828,10 @@ public sealed partial class MainWindow
             return path.Length > 0 ? path : null;
         }
 
-        public void UpdateTimelineSegments(IReadOnlyList<SegmentRange>? segments)
-            => _w.Timeline.Segments = segments;
+        public void UpdateTimelineSegments(IReadOnlyList<SegmentRange>? segments, double? draftStart)
+        {
+            _w.Timeline.Segments = segments;
+            _w.Timeline.DraftStart = draftStart ?? double.NaN;
+        }
     }
 }

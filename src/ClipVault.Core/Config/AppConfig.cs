@@ -24,6 +24,9 @@ public sealed class AppConfig
     public const int DefaultKeyframeCacheCapacity = 200;
     public const int DefaultKeyframeCacheTtlDays = 7;
     public const int DefaultSeekStepSeconds = 5;
+    public const int MinVolumePercent = 0;
+    public const int MaxVolumePercent = 100;
+    public const int DefaultVolumePercent = 100;
 
     /// <summary>自定义 ffmpeg.exe 路径；为空时使用 runtime/ffmpeg/ 或 PATH。</summary>
     public string? FfmpegPath { get; set; }
@@ -52,6 +55,12 @@ public sealed class AppConfig
     /// <summary>←/→ 快捷键快进/快退步长（秒）。</summary>
     public int SeekStepSeconds { get; set; } = DefaultSeekStepSeconds;
 
+    /// <summary>应用内监听音量（0–100）；仅影响播放与剪辑预览，不改变导出音轨。</summary>
+    public int VolumePercent { get; set; } = DefaultVolumePercent;
+
+    /// <summary>监听静音开关；重新启动后保留。</summary>
+    public bool Muted { get; set; }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -75,6 +84,7 @@ public sealed class AppConfig
         KeyframeCacheCapacity = Math.Clamp(KeyframeCacheCapacity, MinKeyframeCacheCapacity, MaxKeyframeCacheCapacity);
         KeyframeCacheTtlDays = Math.Clamp(KeyframeCacheTtlDays, MinKeyframeCacheTtlDays, MaxKeyframeCacheTtlDays);
         SeekStepSeconds = Math.Clamp(SeekStepSeconds, MinSeekStepSeconds, MaxSeekStepSeconds);
+        VolumePercent = Math.Clamp(VolumePercent, MinVolumePercent, MaxVolumePercent);
     }
 
     public AppConfig Clone() => new()
@@ -88,6 +98,8 @@ public sealed class AppConfig
         KeyframeCacheCapacity = KeyframeCacheCapacity,
         KeyframeCacheTtlDays = KeyframeCacheTtlDays,
         SeekStepSeconds = SeekStepSeconds,
+        VolumePercent = VolumePercent,
+        Muted = Muted,
     };
 
     private static string? NullIfBlank(string? value)

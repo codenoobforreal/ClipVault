@@ -91,9 +91,50 @@ public sealed class AppConfigTests
         Assert.AreEqual(AppConfig.DefaultKeyframeCacheCapacity, cfg.KeyframeCacheCapacity);
         Assert.AreEqual(AppConfig.DefaultKeyframeCacheTtlDays, cfg.KeyframeCacheTtlDays);
         Assert.AreEqual(AppConfig.DefaultSeekStepSeconds, cfg.SeekStepSeconds);
+        Assert.AreEqual(AppConfig.DefaultVolumePercent, cfg.VolumePercent);
+        Assert.IsFalse(cfg.Muted);
         // 媒体层默认参数必须与 AppConfig（唯一来源）一致
         var defaults = new AppConfig();
         Assert.AreEqual(ClipVault.Media.KeyframeSession.WindowRadiusSeconds, (double)defaults.KeyframeWindowSeconds);
+    }
+
+    [TestMethod]
+    public void VolumeSettingsNormalizeAndRoundTripInCamelCase()
+    {
+        string dir = TestPaths.NewDirectory("cfgvol");
+        string path = Path.Combine(dir, "config.json");
+        try
+        {
+            File.WriteAllText(path, "{\"volumePercent\":150,\"muted\":true}");
+            var high = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual(AppConfig.MaxVolumePercent, high.VolumePercent);
+            Assert.IsTrue(high.Muted);
+
+            File.WriteAllText(path, "{\"volumePercent\":-5}");
+            var low = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual(AppConfig.MinVolumePercent, low.VolumePercent);
+            Assert.IsFalse(low.Muted);
+
+            var cfg = new AppConfig { VolumePercent = 55, Muted = true };
+            Assert.IsTrue(cfg.TrySave(path));
+            string json = File.ReadAllText(path);
+            StringAssert.Contains(json, "\"volumePercent\": 55");
+            StringAssert.Contains(json, "\"muted\": true");
+            var loaded = AppConfig.LoadOrCreate(path);
+            Assert.AreEqual(55, loaded.VolumePercent);
+            Assert.IsTrue(loaded.Muted);
+
+            cfg.VolumePercent = 999;
+            Assert.IsTrue(cfg.TrySave(path));
+            Assert.AreEqual(100, AppConfig.LoadOrCreate(path).VolumePercent);
+            var clone = cfg.Clone();
+            Assert.AreEqual(cfg.VolumePercent, clone.VolumePercent);
+            Assert.AreEqual(cfg.Muted, clone.Muted);
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
     }
 
     [TestMethod]

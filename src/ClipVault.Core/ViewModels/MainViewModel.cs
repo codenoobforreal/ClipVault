@@ -5,6 +5,15 @@ namespace ClipVault.ViewModels;
 
 public sealed record QualityOption(string Key, string Label);
 
+/// <summary>剪辑台就地反馈的语义级别（壳层映射到 InfoBar 外观）。</summary>
+public enum EditFeedbackSeverity
+{
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
 public sealed class MainViewModel : ObservableObject
 {
     private bool _hasFile;
@@ -37,6 +46,49 @@ public sealed class MainViewModel : ObservableObject
     private double _exportProgress;
     private bool _isExporting;
     private ClipSegment? _selectedSegment;
+    private EditFeedbackSeverity _editMessageSeverity;
+    private bool _canUndoDelete;
+    private string _editModeText = "";
+    private double _volumePercent = 100;
+    private bool _isMuted;
+
+    // ---- 监听音量（播放与剪辑共用） ----
+
+    /// <summary>监听音量百分比（0–100）；仅影响应用内播放，不改变导出音轨。</summary>
+    public double VolumePercent
+    {
+        get => _volumePercent;
+        set
+        {
+            double clamped = Math.Clamp(double.IsNaN(value) ? 0 : value, 0, 100);
+            if (Set(ref _volumePercent, clamped))
+            {
+                OnPropertyChanged(nameof(VolumeText));
+                OnPropertyChanged(nameof(IsEffectivelyMuted));
+                OnPropertyChanged(nameof(MuteTooltip));
+            }
+        }
+    }
+
+    public string VolumeText => $"{Math.Round(_volumePercent):0}%";
+
+    public bool IsMuted
+    {
+        get => _isMuted;
+        set
+        {
+            if (Set(ref _isMuted, value))
+            {
+                OnPropertyChanged(nameof(IsEffectivelyMuted));
+                OnPropertyChanged(nameof(MuteTooltip));
+            }
+        }
+    }
+
+    /// <summary>静音开关打开或音量拉到 0 都视为无声（用于静音按钮图标与提示）。</summary>
+    public bool IsEffectivelyMuted => _isMuted || _volumePercent <= 0;
+
+    public string MuteTooltip => IsEffectivelyMuted ? "取消静音 (M)" : "静音 (M)";
 
     public bool HasFile
     {
@@ -222,6 +274,13 @@ public sealed class MainViewModel : ObservableObject
         set => Set(ref _editEndText, value);
     }
 
+    /// <summary>当前状态提示：未选中 / 待定起点 / 已选中片段（按 I/O 会分别落入新建或调整语义）。</summary>
+    public string EditModeText
+    {
+        get => _editModeText;
+        set => Set(ref _editModeText, value);
+    }
+
     /// <summary>就地反馈：剪辑台操作结果。transient=true 时 4 秒后自动清空。setter 仅类内可用。</summary>
     public string EditMessage
     {
@@ -234,6 +293,19 @@ public sealed class MainViewModel : ObservableObject
 
     public bool HasEditMessage => !string.IsNullOrEmpty(_editMessage);
 
+    public EditFeedbackSeverity EditMessageSeverity
+    {
+        get => _editMessageSeverity;
+        private set => Set(ref _editMessageSeverity, value);
+    }
+
+    /// <summary>是否可撤销上一次删除（仅一级撤销，其他片段操作会使其失效）。</summary>
+    public bool CanUndoDelete
+    {
+        get => _canUndoDelete;
+        set => Set(ref _canUndoDelete, value);
+    }
+
     // ---- 反馈三通道（单一入口，避免同一消息写多处） ----
     // 就地：EditMessage / ExportStatusText / ProxyStatusText 紧贴其触发控件
     // 全局：StatusText 常驻状态栏
@@ -241,10 +313,11 @@ public sealed class MainViewModel : ObservableObject
 
     private int _editMessageGeneration;
 
-    /// <summary>就地反馈：剪辑台操作结果。transient=true 时 4 秒后自动清空。</summary>
-    public void ReportEditFeedback(string text, bool transient = false)
+    /// <summary>就地反馈：剪辑台操作结果。severity 决定 InfoBar 语义级别；transient=true 时 4 秒后自动清空。</summary>
+    public void ReportEditFeedback(string text, bool transient = false, EditFeedbackSeverity severity = EditFeedbackSeverity.Info)
     {
         var gen = ++_editMessageGeneration;
+        EditMessageSeverity = severity;
         EditMessage = text;
         if (transient && !string.IsNullOrEmpty(text))
         {

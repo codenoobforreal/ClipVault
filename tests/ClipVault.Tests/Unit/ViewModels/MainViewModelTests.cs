@@ -104,6 +104,55 @@ public sealed class MainViewModelTests
     }
 
     [TestMethod]
+    public void VolumePropertiesClampAndDeriveTextAndEffectiveMute()
+    {
+        var vm = new MainViewModel();
+        var raised = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != null) raised.Add(e.PropertyName);
+        };
+
+        Assert.AreEqual("100%", vm.VolumeText);
+        Assert.IsFalse(vm.IsMuted);
+        Assert.IsFalse(vm.IsEffectivelyMuted);
+        Assert.AreEqual("静音 (M)", vm.MuteTooltip);
+
+        vm.VolumePercent = 40;
+        Assert.AreEqual("40%", vm.VolumeText);
+        Assert.IsFalse(vm.IsEffectivelyMuted);
+        CollectionAssert.Contains(raised, nameof(MainViewModel.VolumePercent));
+        CollectionAssert.Contains(raised, nameof(MainViewModel.VolumeText));
+        CollectionAssert.Contains(raised, nameof(MainViewModel.IsEffectivelyMuted));
+
+        raised.Clear();
+        vm.IsMuted = true;
+        Assert.IsTrue(vm.IsEffectivelyMuted);
+        Assert.AreEqual("取消静音 (M)", vm.MuteTooltip);
+        CollectionAssert.Contains(raised, nameof(MainViewModel.IsMuted));
+        CollectionAssert.Contains(raised, nameof(MainViewModel.IsEffectivelyMuted));
+        CollectionAssert.Contains(raised, nameof(MainViewModel.MuteTooltip));
+
+        vm.IsMuted = false;
+        vm.VolumePercent = 0;
+        Assert.AreEqual("0%", vm.VolumeText);
+        Assert.IsTrue(vm.IsEffectivelyMuted);
+
+        vm.VolumePercent = 250;
+        Assert.AreEqual(100, vm.VolumePercent);
+        vm.VolumePercent = -10;
+        Assert.AreEqual(0, vm.VolumePercent);
+        vm.VolumePercent = double.NaN;
+        Assert.AreEqual(0, vm.VolumePercent);
+
+        vm.VolumePercent = 70;
+        var again = new List<string?>();
+        vm.PropertyChanged += (_, e) => again.Add(e.PropertyName);
+        vm.VolumePercent = 70;
+        Assert.AreEqual(0, again.Count);
+    }
+
+    [TestMethod]
     public void FormatTimeHandlesHoursMinutesAndNegativeValues()
     {
         Assert.AreEqual("00:00.00", MainViewModel.FormatTime(-1));

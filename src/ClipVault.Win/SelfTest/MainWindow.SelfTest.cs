@@ -193,17 +193,38 @@ public sealed partial class MainWindow
     /// </summary>
     private void RaiseWindowKey(VirtualKey key)
     {
-        if (key == VirtualKey.Space)
+        switch (key)
         {
-            TogglePlayPause();
-        }
-        else if (key == VirtualKey.Left)
-        {
-            HandleRelativeSeek(-5);
-        }
-        else if (key == VirtualKey.Right)
-        {
-            HandleRelativeSeek(5);
+            case VirtualKey.Space:
+                TogglePlayPause();
+                break;
+            case VirtualKey.Left:
+                HandleRelativeSeek(-5);
+                break;
+            case VirtualKey.Right:
+                HandleRelativeSeek(5);
+                break;
+            case VirtualKey.M:
+                ToggleMute();
+                break;
+            case VirtualKey.Up:
+                StepVolume(5);
+                break;
+            case VirtualKey.Down:
+                StepVolume(-5);
+                break;
+            case VirtualKey.I:
+                if (_edit.IsEditing && !_vm.IsExporting) _edit.SetStartFromPlayhead();
+                break;
+            case VirtualKey.O:
+                if (_edit.IsEditing && !_vm.IsExporting) _edit.SetEndFromPlayhead();
+                break;
+            case VirtualKey.Escape:
+                if (_edit.IsEditing) _edit.ClearSelection();
+                break;
+            case VirtualKey.Delete:
+                if (_edit.IsEditing && !_vm.IsExporting) _edit.RemoveSelectedSegment();
+                break;
         }
     }
 
