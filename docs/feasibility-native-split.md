@@ -14,7 +14,7 @@
 | FFmpeg/libmpv 构建裁剪 | **已定案：推迟至功能基本成型** | §9 |
 | Windows UI 选型 | **已定案：WinUI 3**（无交付压力、不留任 Avalonia；1.0 前完成窗口壳迁移，Avalonia 仅作迁移期参照，Phase 2 删除） | §4.5、§11、§7.4 |
 | 双原生拆分总体可行性 | 可行；WinUI 3 迁移方案见 §11，mac 路线存档于 §5、§6 | §5、§6、§11 |
-| 迁移进度 | **Phase 0 已完成**（`src/ClipVault.Core` 已抽出，`gate --full` 全绿）；Phase 1 待启动 | §11.2、§11.5 |
+| 迁移进度 | **Phase 0 已完成**（`src/ClipVault.Core` 已抽出，`gate --full` 全绿）；**Phase 1 进行中**（`src/ClipVault.Win` 骨架已建，§11.3 六项小验证完成） | §11.2、§11.3 |
 
 ---
 
@@ -426,9 +426,10 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 - 完成证据（工作树 `winui3-phase0-core`）：`ClipVault.Tests` 101 通过 / 0 跳过（原默认跳过的 `BulkImportAndBackupPasses` 已改为常驻回归，千条压测 11/11 PASS 约 3s），`HeadlessTests` 8 通过；`gate --fast` PASS；`gate --full` 15/15 PASS（含裁剪分析、3 个端到端冒烟、依赖审计、性能阈值）；`pack.cs` 绿色目录 294.7 MB 校验通过（锁文件按工程拆分，裁剪分析改用 `RestoreRecursive=false` 独立锁副本后 `--no-restore` 构建）。
 - 遗留：10k 重复入库去重 46.2s 属纯 DB 侧 bug，未在 Phase 0 一并修，留待后续处理。
 
-**Phase 1：WinUI 3 壳逐块对齐（Avalonia 版留在旁边作行为参照 oracle）**
+**Phase 1：WinUI 3 壳逐块对齐（已启动；Avalonia 版留在旁边作行为参照 oracle）**
 - 顺序：应用外壳/路径配置 → 媒体库页（列表+筛选+侧栏编辑+独立窗口对话框）→ 播放器页（mpv host + 自绘时间轴 + 播控快捷键）→ 剪辑台（时间轴缩略图、代理切档、裁剪合并视图）→ 备份/导入。
 - 出口：M0、M1–M4 场景在 WinUI 壳上的自测全通过；`--full` 在 WinUI 产物上全绿；应用目录 ≤ ~70MB（slim+AOT）。
+- 进展（2026-12-18）：`src/ClipVault.Win` 工程骨架已建（slim WinUI 3 + Core 引用 + mpv 子 HWND 壳）；§11.3 六项小验证已完成（5 项通过 + 混合 DPI 受单屏环境限制），详见 §11.3 执行结果。
 
 **Phase 2：清理**
 - 删除 Avalonia 包、旧 Views/Controls、HeadlessTests；`AGENTS.md` 与文档改为 WinUI 定位；更新门禁与打包脚本。
@@ -445,6 +446,24 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 5. **混合 DPI 多屏 + 125%/150%**（老遗留项，Win32 定位子窗口按 DPI 缩放需过此关）。
 6. **时间轴自绘性能**（Win2D vs Canvas，千帧缩略图条滚动）。
 
+**11.3 执行结果（2026-12-18，工作树 `winui3-phase1`，`ClipVault.Win --phase1-validate`，JIT 与 NativeAOT 各 18/18 PASS）**
+
+| # | 验证项 | 结果 | 实测 / 结论 |
+|---|---|---|---|
+| 1 | Flyout / ComboBox 悬在视频上 | 通过 | ComboBox 下拉默认走独立弹层窗口 `Microsoft.UI.Content.PopupWindowSiteBridge`，命中测试与截图确认位于视频子 HWND 之上；**Flyout 默认 `ShouldConstrainToRootBounds=true` 会被视频子 HWND 盖住（实测不可见）**，设为 `false` 后走独立弹层窗口（探针像素 41707，截图确认可见）。⇒ 弹层统一规则补充：Flyout 必须显式 `ShouldConstrainToRootBounds=false`，或继续统一走独立顶层 Window |
+| 2 | 拖放 / picker / 快捷键 / 中文输入 | 通过（含人工待确认项） | `AllowDrop` + DragOver/Drop 已接线；`FileOpenPicker` + `InitializeWithWindow` 构造成功；注入 Ctrl+L 触发 `KeyboardAccelerator`；`SendInput` Unicode 注入「中文输入」进入 TextBox。**真实 Explorer 拖放、输入法组合过程、picker 对话框交互仍需人工确认** |
+| 3 | mpv 在 AOT 下运行 | 通过 | NativeAOT 产物（`runtime_aot=true`）：mpv client API 2.7 初始化 12ms；4K H.264 加载 329ms、`d3d11va` 3840×2160；播放推进 0.27s；精确 seek 45ms；`MpvNative` 的 DllImport/LibraryImport 与 DllImportResolver 在 AOT 正常 |
+| 4 | 核心依赖 AOT 兼容 | 通过 | NativeAOT 下 SQLite（e_sqlite3 建库/写入/FTS）、System.IO.Hashing（XxHash64 指纹）、System.Text.Json source-gen（AppConfig 读写、.mblib 备份导出/导入往返）全部正常 |
+| 5 | 混合 DPI 多屏 + 125%/150% | 部分验证（环境限制） | 当前机器仅 1 台 1920×1080@96（1.00x）；已确认 manifest `PerMonitorV2` 生效（线程感知等级=2）且窗口 DPI 与显示器一致；跨屏混合 DPI 切换需多显示器/125%/150% 真机补验 |
+| 6 | 时间轴自绘性能 | 通过，选 Win2D | Win2D 1.4.0 只依赖 `Microsoft.WindowsAppSDK.WinUI`（slim，未拉完整元包）；千缩略图 90 帧滚动：Win2D 按可见区画约 18 张，绘制均值 **0.042ms** / 峰值 0.945ms（AOT 均值 0.016ms），帧间隔均值 16.61ms / 峰值 17.48ms；XAML Canvas+Shapes 1101 元素帧间隔均值 **21.03ms** / 峰值 28.69ms（已破 16.7ms 预算）⇒ 定案 Win2D |
+
+工程骨架与证据：
+- 新增 `src/ClipVault.Win`（WinUI 3 slim `Microsoft.WindowsAppSDK.WinUI` 2.7.2 + Win2D 1.4.0；`System.Drawing.Common` 9.0.0 仅验证截图用；unpackaged + self-contained + 可 AOT 发布），引用 `ClipVault.Core`；`Program.cs` 设 `DispatcherQueueSynchronizationContext`；Win32 STATIC 子 HWND 嵌 mpv，按客户区 + 工具栏高度 × DPI 定位。
+- 验证入口：`ClipVault.exe --phase1-validate <outdir>`（可 `--only v1,v6` 子集）；报告 `phase1-validation.json`。
+- 证据（工作树内忽略目录）：`.artifacts/phase1-run-jit-2/`、`.artifacts/phase1-run-aot/`（含 `phase1-v1-flyout.png`、`phase1-v1-combobox.png`、`phase1-validation.json`）。NativeAOT 发布产物 102.4MB（含 pdb 33MB、语言资源目录约 3.8MB；去 pdb ≈69.4MB，贴近 ~70MB 出口线；exe 8.2MB，无 onnxruntime/DirectML）。
+- 坑记录：命令行 `-p:PublishAot=true` 会作为全局属性传播到被引用工程，把 `Microsoft.DotNet.ILCompiler`/`ILLink.Tasks` 写进 `ClipVault.Core/packages.lock.json`；正式 pack 需隔离各工程锁文件副本（同 gate 裁剪分析做法）或验证 `PublishAot` 放进 Win csproj 是否不再传播。
+- 门禁：`check-repeated-mistakes` 规则 12 放行 `UseWinUI` 工程的 `{主工程 TFM}-windows*`，规则 6/9 等扫描范围纳入 `src/ClipVault.Win`；`gate.cs` 的构建/格式/锁文件步骤纳入 Win 工程（`gate --fast` 7/7 PASS）。
+
 ### 11.4 明确不做的事
 
 - 不用完整 `Microsoft.WindowsAppSDK` 元包发布；不用 experimental TableView；不把 `ContentDialog` 当视频上的弹层。
@@ -452,9 +471,11 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 - Phase 1 期间不给 Avalonia 版再加新功能（避免沉没成本继续累积）。
 - 顺带（与 UI 无关、两版都受益）：**10k 重复入库去重 46.2s 超阈值**是真 bug（纯 DB 侧），Phase 0 未一并修，留待后续单独处理。
 
-### 11.5 第一步
+### 11.5 当前进度与下一步
 
-**Phase 0：抽 `ClipVault.Core`**——已完成（见 §11.2）。下一步为 **Phase 1：WinUI 3 壳**，从 §11.3 的 6 项小验证起步。
+- Phase 0：已完成（见 §11.2）。
+- Phase 1 首步：`src/ClipVault.Win` 骨架 + §11.3 六项小验证已完成（见 §11.3 执行结果）。
+- 下一步：按 §11.2 顺序逐块迁移——应用外壳/路径配置 → 媒体库页 → 播放器页（含自绘 Win2D 时间轴）→ 剪辑台 → 备份/导入，并把窗口壳自测场景移植到 WinUI 壳。
 
 ---
 
