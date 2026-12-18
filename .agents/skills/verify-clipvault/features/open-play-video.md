@@ -41,8 +41,8 @@ Preconditions:
 ## Gotchas
 
 - The startup video must be the first positional existing file; arguments starting with `--` are ignored, and a non-existent path falls through to the media library view.
-- Space/←/→ are handled in the tunnel phase and suppressed from the ComboBox only while its dropdown is open (`QualityBox.IsDropDownOpen`); closed-dropdown keys always control playback. The selftest verifies this with the ComboBox focused; if the label or pause state stops matching the detail, that is a regression of `MainViewModel.ApplyPlaybackState` / `MainWindow.ApplyPlaybackUi` or the shortcut handler.
-- Keyboard checks use in-process routed `KeyDown` events on the window, not OS key injection or Win32 focus. Real keyboard hardware routing is not exercised.
+- Space/←/→ are wired as window `KeyboardAccelerator`s and yield while text input is focused; if the label or pause state stops matching the detail, that is a regression of `MainViewModel.ApplyPlaybackState` / `MainWindow.ApplyPlaybackUi` or the shortcut handler.
+- Keyboard checks call the same handlers wired to the `KeyboardAccelerator`s from the selftest, not OS key injection or Win32 focus. Real accelerator binding is covered by `--phase1-validate` (real `SendInput` injection); selftest does not exercise OS keyboard routing.
 - Before any video is loaded, the native host area renders as a light-gray panel instead of black; that is real M0 host-window behavior, not a broken capture.
 - Hardware decode depends on the GPU/driver: the dev machine uses `d3d11va`. A `no` or `sw*` `hwdec-current` fails `4K 硬件解码`; record the detail, do not weaken the assertion.
 - An interactive unlocked desktop is required for the libmpv child window and `PrintWindow`; locked or service sessions cannot produce proof.

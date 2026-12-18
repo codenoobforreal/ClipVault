@@ -183,7 +183,7 @@ static int CmdDoctor(string[] argv)
     if (!File.Exists(target.Exe))
     {
         Fail("exe", $"missing {Rel(target.Exe)}" + (target.Name == "dev"
-            ? "; run: dotnet build src/ClipVault/ClipVault.csproj -c Debug"
+            ? "; run: dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug"
             : "; run: dotnet run scripts/pack.cs"));
     }
     else
@@ -928,13 +928,14 @@ static string ResolveOutPath(string path)
 
 static FileInfo? NewestSourceFile()
 {
-    string baseDir = Path.Combine(Repo.Root, "src", "ClipVault");
-    if (!Directory.Exists(baseDir))
-    {
-        return null;
-    }
-    string[] suffixes = [".cs", ".axaml", ".csproj", ".manifest"];
-    return Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories)
+    string[] sourceRoots =
+    [
+        Path.Combine(Repo.Root, "src", "ClipVault.Win"),
+        Path.Combine(Repo.Root, "src", "ClipVault.Core"),
+    ];
+    string[] suffixes = [".cs", ".xaml", ".csproj", ".manifest"];
+    return sourceRoots.Where(Directory.Exists)
+        .SelectMany(baseDir => Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories))
         .Where(p => suffixes.Contains(Path.GetExtension(p).ToLowerInvariant()))
         .Where(p => !p.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) &&
                     !p.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
@@ -1626,7 +1627,7 @@ static class Repo
         while (dir is not null)
         {
             if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) &&
-                File.Exists(Path.Combine(dir.FullName, "src", "ClipVault", "ClipVault.csproj")))
+                File.Exists(Path.Combine(dir.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
             {
                 return dir.FullName;
             }
@@ -1654,7 +1655,7 @@ sealed class Target
         Name = name;
         Exe = name switch
         {
-            "dev" => Path.Combine(Repo.Root, "src", "ClipVault", "bin", "Debug", CsprojTfm(), "ClipVault.exe"),
+            "dev" => Path.Combine(Repo.Root, "src", "ClipVault.Win", "bin", "Debug", CsprojTfm(), CsprojRid(), "ClipVault.exe"),
             "dist" => Path.Combine(Repo.Root, "dist", "ClipVault", "ClipVault.exe"),
             _ => throw new CliExit($"unknown target: {name}", 2),
         };
@@ -1693,13 +1694,20 @@ sealed class Target
 
     static string CsprojTfm()
     {
-        string csproj = Path.Combine(Repo.Root, "src", "ClipVault", "ClipVault.csproj");
+        string csproj = Path.Combine(Repo.Root, "src", "ClipVault.Win", "ClipVault.Win.csproj");
         var match = Regex.Match(File.ReadAllText(csproj), "<TargetFramework>([^<]+)</TargetFramework>");
         if (!match.Success)
         {
             throw new CliExit($"cannot read <TargetFramework> from {csproj}", 2);
         }
         return match.Groups[1].Value.Trim();
+    }
+
+    static string CsprojRid()
+    {
+        string csproj = Path.Combine(Repo.Root, "src", "ClipVault.Win", "ClipVault.Win.csproj");
+        var match = Regex.Match(File.ReadAllText(csproj), "<RuntimeIdentifier>([^<]+)</RuntimeIdentifier>");
+        return match.Success ? match.Groups[1].Value.Trim() : "win-x64";
     }
 
     string ResolveBundleRoot()

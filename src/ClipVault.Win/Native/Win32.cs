@@ -182,6 +182,15 @@ internal static class Win32
         SetWindowPos(childHwnd, IntPtr.Zero, x, y, Math.Max(1, width), Math.Max(1, height), SwpShowWindow | SwpNoActivate);
     }
 
+    /// <summary>把窗口提到最前并设为 topmost（自动化取证/输入注入时避免被其他应用窗口遮挡）。</summary>
+    public static void MakeTopMost(IntPtr hwnd)
+    {
+        const uint swpNoSize = 0x0001;
+        const uint swpNoMove = 0x0002;
+        _ = SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, swpNoSize | swpNoMove | SwpNoActivate | SwpShowWindow);
+        _ = SetForegroundWindow(hwnd);
+    }
+
     public static string GetWindowClassName(IntPtr hwnd)
     {
         var buffer = new char[256];

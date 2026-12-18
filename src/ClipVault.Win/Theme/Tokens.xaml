@@ -1,0 +1,38 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- WinUI 3 壳的调色板：与 Avalonia 版 Theme/Tokens.axaml 对齐；十六进制色值只允许出现在本文件。 -->
+    <SolidColorBrush x:Key="Bg.Base" Color="#0E1014" />
+    <SolidColorBrush x:Key="Bg.Deep" Color="#0B0D12" />
+    <SolidColorBrush x:Key="Bg.Filter" Color="#10141B" />
+    <SolidColorBrush x:Key="Bg.Panel" Color="#12151C" />
+    <SolidColorBrush x:Key="Bg.Toolbar" Color="#141821" />
+    <SolidColorBrush x:Key="Bg.Item" Color="#151A23" />
+    <SolidColorBrush x:Key="Bg.List" Color="#0F131A" />
+    <SolidColorBrush x:Key="List.Selected" Color="#1E3A5F" />
+    <SolidColorBrush x:Key="Border.Subtle" Color="#1E2430" />
+    <SolidColorBrush x:Key="Border.Default" Color="#232A36" />
+    <SolidColorBrush x:Key="Border.Input" Color="#2A3242" />
+    <SolidColorBrush x:Key="Text.Primary" Color="#E6EAF0" />
+    <SolidColorBrush x:Key="Text.Secondary" Color="#C7D0DD" />
+    <SolidColorBrush x:Key="Text.Tertiary" Color="#9AA4B2" />
+    <SolidColorBrush x:Key="Text.Muted" Color="#8B94A3" />
+    <SolidColorBrush x:Key="Text.Dim" Color="#7F8A9B" />
+    <SolidColorBrush x:Key="Text.Badge" Color="#AEB7C6" />
+    <SolidColorBrush x:Key="Text.List" Color="#D7DEE9" />
+    <SolidColorBrush x:Key="Status.Danger" Color="#F08A5D" />
+    <SolidColorBrush x:Key="Status.Warning" Color="#F5C26B" />
+    <SolidColorBrush x:Key="Status.Success" Color="#7BC96F" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#3B82F6" />
+    <SolidColorBrush x:Key="Accent.Light" Color="#93C5FD" />
+    <SolidColorBrush x:Key="Accent.Deep" Color="#60A5FA" />
+    <SolidColorBrush x:Key="Accent.Muted" Color="#8792A6" />
+    <SolidColorBrush x:Key="TrackBrush" Color="#2A313D" />
+    <SolidColorBrush x:Key="Track.Hover" Color="#394352" />
+    <SolidColorBrush x:Key="Playhead" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="Strip.Keyframe" Color="#E2E8F0" />
+    <SolidColorBrush x:Key="Timeline.Playhead" Color="#F8FAFC" Opacity="0.85" />
+    <SolidColorBrush x:Key="Timeline.StripKeyframe" Color="#E2E8F0" Opacity="0.5" />
+    <SolidColorBrush x:Key="Timeline.SegmentFill" Color="#3B82F6" Opacity="0.24" />
+</ResourceDictionary>

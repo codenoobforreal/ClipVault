@@ -1,11 +1,12 @@
 #!/usr/bin/env dotnet
 // ClipVault 绿色目录打包（Windows x64）
 // 产物：dist/ClipVault/ （整目录拷贝即用，不写注册表/AppData）
-//   ClipVault.exe + .NET 自包含运行时
+//   ClipVault.exe + Windows App SDK 自包含运行时（WinUI 3 slim + Win2D，NativeAOT 发布）
 //   runtime/ffmpeg/{ffmpeg.exe, ffprobe.exe, av*/sw*/postproc DLL}
 //   runtime/libmpv/win-x64/libmpv-2.dll
 //   data/ proxies/ thumbs/ backups/ config.json
 //
+// 发布口径：只保留 zh-CN / en-us 语言资源目录，剔除 pdb；要求 slim 包不引入 onnxruntime/DirectML。
 // 运行时只需 .NET SDK。可选环境变量：
 //   CONFIG=Release|Debug       构建配置（默认 Release）
 //   FFMPEG_DIR=<dir>           ffmpeg.exe / ffprobe.exe 所在目录（默认优先 runtime/ffmpeg，再从 PATH 查找）
@@ -26,7 +27,8 @@ string root = FindRepoRoot(Environment.CurrentDirectory);
 string config = EnvOr("CONFIG", "Release");
 const string rid = "win-x64";
 string outDir = Path.Combine(root, "dist", "ClipVault");
-string csproj = Path.Combine(root, "src", "ClipVault", "ClipVault.csproj");
+string stagingDir = Path.Combine(root, ".artifacts", "pack", "publish");
+string csproj = Path.Combine(root, "src", "ClipVault.Win", "ClipVault.Win.csproj");
 string coreCsproj = Path.Combine(root, "src", "ClipVault.Core", "ClipVault.Core.csproj");
 
 Console.WriteLine($"[pack] target: {outDir}");
@@ -34,18 +36,52 @@ if (Directory.Exists(outDir))
 {
     Directory.Delete(outDir, recursive: true);
 }
+if (Directory.Exists(stagingDir))
+{
+    Directory.Delete(stagingDir, recursive: true);
+}
 Directory.CreateDirectory(outDir);
 
-Console.WriteLine($"[pack] dotnet publish ({config}, {rid}, self-contained, trimmed, R2R, single-file compressed)");
+Console.WriteLine($"[pack] dotnet publish ({config}, {rid}, self-contained, NativeAOT, WindowsAppSDK self-contained)");
 int publishExit = RunStreamed("dotnet", root, [
-    "publish", csproj, "-c", config, "-r", rid, "--self-contained", "true",
-    "-p:PublishTrimmed=true", "-p:PublishReadyToRun=true",
-    "-p:PublishSingleFile=true", "-p:EnableCompressionInSingleFile=true",
-    "-o", outDir, "-v", "minimal",
+    "publish", csproj, "-c", config, "-o", stagingDir, "-v", "minimal",
 ]);
 if (publishExit != 0)
 {
     throw new InvalidOperationException($"dotnet publish failed (exit {publishExit})");
+}
+if (!File.Exists(Path.Combine(stagingDir, "ClipVault.exe")))
+{
+    throw new InvalidOperationException($"[pack] 错误：发布目录缺少 ClipVault.exe（{stagingDir}）");
+}
+
+// --- 应用本体：剔除 pdb；语言资源只保留 zh-CN / en-us，非语言目录（如 Microsoft.UI.Xaml 资产）原样复制 ---
+var languageDirRe = new Regex(@"^[a-z]{2,3}(-[A-Za-z0-9]+)+$", RegexOptions.IgnoreCase);
+string[] keptLanguages = ["zh-CN", "en-us"];
+int appFileCount = 0;
+foreach (var file in Directory.EnumerateFiles(stagingDir))
+{
+    if (!string.Equals(Path.GetExtension(file), ".pdb", StringComparison.OrdinalIgnoreCase))
+    {
+        File.Copy(file, Path.Combine(outDir, Path.GetFileName(file)), overwrite: true);
+        appFileCount++;
+    }
+}
+foreach (var dir in Directory.EnumerateDirectories(stagingDir))
+{
+    string name = Path.GetFileName(dir);
+    if (!keptLanguages.Contains(name, StringComparer.OrdinalIgnoreCase) && languageDirRe.IsMatch(name))
+    {
+        continue;
+    }
+    foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+    {
+        string rel = Path.GetRelativePath(stagingDir, file);
+        string dest = Path.Combine(outDir, rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.Copy(file, dest, overwrite: true);
+        appFileCount++;
+    }
 }
 
 // --- FFmpeg / FFprobe 随包分发 ---
@@ -139,7 +175,7 @@ var versions = new StringBuilder();
 versions.Append("ClipVault portable package (Windows x64)\n");
 versions.Append($"app_version: {appVersion}\n");
 versions.Append($"build_config: {config}\n");
-versions.Append("app_publish: self-contained trimmed r2r single-file compressed\n");
+versions.Append("app_publish: self-contained nativeaot windowsappsdk-self-contained (WinUI 3 slim + Win2D)\n");
 versions.Append($"built_at_utc: {DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}\n");
 versions.Append($"dotnet_sdk: {dotnetVersion}\n");
 versions.Append($"ffmpeg: {ffmpegVersion}\n");
@@ -155,7 +191,8 @@ WriteTextIfChanged(Path.Combine(outDir, "runtime", "VERSIONS.txt"), versions.ToS
 // --- 打包后必需文件校验 ---
 string[] required =
 [
-    "ClipVault.exe", "e_sqlite3.dll", "libSkiaSharp.dll", "libHarfBuzzSharp.dll", "av_libglesv2.dll",
+    "ClipVault.exe", "ClipVault.pri", "e_sqlite3.dll",
+    "Microsoft.WindowsAppRuntime.dll", "Microsoft.ui.xaml.dll", "Microsoft.Graphics.Canvas.dll",
     "config.json", "runtime/ffmpeg/ffmpeg.exe", "runtime/ffmpeg/ffprobe.exe",
     "runtime/libmpv/win-x64/libmpv-2.dll", "runtime/VERSIONS.txt",
 ];
@@ -174,9 +211,37 @@ foreach (var dir in new[] { "data", "proxies", "thumbs", "backups" })
     }
 }
 
-long totalBytes = Directory.EnumerateFiles(outDir, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+// --- 发布口径校验：不含 pdb；slim 包不得带入 onnxruntime / DirectML ---
+var allFiles = Directory.EnumerateFiles(outDir, "*", SearchOption.AllDirectories).ToList();
+var pdbFiles = allFiles.Where(f => f.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase)).ToList();
+if (pdbFiles.Count > 0)
+{
+    throw new InvalidOperationException($"[pack] 错误：打包产物仍含 pdb：{string.Join("、", pdbFiles.Take(3).Select(Path.GetFileName))}");
+}
+var bloatFiles = allFiles
+    .Where(f =>
+    {
+        string name = Path.GetFileName(f);
+        return name.Contains("onnxruntime", StringComparison.OrdinalIgnoreCase) ||
+               name.Contains("DirectML", StringComparison.OrdinalIgnoreCase);
+    })
+    .ToList();
+if (bloatFiles.Count > 0)
+{
+    throw new InvalidOperationException(
+        $"[pack] 错误：打包产物出现 onnxruntime/DirectML（应只引 slim 包 Microsoft.WindowsAppSDK.WinUI）：{string.Join("、", bloatFiles.Take(3).Select(Path.GetFileName))}");
+}
+
+string runtimePrefix = Path.Combine(outDir, "runtime") + Path.DirectorySeparatorChar;
+long runtimeBytes = allFiles.Where(f => f.StartsWith(runtimePrefix, StringComparison.OrdinalIgnoreCase))
+    .Sum(f => new FileInfo(f).Length);
+long appBytes = allFiles.Where(f => !f.StartsWith(runtimePrefix, StringComparison.OrdinalIgnoreCase))
+    .Sum(f => new FileInfo(f).Length);
+long totalBytes = appBytes + runtimeBytes;
+Directory.Delete(stagingDir, recursive: true);
 Console.WriteLine("[pack] done.");
-Console.WriteLine($"[pack] size: {totalBytes / 1024.0 / 1024.0:0.0} MB");
+Console.WriteLine($"[pack] size: {totalBytes / 1024.0 / 1024.0:0.0} MB" +
+                  $" (app {appBytes / 1024.0 / 1024.0:0.0} MB / {appFileCount} files, runtime {runtimeBytes / 1024.0 / 1024.0:0.0} MB)");
 foreach (var entry in Directory.EnumerateFileSystemEntries(outDir).Order(StringComparer.Ordinal).Take(20))
 {
     Console.WriteLine("  " + Path.GetFileName(entry));
@@ -299,11 +364,11 @@ static string FindRepoRoot(string start)
     while (dir is not null)
     {
         if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) &&
-            File.Exists(Path.Combine(dir.FullName, "src", "ClipVault", "ClipVault.csproj")))
+            File.Exists(Path.Combine(dir.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
         {
             return dir.FullName;
         }
         dir = dir.Parent;
     }
-    throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault/ClipVault.csproj）");
+    throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault.Win/ClipVault.Win.csproj）");
 }

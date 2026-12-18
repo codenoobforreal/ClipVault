@@ -3,28 +3,208 @@
     x:Class="ClipVault.Win.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="ClipVault">
-    <Grid x:Name="Root" AllowDrop="True">
+    xmlns:controls="using:ClipVault.Win.Controls"
+    xmlns:ed="using:ClipVault.Editing"
+    xmlns:views="using:ClipVault.Win.Views"
+    Title="ClipVault · 媒体库与播放">
+    <Grid x:Name="Root" AllowDrop="True" Background="{StaticResource Bg.Base}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Border x:Name="Toolbar" Grid.Row="0" Padding="12,8">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-                <ComboBox x:Name="ProbeCombo" Width="190" SelectedIndex="0">
-                    <ComboBoxItem Content="原始（原片 · 硬解）" />
-                    <ComboBoxItem Content="1080p" />
-                    <ComboBoxItem Content="720p" />
-                </ComboBox>
-                <Button x:Name="FlyoutButton" Content="弹层探针" Click="OnFlyoutClick" />
-                <TextBox x:Name="InputBox" Width="190" PlaceholderText="中文输入验证" />
-                <Button x:Name="PickerButton" Content="选择文件…" Click="OnPickerClick" />
-                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Text="就绪 · Phase 1 验证壳" />
-            </StackPanel>
+
+        <!-- 工具栏 -->
+        <Border x:Name="Toolbar" Grid.Row="0" Background="{StaticResource Bg.Toolbar}"
+                BorderBrush="{StaticResource Border.Default}" BorderThickness="0,0,0,1" Padding="14,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="OpenButton" Grid.Column="0" Content="打开视频" Padding="18,7"
+                        ToolTipService.ToolTip="Ctrl+O 打开视频" Click="OnOpenClick" />
+                <Button x:Name="LibraryButton" Grid.Column="1" Content="媒体库" Padding="14,7" Margin="10,0,0,0"
+                        ToolTipService.ToolTip="Ctrl+L 切换媒体库 / 播放器" Click="OnShowLibraryClick" />
+                <Button x:Name="EditToggleButton" Grid.Column="2" Content="剪辑" Padding="14,7" Margin="10,0,0,0"
+                        ToolTipService.ToolTip="Ctrl+E 剪辑" Click="OnEditToggleClick" />
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="18,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="画质档位" Foreground="{StaticResource Text.Tertiary}" VerticalAlignment="Center" />
+                    <ComboBox x:Name="QualityBox" Width="190" SelectionChanged="OnQualitySelectionChanged" />
+                    <TextBlock x:Name="ProxyStatusTextBlock" Foreground="{StaticResource Status.Warning}"
+                               VerticalAlignment="Center" Margin="6,0,0,0" MaxWidth="280" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <TextBlock x:Name="NoticeTextBlock" Grid.Column="5" Foreground="{StaticResource Status.Danger}"
+                           VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="430" TextAlignment="Right"
+                           Visibility="Collapsed" />
+            </Grid>
         </Border>
+
+        <!-- 内容：播放器 / 媒体库 -->
         <Grid Grid.Row="1">
-            <Border x:Name="VideoContainer" Background="Black" />
-            <Grid x:Name="TimelinePanel" Height="130" VerticalAlignment="Bottom" Visibility="Collapsed" />
+            <Grid x:Name="PlayerRoot">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <!-- 视频区 + 剪辑台侧栏（列布局，不叠加在视频上，避免 airspace 遮挡） -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Background="Black" />
+
+                    <!-- 剪辑台：关键帧裁剪点 + 片段列表 + 无损裁剪/合并导出 + 系统播放器兜底 -->
+                    <Border x:Name="EditPanel" Grid.Column="1" Width="360" Visibility="Collapsed"
+                            Background="{StaticResource Bg.Panel}" BorderBrush="{StaticResource Border.Default}"
+                            BorderThickness="1,0,0,0">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="14,10" Spacing="8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="剪辑台（无损裁剪 / 合并）" FontSize="15" FontWeight="SemiBold"
+                                               Foreground="{StaticResource Text.Primary}" VerticalAlignment="Center" />
+                                    <Button x:Name="EditExitButton" Grid.Column="1" Content="退出" Padding="10,3"
+                                            Click="OnEditExitClick" />
+                                </Grid>
+                                <TextBlock x:Name="EditSourceTextBlock" Foreground="{StaticResource Text.Secondary}"
+                                           FontSize="12" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="EditKeyframeTextBlock" Foreground="{StaticResource Text.Tertiary}"
+                                           FontSize="12" TextWrapping="Wrap" />
+                                <Border Height="1" Background="{StaticResource Border.Default}" Margin="0,2" />
+                                <TextBlock Text="裁剪点（只能落在关键帧上，终点可为片尾）" Foreground="{StaticResource Text.Tertiary}"
+                                           FontSize="12" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="起点" Foreground="{StaticResource Text.Tertiary}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                    <TextBox x:Name="EditStartBox" Grid.Column="1" Height="30" TextChanged="OnEditTextBoxChanged" />
+                                    <TextBlock Grid.Column="2" Text="终点" Foreground="{StaticResource Text.Tertiary}"
+                                               FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                    <TextBox x:Name="EditEndBox" Grid.Column="3" Height="30" TextChanged="OnEditTextBoxChanged" />
+                                    <TextBlock Grid.Column="4" Text="秒" Foreground="{StaticResource Text.Tertiary}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="SetStartButton" Grid.Column="0" Content="起点 = 播放头（吸附）" Padding="6,4"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                            Click="OnEditSetStartClick" />
+                                    <Button x:Name="SetEndButton" Grid.Column="1" Content="终点 = 播放头（吸附）" Padding="6,4"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                            Click="OnEditSetEndClick" />
+                                </Grid>
+                                <Button x:Name="AddSegmentButton" Content="添加片段" Padding="12,5" Click="OnEditAddSegmentClick" />
+                                <TextBlock x:Name="EditMessageTextBlock" Foreground="{StaticResource Status.Warning}"
+                                           FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <Border Height="1" Background="{StaticResource Border.Default}" Margin="0,2" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="片段列表（按顺序合并/导出）" Foreground="{StaticResource Text.Tertiary}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SegmentCountTextBlock" Grid.Column="1" Foreground="{StaticResource Text.Tertiary}"
+                                               FontSize="12" />
+                                </Grid>
+                                <ListBox x:Name="SegmentList" MaxHeight="130" Background="{StaticResource Bg.List}"
+                                         BorderBrush="{StaticResource Border.Default}" BorderThickness="1" Padding="4"
+                                         SelectionChanged="OnSegmentSelectionChanged">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="ed:ClipSegment">
+                                            <TextBlock Text="{x:Bind SummaryText}" FontSize="12"
+                                                       Foreground="{StaticResource Text.List}" FontFamily="Consolas" />
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Button x:Name="RemoveSegmentButton" Content="移除选中" Padding="10,4"
+                                            Click="OnEditRemoveSegmentClick" />
+                                    <Button x:Name="ClearSegmentsButton" Content="清空片段" Padding="10,4"
+                                            Click="OnEditClearSegmentsClick" />
+                                </StackPanel>
+                                <Border Height="1" Background="{StaticResource Border.Default}" Margin="0,2" />
+                                <Button x:Name="ExportButton" Content="导出片段 / 合并…" Padding="12,6"
+                                        ToolTipService.ToolTip="Ctrl+Shift+E 导出" Click="OnEditExportClick" />
+                                <ProgressBar x:Name="ExportProgressBar" Height="6" Minimum="0" Maximum="1"
+                                             Visibility="Collapsed" />
+                                <TextBlock x:Name="ExportProgressTextBlock" Foreground="{StaticResource Text.Secondary}"
+                                           FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <Button x:Name="CancelExportButton" Content="取消导出" Padding="10,4"
+                                        Click="OnEditCancelExportClick" />
+                                <TextBlock x:Name="ExportStatusTextBlock" Foreground="{StaticResource Text.Tertiary}"
+                                           FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <Border Height="1" Background="{StaticResource Border.Default}" Margin="0,2" />
+                                <Button x:Name="EditSystemPlayerButton" Content="系统播放器打开原片" Padding="10,5"
+                                        Click="OnEditSystemPlayerClick" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+
+                <!-- 时间轴（Win2D 自绘） -->
+                <Border x:Name="TimelineHost" Grid.Row="1" Background="{StaticResource Bg.Panel}" Padding="16,10,16,4">
+                    <controls:TimelineCanvas x:Name="Timeline" Height="40" />
+                </Border>
+
+                <!-- 播控 + 当前播放源徽标 -->
+                <Border x:Name="PlaybackBar" Grid.Row="2" Background="{StaticResource Bg.Panel}" Padding="16,4,16,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="PlayPauseButton" Grid.Column="0" Width="86" Content="播放"
+                                HorizontalContentAlignment="Center" IsEnabled="False" Click="OnPlayPauseClick"
+                                ToolTipService.ToolTip="空格 播放/暂停 · ←/→ 快退/快进 5 秒" />
+                        <TextBlock x:Name="TimeTextBlock" Grid.Column="1" Text="--:-- / --:--" FontFamily="Consolas"
+                                   FontSize="15" VerticalAlignment="Center" Margin="16,0,0,0"
+                                   Foreground="{StaticResource Text.Primary}" />
+                        <TextBlock x:Name="PlaybackBadgeTextBlock" Grid.Column="3" VerticalAlignment="Center"
+                                   Foreground="{StaticResource Text.Badge}" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <Grid x:Name="LibraryRoot" Background="{StaticResource Bg.Base}" Visibility="Collapsed">
+                <views:LibraryView x:Name="LibraryView" />
+            </Grid>
         </Grid>
+
+        <!-- 状态栏 -->
+        <Border x:Name="StatusBarHost" Grid.Row="2" Background="{StaticResource Bg.Deep}" BorderBrush="{StaticResource Border.Subtle}"
+                BorderThickness="0,1,0,0" Padding="14,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusTextBlock" Grid.Column="0" Foreground="{StaticResource Text.Muted}" FontSize="12"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock x:Name="MediaInfoTextBlock" Grid.Column="1" Foreground="{StaticResource Text.Muted}" FontSize="12"
+                           Margin="16,0,0,0" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
     </Grid>
 </Window>

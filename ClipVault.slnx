@@ -1,5 +1,9 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/ClipVault/ClipVault.csproj" />
+    <Project Path="src/ClipVault.Core/ClipVault.Core.csproj" />
+    <Project Path="src/ClipVault.Win/ClipVault.Win.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ClipVault.Tests/ClipVault.Tests.csproj" />
   </Folder>
 </Solution>

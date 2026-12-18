@@ -22,7 +22,7 @@ This is an internal module checked through the app's selftest entry; users see i
 
 ## Driving it with control-clipvault
 
-Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c Debug`), test clips exist, no other `ClipVault.exe` running, interactive desktop, FFmpeg/FFprobe resolvable for the three real-adapter checks.
+Preconditions: build the target (`dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug`), test clips exist, no other `ClipVault.exe` running, interactive desktop, FFmpeg/FFprobe resolvable for the three real-adapter checks.
 
 - **Dev media selftest:**
   ```

@@ -8,7 +8,7 @@
 //      computed, and no other file writes PlayPauseLabel / IsPaused / IsEnded directly.
 //   3. No hardcoded target-framework literal (net<NN>.<M>, e.g. the TFM spelled out) outside
 //      the csproj in live surfaces (README/AGENTS/GLOSSARY, scripts/, .agents/). A TFM bump
-//      breaks every such path; derive from src/ClipVault/ClipVault.csproj instead.
+//      breaks every such path; derive from src/ClipVault.Win/ClipVault.Win.csproj instead.
 //      Historical reports in docs/ are exempt.
 //   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 version strings in
 //      scripts/. scripts/pack.cs derives them from the csproj and obj/project.assets.json.
@@ -16,19 +16,18 @@
 //      untranslated. Scans the last 20 subjects of HEAD. `--commit-msg <file>` applies the same
 //      check to one message file, so .githooks/commit-msg rejects a bad subject before it lands
 //      instead of leaving it for the next scan.
-//   6. Hex color literals live only in Theme/Tokens.axaml. Views reference alias tokens
-//      ({StaticResource}/{DynamicResource}); C# custom-drawn controls resolve via
-//      Application.Current.TryGetResource — no second palette in code.
-//   7. No StaticResource in App.axaml: Application.Styles is parsed before
-//      Application.Resources, so StaticResource there throws KeyNotFoundException at startup
-//      while the build still passes. Use DynamicResource.
+//   6. Hex color literals live only in Theme/Tokens.xaml. Views reference alias tokens
+//      ({StaticResource}/{DynamicResource}); C# custom-drawn controls load the same
+//      ResourceDictionary (ms-appx:///Theme/Tokens.xaml) — no second palette in code.
+//   7. App.xaml only merges resource dictionaries (no StaticResource lookups): tokens live in
+//      Theme/Tokens.xaml and must resolve after the merged dictionaries load.
 //   8. FFmpeg shared runtime in runtime/ffmpeg/ is replaced as a set. If any avcodec-*.dll
 //      is present, ffmpeg.exe/ffprobe.exe must import exactly the av*/sw*/postproc DLL set
 //      that exists in the directory — no missing DLL, no stray DLL from another library
 //      series. A partially replaced directory (e.g. 6.x DLLs next to an 8.x exe) breaks the
 //      dev build and scripts/pack.cs while git stays green, because these binaries are not
 //      tracked.
-//   9. No #pragma warning disable in src/: TreatWarningsAsErrors is on in ClipVault.csproj,
+//   9. No #pragma warning disable in src/: TreatWarningsAsErrors is on in ClipVault.Win.csproj,
 //      so a suppressed warning is a missed migration. Migrate the obsolete API instead.
 //  10. Helper scripts are C# file-based apps (`dotnet run <script>.cs`) and nothing else: the
 //      repo's only guaranteed toolchain is the .NET SDK. A .py/.sh/.ps1 script silently adds a
@@ -36,16 +35,17 @@
 //      (checked on the working tree; historical trees keep the scripts they shipped with).
 //      .githooks/ is scanned too: the extensionless hook shim stays legal because it only
 //      forwards to a .cs script, while a .sh/.ps1 "helper" next to it is flagged.
-//  11. The strict build gate cannot be quietly weakened: ClipVault.csproj must keep
+//  11. The strict build gate cannot be quietly weakened: ClipVault.Win.csproj must keep
 //      AnalysisMode=Recommended|All and TreatWarningsAsErrors=true, the repo root must keep
 //      .editorconfig, and neither may neutralise analyzer rules (NoWarn with CA/IDE ids, or
 //      dotnet_diagnostic.<ID>.severity = none|silent|suggestion). Lowering the gate is a
 //      deliberate review decision, never a side effect of fixing one warning.
 //      (checked on the working tree)
-//  12. Every other project in the repo (currently the MSTest project) builds under the same
-//      rules as the app: identical TargetFramework, TreatWarningsAsErrors=true and
-//      AnalysisMode=Recommended|All. The app csproj stays the single source of truth for the
-//      TFM, so a TFM bump that forgets the test project or the analyzer level is caught here.
+//  12. Every other project in the repo (core library and MSTest project) builds under the same
+//      rules as the WinUI app: the same base TargetFramework (the app TFM without its -windows*
+//      suffix, or a matching -windows* TFM for UseWinUI projects), TreatWarningsAsErrors=true
+//      and AnalysisMode=Recommended|All. The app csproj stays the single source of truth for the
+//      TFM, so a TFM bump that forgets another project or the analyzer level is caught here.
 //      (checked on the working tree)
 //  13. Every script path mentioned in a live surface (README/AGENTS/.agents) exists. Scripts get
 //      renamed and re-languaged; docs that still point at the old file teach the next agent a
@@ -108,7 +108,7 @@
 //      implicit ILLink.Tasks restore otherwise rewrites the tracked lock file. Checked on
 //      both trees so `--ref` proves it catches the original gate invocation.
 //  25. Real-window selftests justify literal fixed waits: a numeric Task.Delay(...) call in
-//      src/ClipVault/Views/MainWindow.SelfTest*.cs must end with `// 固定等待：<reason>`.
+//      src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs must end with `// 固定等待：<reason>`.
 //      State waits use WaitUntilAsync/polling; only observation windows or process settle
 //      earn a fixed delay. Checked on both trees so `--ref` catches the historical waits.
 //      (rules 22-25 are checked on both trees)
@@ -122,13 +122,12 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 
-const string Src = "src/ClipVault";
 const string CoreSrc = "src/ClipVault.Core";
 const string WinSrc = "src/ClipVault.Win";
-const string Csproj = Src + "/ClipVault.csproj";
+const string Csproj = WinSrc + "/ClipVault.Win.csproj";
 const string StateOwner = CoreSrc + "/ViewModels/MainViewModel.cs";
-const string TokensFile = Src + "/Theme/Tokens.axaml";
-const string AppAxaml = Src + "/App.axaml";
+const string TokensFile = WinSrc + "/Theme/Tokens.xaml";
+const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 
 const int CommitCount = 20;
@@ -459,7 +458,7 @@ static List<string> CheckColors(string root, string? gitRef)
 {
     var errors = new List<string>();
     var hexRe = new Regex("#[0-9A-Fa-f]{6}\\b");
-    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.axaml", "*.cs"]))
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.xaml", "*.cs"]))
     {
         if (rel == TokensFile)
         {
@@ -474,8 +473,7 @@ static List<string> CheckColors(string root, string? gitRef)
             {
                 errors.Add($"{rel}:{lineno}: hardcoded color literal '{m.Value}'; " +
                            $"add an alias token in {TokensFile} and reference it with " +
-                           "{DynamicResource Key} (styles) / {StaticResource Key} (views) / " +
-                           "Application.Current.TryGetResource (C#)");
+                           "{StaticResource Key} (XAML) or the merged Theme/Tokens.xaml ResourceDictionary (C#)");
             }
         }
     }
@@ -491,11 +489,11 @@ static List<string> CheckAppResources(string root, string? gitRef)
     string text;
     if (gitRef is not null)
     {
-        text = RunGit(root, ["show", $"{gitRef}:{AppAxaml}"], throwOnError: false);
+        text = RunGit(root, ["show", $"{gitRef}:{AppXaml}"], throwOnError: false);
     }
     else
     {
-        var path = Path.Combine(root, AppAxaml);
+        var path = Path.Combine(root, AppXaml);
         if (!File.Exists(path))
         {
             return errors;
@@ -508,9 +506,9 @@ static List<string> CheckAppResources(string root, string? gitRef)
         lineno++;
         if (appStaticResRe.IsMatch(line))
         {
-            errors.Add($"{AppAxaml}:{lineno}: StaticResource in App.axaml; " +
-                       "Application.Styles loads before Application.Resources, use {DynamicResource} " +
-                       "(views may keep StaticResource — only App.axaml crashes at startup)");
+            errors.Add($"{AppXaml}:{lineno}: StaticResource in App.xaml; " +
+                       "App.xaml only merges resource dictionaries — tokens live in Theme/Tokens.xaml " +
+                       "(views may keep StaticResource — only App.xaml is checked)");
         }
     }
     return errors;
@@ -691,6 +689,12 @@ static List<string> CheckProjectConsistency(string root)
         return errors;
     }
     string appTfm = appTfmMatch.Groups[1].Value;
+    string baseTfm = appTfm;
+    int winSuffix = appTfm.IndexOf("-windows", StringComparison.OrdinalIgnoreCase);
+    if (winSuffix > 0)
+    {
+        baseTfm = appTfm[..winSuffix];
+    }
 
     foreach (var path in Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
     {
@@ -711,11 +715,12 @@ static List<string> CheckProjectConsistency(string root)
         {
             errors.Add($"{rel}: missing <TargetFramework>; keep it identical to {Csproj} ({appTfm})");
         }
-        else if (tfm.Groups[1].Value != appTfm &&
-                 !(winUi && tfm.Groups[1].Value.StartsWith(appTfm + "-windows", StringComparison.Ordinal)))
+        else if (tfm.Groups[1].Value != baseTfm &&
+                 !(winUi && tfm.Groups[1].Value.StartsWith(baseTfm + "-windows", StringComparison.Ordinal)))
         {
             errors.Add($"{rel}: <TargetFramework>{tfm.Groups[1].Value}</TargetFramework> differs from " +
-                       $"{Csproj} ({appTfm}); only UseWinUI projects may use {appTfm}-windows<版本>，其余工程以主工程为唯一来源，一起改");
+                       $"{Csproj} ({appTfm}); non-WinUI projects must use {baseTfm}, " +
+                       $"only UseWinUI projects may use {baseTfm}-windows<版本>，其余工程以主工程为唯一来源，一起改");
         }
         if (!new Regex(@"<TreatWarningsAsErrors>\s*true\s*</TreatWarningsAsErrors>").IsMatch(text))
         {
@@ -1192,7 +1197,7 @@ static List<string> CheckSelfTestFixedWaits(string root, string? gitRef)
     const string marker = "固定等待：";
     foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.cs"]))
     {
-        if (!rel.StartsWith("src/ClipVault/Views/MainWindow.SelfTest", StringComparison.Ordinal) ||
+        if (!rel.StartsWith("src/ClipVault.Win/SelfTest/MainWindow.SelfTest", StringComparison.Ordinal) ||
             !rel.EndsWith(".cs", StringComparison.Ordinal))
         {
             continue;
@@ -1224,16 +1229,15 @@ static IEnumerable<(string Rel, string Text)> SourceFiles(string root, string? g
 {
     patterns ??= ["*.cs"];
     // 核心层（src/ClipVault.Core）与 WinUI 壳（src/ClipVault.Win）都属应用源码，规则 1/2/6/9/25 必须一起扫描。
-    string[] sourceRoots = [Src, CoreSrc, WinSrc];
+    string[] sourceRoots = [CoreSrc, WinSrc];
     if (gitRef is not null)
     {
         foreach (var sourceRoot in sourceRoots)
         {
             foreach (var rel in GitTree(root, gitRef, sourceRoot))
             {
-                bool wanted = patterns.Any(p => p == "*.cs"
-                    ? rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
-                    : rel.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase));
+                bool wanted = patterns.Any(p => p.StartsWith("*.", StringComparison.Ordinal) &&
+                    rel.EndsWith(p[1..], StringComparison.OrdinalIgnoreCase));
                 if (!wanted || rel.Contains("/obj/") || rel.Contains("/bin/"))
                 {
                     continue;

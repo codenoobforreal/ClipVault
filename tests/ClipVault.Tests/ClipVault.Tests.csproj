@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- TFM 必须与 src/ClipVault/ClipVault.csproj 一致；改版本时两处一起改，规则 12 会校验 -->
+    <!-- TFM 必须与主工程 src/ClipVault.Win/ClipVault.Win.csproj 的基础框架一致（去掉 -windows* 后缀）；改版本时一起改，规则 12 会校验 -->
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

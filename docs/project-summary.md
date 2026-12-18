@@ -1,7 +1,7 @@
 # ClipVault 项目方案
 
-> 记录时间：2026-12-15
-> 状态：需求已锁定，技术栈已定稿（.NET 10、Avalonia 11、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端（绿色打包、大批量导入压测）已完成，结果见 `docs/m0-report.md`–`docs/m5-report.md`。macOS 构建（M5 剩余部分）暂缓。架构评审后的首个深化项（媒体进程 module）已完成，见 `docs/media-process-module.md`。
+> 记录时间：2026-12-15（2026-12-18 更新：Windows 壳由 Avalonia 迁移到 WinUI 3）
+> 状态：需求已锁定，技术栈已定稿（.NET 11 STS、WinUI 3 / Windows App SDK 2.7、Win2D、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端（绿色打包、大批量导入压测）已完成，结果见 `docs/m0-report.md`–`docs/m5-report.md`。架构评审后的首个深化项（媒体进程 module）已完成，见 `docs/media-process-module.md`。Windows 壳已完成 WinUI 3 迁移（核心层在 `src/ClipVault.Core`，WinUI 3 壳在 `src/ClipVault.Win`；选型与迁移记录见 `docs/feasibility-native-split.md`）。macOS 构建（M5 剩余部分）暂缓。
 
 ---
 
@@ -54,7 +54,8 @@
 | 方案 | 结论 | 主要原因 |
 |---|---|---|
 | Tauri 2 + Rust + Web 前端 | 初选，后放弃 | 依赖系统 WebView2（老 Win10 需补装，破坏绿色版）；Windows（Chromium）与 macOS（WKWebView）双内核差异；libmpv 嵌入靠社区拼装；WebView 内存偏高 |
-| **Avalonia（.NET 10）** | **最终选择** | `NativeControlHost` + libmpv `wid` 嵌入 + 硬解是最成熟路径；跨平台一致；弹层默认独立顶层窗口，airspace 可控；控件/表格/生态成熟 |
+| Avalonia（.NET 10/11） | 过渡方案，已移除 | M0–M5 用它在 Windows 上完成验证与实现；因官方方向与原生性能考虑，2026-12-18 迁移到 WinUI 3 后删除 |
+| **WinUI 3（Windows App SDK 2.7 + Win2D）** | **最终选择（已迁移）** | 与微软官方 Windows 桌面方向一致；slim 包 + unpackaged + WindowsAppSDKSelfContained + NativeAOT 绿色分发（应用本体约 69MB）；libmpv `wid` 原生子 HWND 嵌入与 Win2D 自绘时间轴均已验证 |
 | CPUI（cpui.io，Rust，v0.3，Apache-2.0） | 备选，因硬性播放要求出局 | 极轻（3MB、28MB 内存、十万行列表 0.2ms/帧、CPU 绘制），表格/combobox/自绘/中文 IME 都好；但 CPU 渲染 + libmpv SW 渲染不支持硬解，4K 原片应用内播放不现实 |
 | GPUI Kit（longbridge/gpui-kit，v1.0，Apache-2.0） | 不选 | GPU 120FPS、75+ 组件、DataTable/Dock 很强、Longbridge Pro 生产验证；但 libmpv 集成无公开方案（窗口句柄/外部纹理均未验证），风险最高 |
 | Native Shell（nsh.dev，v0.8.x） | 观望 | TSX/Rust 跨 8 平台、原生视图组件机制适合嵌 libmpv；但 0.8.x 太新、许可证未明示、组件无样式、新工具链 |
@@ -64,28 +65,28 @@
 
 | 层 | 选型 |
 |---|---|
-| 语言/运行时 | **.NET 10 LTS（C#）**（.NET 8 LTS 已于 2026-11 停止支持） |
-| UI 框架 | **Avalonia 11**（XAML + MVVM） |
+| 语言/运行时 | **.NET 11 STS（C#）**（.NET 10 于 2026-11 转为 LTS，11 为当前 STS） |
+| UI 框架 | **WinUI 3**（Windows App SDK 2.7 slim 引用 + Win2D；XAML + MVVM，unpackaged + NativeAOT） |
 | 应用内播放器 | **libmpv**（`wid` 原生子窗口嵌入 + 硬件解码；少量 P/Invoke 封装） |
 | 媒体处理 | **FFmpeg CLI + FFprobe**（随包分发 `runtime/ffmpeg/`，设置可覆盖路径） |
 | 数据库 | **SQLite**（Microsoft.Data.Sqlite，内置 FTS5；WAL 模式） |
 | 哈希 | `System.IO.Hashing`（XxHash64） |
 | 其他 | `System.Text.Json`、`System.IO.Compression`（.mblib）、`FileSystemWatcher`、`Process` 调 FFmpeg |
 
-### 3.3 为什么是 Avalonia（按硬性要求排序）
+### 3.3 为什么最终是 WinUI 3（按硬性要求与官方方向排序）
 
-1. **libmpv 集成成熟度第一**：`NativeControlHost` 官方一等公民 + `wid` 嵌入最经典，.NET 绑定/样例可复用，支持硬解。
-2. **4K 原片应用内播放**：依赖硬解，只有原生子窗口路线稳妥；CPU 软渲染路线（CPUI）出局。
-3. **绿色目录**：自包含发布后拷走即用，无运行时依赖。
-4. **弹层不被视频盖住**：Avalonia 的 Popup/Flyout 默认走独立顶层窗口，airspace 问题可控。
-5. **表格/表单/时间轴自绘**：DataGrid 虚拟化成熟，时间轴用自定义绘制控件（`DrawingContext`）。
+1. **官方方向一致**：WinUI 3 + Windows App SDK 是微软官方新桌面应用首选；Avalonia 不在官方叙事里，迁移方案与实测见 `docs/feasibility-native-split.md` §11。
+2. **libmpv 集成**：WinUI 3 壳用 `CreateWindowExW` 创建 STATIC 子 HWND 并把句柄作为 `wid` 传给 libmpv，4K H.264 / HEVC Main10 硬解已验证。
+3. **4K 原片应用内播放**：依赖原生子窗口 + 硬解；CPU 软渲染路线（CPUI）出局。
+4. **绿色目录**：slim 引用（只引 `Microsoft.WindowsAppSDK.WinUI`）+ `WindowsAppSDKSelfContained` + `PublishAot`，应用本体约 69 MB，拷走即用、无安装依赖。
+5. **弹层与自绘**：弹层统一独立顶层 `Window`（Flyout 显式 `ShouldConstrainToRootBounds=false`）避开 mpv 子 HWND 的 airspace；媒体库表格走 ItemsRepeater + StackLayout 自建；时间轴用 Win2D `CanvasControl` 自绘。
 
 ---
 
 ## 4. 总体架构
 
 ```
-界面层（Avalonia）
+界面层（WinUI 3）
   媒体库管理 │ 搜索与筛选 │ 剪辑与合并 │ 备份与迁移
         ↓
 核心层（C# 服务）
@@ -129,7 +130,7 @@
 
 ### 5.5 应用内播放（libmpv，硬性要求）
 
-- **嵌入方式**：Avalonia `NativeControlHost` 创建原生子窗口（Windows HWND / macOS NSView），把句柄作为 `wid` 传给 libmpv；mpv 负责解码、硬解、音频、字幕、OSD、音画同步
+- **嵌入方式**：WinUI 3 壳用 Win32 `CreateWindowExW` 创建 STATIC 子 HWND，把句柄作为 `wid` 传给 libmpv；mpv 负责解码、硬解、音频、字幕、OSD、音画同步（macOS 侧规划为 NSView）
 - **硬件解码**：`hwdec=auto-safe`（Windows D3D11VA / macOS VideoToolbox / Linux VAAPI）
 - **点击时间轴任意位置播放**：单击 → `mpv seek <时间> absolute+exact` → 播放（原本暂停则开始播放）；播放头由 `time-pos` 属性回传驱动
 - **拖拽 scrub**：拖拽中用关键帧快速 seek（或代理帧），松手后精确 seek
@@ -199,16 +200,16 @@ ClipVault/
 | 组件 | 状态 | 详情 |
 |---|---|---|
 | 操作系统 | 可用 | Windows 10.0.19045，x64 |
-| .NET SDK | 已安装 | 10.0.405，位于 `C:\Program Files\dotnet\sdk`；运行时 10.0.16 |
+| .NET SDK | 已安装 | 11.0.101（`global.json` 固定），用于 WinUI 3 / NativeAOT 构建 |
 | FFmpeg 与 FFprobe | 随包 shared 构建 | `runtime/ffmpeg/` 为 FFmpeg 7.1 full_build-shared（GPLv3，含 `libx264`、AAC 与常用解封装/解码器）；开发机 PATH 另有 9.0.2-full build |
 | libmpv | 随包 LGPL 构建 | `runtime/libmpv/win-x64/libmpv-2.dll`，client API 2.x，zhongfly LGPL 构建 2026-12-15（mpv `9880c3f7a5`），SHA-256 见 `runtime/libmpv/README.md` |
-| NuGet 源 | 可用 | nuget.org 已启用，经本机代理访问正常；Avalonia 11 等包已还原 |
+| NuGet 源 | 可用 | nuget.org 已启用，经本机代理访问正常；Windows App SDK / Win2D / Microsoft.Data.Sqlite 等包已还原 |
 | 辅助脚本运行时 | 零额外依赖 | `scripts/` 与 `.agents/` 下的脚本均为 C# file-based app（`dotnet run <脚本>.cs`），只依赖 .NET SDK；不再需要 Python、Git Bash 或 PowerShell 脚本运行时 |
 
 待办：
 
 - 正式分发前保留 FFmpeg（GPLv3）与 libmpv（LGPL 构建）的许可与源码声明。
-- Avalonia 模板未安装。项目使用手写工程文件，不需要模板。
+- WinUI 3 工程使用手写 csproj（`WindowsPackageType=None` + `WindowsAppSDKSelfContained=true`），不依赖 MSIX 或模板。
 
 ---
 
@@ -216,7 +217,7 @@ ClipVault/
 
 M0 已验证以下风险，结果见 `docs/m0-report.md`：
 
-- libmpv `wid` 子窗口在 Avalonia `NativeControlHost` 中的创建、尺寸、焦点，以及 `supportedOS` 清单问题。
+- libmpv `wid` 子窗口嵌入（M0 在 Avalonia `NativeControlHost` 验证；WinUI 3 壳改用 Win32 STATIC 子 HWND，Phase 1 复验通过）、尺寸、焦点与清单问题。
 - 4K H.264 和 HEVC Main10 硬解播放、点击时间轴 seek、拖拽关键帧预览和松手精确 seek。
 - 代理档位按需生成、切换时保持位置和暂停状态、失败回退原片。
 - 绿色目录独立运行和 `CLIPVAULT_ROOT` 隔离数据根目录。
@@ -232,7 +233,10 @@ M0 已验证以下风险，结果见 `docs/m0-report.md`：
 
 ## 10. 参考资料
 
-- Avalonia：https://avaloniaui.net
+- WinUI 3：https://learn.microsoft.com/windows/apps/winui/winui3/
+- Windows App SDK：https://learn.microsoft.com/windows/apps/windows-app-sdk/
+- Win2D：https://microsoft.github.io/Win2D/
+- 平台拆分调研与 WinUI 3 迁移方案：`docs/feasibility-native-split.md`
 - libmpv 手册：https://mpv.io/manual/master/
 - libmpv Windows 构建：https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
 - FFmpeg：https://ffmpeg.org

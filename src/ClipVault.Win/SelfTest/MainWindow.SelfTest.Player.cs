@@ -1,72 +1,31 @@
 using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Input;
-using Avalonia.Threading;
+using System.Globalization;
 using ClipVault.Media;
+using ClipVault.Playback;
 using ClipVault.Verification;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 
-namespace ClipVault.Views;
+namespace ClipVault.Win;
 
 /// <summary>
-/// M0 端到端自测：驱动与真实 UI 完全相同的代码路径（OpenFileAsync / 时间轴处理器 / 画质档位切换），
-/// 走真实的 libmpv 窗口与硬件解码，输出 JSON 报告并以退出码反映结果。
+/// 播放器相关窗口壳自测：M0 默认（播放/快捷键/时间轴/代理切换）、代理失败回退、片尾与重播。
+/// 与 Avalonia 版同名检查项一一对应。
 /// </summary>
-public partial class MainWindow
+public sealed partial class MainWindow
 {
-    // ---------------------------------------------------------------- 独立验证模块分派（无窗口流程验证）
-
-    private async Task RunMediaSelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new MediaVerification(_tools).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
-
-    private async Task RunM5SelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new ImportBenchmarkVerification(_tools, _selfTestM5Count).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
-
-    private async Task RunM3SelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new BackupVerification(_tools).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
-
-    private async Task RunM2SelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new SearchVerification(_tools).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
-
-    private static void ShutdownSelfTest(bool passed)
-    {
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
-        int exitCode = passed ? 0 : 1;
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
-    }
-
     private async Task RunSelfTestAsync(string videoPath, string reportPath)
     {
-        var report = new SelfTestReport
-        {
-            VideoPath = videoPath,
-            LibmpvPath = _tools.LibmpvPath,
-        };
+        var report = NewSelfTestReport(videoPath, "default");
         int proxyHeight = _selfTestProxyHeight is 480 or 720 or 1080 ? _selfTestProxyHeight : 720;
-        report.Metrics["selftest_mode"] = "default";
         report.Metrics["requested_proxy_height"] = proxyHeight;
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         int exitCode = 1;
 
         try
         {
-            bool ready = await WaitUntilAsync(() => _player is { IsInitialized: true }, 8000);
+            ShowPlayerView();
+            bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
             if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
             report.AddCheck("libmpv 初始化", ready, ready
                 ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}"
@@ -141,15 +100,17 @@ public partial class MainWindow
             report.AddCheck("默认原片播放，不自动生成代理", noAutoProxy,
                 $"档位={_vm.SelectedQuality?.Label}，播放源={_source.CurrentSourceLabel}，代理任务={(_source.HasActiveProxyJob ? "存在" : "无")}，{proxyHeight}p 代理文件={(File.Exists(staleProxy) ? "已存在" : "未生成")}");
 
-            // ---------- 3b. 播放控件文案 + 空格/←/→ 快捷键（窗口隧道键事件） ----------
+            // ---------- 3b. 播放控件文案 + 空格/←/→ 快捷键 ----------
             var swToggle = Stopwatch.StartNew();
             string labelBeforeSpace = _vm.PlayPauseLabel;
             bool labelPlayingOk = !player.IsPaused && _vm.IsPaused == false && _vm.PlayPauseLabel == "暂停";
-            QualityBox.Focus();
-            await WaitUntilAsync(() => ReferenceEquals(FocusManager?.GetFocusedElement(), QualityBox), 1000);
-            bool comboFocused = ReferenceEquals(FocusManager?.GetFocusedElement(), QualityBox);
-            string focusName = (FocusManager?.GetFocusedElement() as Control)?.Name ?? "(none)";
-            RaiseWindowKey(Key.Space);
+            QualityBox.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            await WaitUntilAsync(() => Root.XamlRoot is not null
+                && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), QualityBox), 1000);
+            bool comboFocused = Root.XamlRoot is not null
+                && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), QualityBox);
+            string focusName = comboFocused ? "QualityBox" : "(none)";
+            RaiseWindowKey(VirtualKey.Space);
             bool spacePausedOk = await WaitUntilAsync(() => player.IsPaused && _vm.IsPaused && _vm.PlayPauseLabel == "播放", 2500);
             long spacePauseMs = swToggle.ElapsedMilliseconds;
             double pausedPos = player.Position;
@@ -168,11 +129,11 @@ public partial class MainWindow
 
             double seekBase = player.Position;
             double rightTarget = Math.Min(seekBase + 5.0, _source.Duration - 0.05);
-            RaiseWindowKey(Key.Right);
+            RaiseWindowKey(VirtualKey.Right);
             bool rightKeyOk = await WaitSeekSettledAsync(rightTarget, 0.45, 3000);
             double rightLanded = player.Position;
             bool pausedAfterRight = player.IsPaused;
-            RaiseWindowKey(Key.Left);
+            RaiseWindowKey(VirtualKey.Left);
             bool leftKeyOk = await WaitSeekSettledAsync(seekBase, 0.45, 3000);
             double leftLanded = player.Position;
             report.Metrics["keyboard_seek_base_s"] = Math.Round(seekBase, 3);
@@ -183,7 +144,7 @@ public partial class MainWindow
                 $"暂停于 {seekBase:0.000}s；→ 目标 {rightTarget:0.000}s 落点 {rightLanded:0.000}s（暂停={pausedAfterRight}）；← 目标 {seekBase:0.000}s 落点 {leftLanded:0.000}s（暂停={player.IsPaused}）");
 
             var swResume = Stopwatch.StartNew();
-            RaiseWindowKey(Key.Space);
+            RaiseWindowKey(VirtualKey.Space);
             bool spaceResumeOk = await WaitUntilAsync(
                 () => !player.IsPaused && _vm.IsPaused == false && _vm.PlayPauseLabel == "暂停" && player.Position > leftLanded + 0.15, 3500);
             long spaceResumeMs = swResume.ElapsedMilliseconds;
@@ -191,7 +152,7 @@ public partial class MainWindow
             report.AddCheck("空格恢复播放与按钮文案同步", spaceResumeOk,
                 $"按空格后 pause={player.IsPaused}，vm.IsPaused={_vm.IsPaused}，文案={_vm.PlayPauseLabel}（期望 暂停），位置 {leftLanded:0.000}s → {player.Position:0.000}s，耗时 {spaceResumeMs} ms");
 
-            // ---------- 4. 暂停态点击时间轴精确 seek ----------
+            // ---------- 4. 暂停态精确 seek ----------
             player.SetPaused(true);
             bool pausedOk = await WaitUntilAsync(() => player.IsPaused, 2000);
             const double seekTarget = 5.0;
@@ -257,7 +218,7 @@ public partial class MainWindow
             bool scrubOk = await WaitSeekSettledAsync(scrubRelease, 0.45, 6000);
             long scrubMs = swScrub.ElapsedMilliseconds;
 
-            report.Metrics["scrub_keyframes"] = string.Join(",", kfs.Take(8).Select(k => k.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+            report.Metrics["scrub_keyframes"] = string.Join(",", kfs.Take(8).Select(k => k.ToString("0.###", CultureInfo.InvariantCulture)));
             report.Metrics["scrub_start_s"] = Math.Round(scrubStart, 3);
             report.Metrics["scrub_preview_forward_target_s"] = Math.Round(scrubForwardTarget, 3);
             report.Metrics["scrub_preview_forward_landed_s"] = Math.Round(previewPos1, 3);
@@ -284,8 +245,7 @@ public partial class MainWindow
             string expectedProxy = _source.ProxyPathFor(eh);
             long seqBeforeProxy = _source.FileLoadedSeq;
             string proxyKey = $"{proxyHeight}p";
-            var proxyOpt = _vm.QualityOptions.First(o => o.Key == proxyKey);
-            QualityBox.SelectedItem = proxyOpt;
+            _ = SelectQualityInCombo(proxyKey);
 
             var swProxyWait = Stopwatch.StartNew();
             bool proxyLoaded = false, proxyFailed = false;
@@ -373,8 +333,7 @@ public partial class MainWindow
             double beforeBack = player.Position;
             bool wasPaused = player.IsPaused;
             long seqBeforeBack = _source.FileLoadedSeq;
-            var sourceOpt = _vm.QualityOptions.First(o => o.Key == "source");
-            QualityBox.SelectedItem = sourceOpt;
+            _ = SelectQualityInCombo("source");
             bool backLoaded = await WaitForFileLoadedAsync(seqBeforeBack, 10000, _source.OriginalPath);
 
             if (backLoaded)
@@ -415,122 +374,234 @@ public partial class MainWindow
         {
             total.Stop();
             report.TotalMs = total.ElapsedMilliseconds;
-            if (_player != null)
-            {
-                try
-                {
-                    var allLogs = _player.GetRecentLogs(500);
-                    var errors = allLogs
-                        .Where(l => l.StartsWith("[fatal]", StringComparison.Ordinal) || l.StartsWith("[error]", StringComparison.Ordinal))
-                        .ToList();
-                    report.Metrics["mpv_error_log_count"] = errors.Count;
-                    report.AddCheck("mpv 运行日志无 error/fatal", errors.Count == 0,
-                        errors.Count == 0 ? "0 条错误日志" : string.Join(" | ", errors.Take(5)));
-
-                    report.RelevantMpvLogs = allLogs
-                        .Where(l => l.Contains("hardware", StringComparison.OrdinalIgnoreCase)
-                                    || l.Contains("hwdec", StringComparison.OrdinalIgnoreCase)
-                                    || l.StartsWith("[error]", StringComparison.Ordinal)
-                                    || l.StartsWith("[fatal]", StringComparison.Ordinal))
-                        .TakeLast(30)
-                        .ToList();
-                }
-                catch
-                {
-                    // 忽略
-                }
-            }
+            AddMpvErrorCheck(report);
             report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = report.ToJson();
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
-                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
-            }
-            int passed = report.Checks.Count(c => c.Passed);
-            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
-            Console.Out.Flush();
+            WriteSelfTestReport(report, reportPath);
             exitCode = report.Passed ? 0 : 1;
         }
 
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+        ShutdownSelfTest(exitCode == 0);
     }
 
-    // ---------------------------------------------------------------- 自测辅助（复用真实交互路径）
-
-    private void SimulateTimelineClick(double seconds)
+    private async Task RunProxyFailureSelfTestAsync(string videoPath, string reportPath)
     {
-        HandleTimelineScrubStarted(seconds);
-        HandleTimelineScrubCompleted(seconds);
-    }
+        var report = NewSelfTestReport(videoPath, "proxy-failure");
+        int proxyHeight = _selfTestProxyHeight is 480 or 720 or 1080 ? _selfTestProxyHeight : 720;
+        report.Metrics["requested_proxy_height"] = proxyHeight;
+        var total = Stopwatch.StartNew();
+        int exitCode = 1;
 
-    /// <summary>向窗口投递进程内路由的按键事件（走 OnWindowKeyDown 隧道处理器，不触碰 OS 光标/焦点）。</summary>
-    private void RaiseWindowKey(Key key)
-    {
-        var args = new KeyEventArgs
-        {
-            RoutedEvent = KeyDownEvent,
-            Key = key,
-            KeyModifiers = KeyModifiers.None,
-            Source = this,
-        };
-        RaiseEvent(args);
-    }
-
-    private static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs, int pollMs = 40)
-    {
-        var sw = Stopwatch.StartNew();
-        while (sw.ElapsedMilliseconds < timeoutMs)
-        {
-            try
-            {
-                if (condition()) return true;
-            }
-            catch
-            {
-                // 忽略瞬时异常
-            }
-            await Task.Delay(pollMs);
-        }
         try
         {
-            return condition();
+            ShowPlayerView();
+            bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
+            if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
+            report.AddCheck("libmpv 初始化", ready, ready
+                ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}"
+                : "初始化失败，详见 data/clipvault.log 与状态栏");
+            if (!ready) throw new InvalidOperationException("libmpv 初始化失败");
+
+            var player = _player!;
+
+            // 删除目标档位缓存，保证代理任务真实尝试生成（而非命中缓存直接切换）
+            MediaInfo? preInfo = null;
+            if (_tools.FfprobePath.Length > 0)
+            {
+                try { preInfo = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath); }
+                catch { /* 探测失败留给后续步骤报告 */ }
+            }
+            string fp = Fingerprint.ComputeQuick(videoPath);
+            int eh = Math.Min(proxyHeight, preInfo?.Video?.Height ?? proxyHeight);
+            if ((eh & 1) != 0) eh -= 1;
+            string expectedProxy = ProxyService.ProxyPath(fp, eh);
+            try
+            {
+                if (File.Exists(expectedProxy)) File.Delete(expectedProxy);
+            }
+            catch (Exception ex)
+            {
+                DiagLog.Write("selftest(proxy-failure): failed to delete stale proxy: " + ex.Message);
+            }
+            report.Metrics["effective_proxy_height"] = eh;
+            report.Metrics["expected_proxy_path"] = expectedProxy;
+
+            long seqBeforeOpen = _source.FileLoadedSeq;
+            var swOpen = Stopwatch.StartNew();
+            await OpenFileAsync(videoPath);
+            bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000);
+            report.AddCheck("原片加载", loaded,
+                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_source.Duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
+            if (!loaded) throw new InvalidOperationException("原片加载超时");
+
+            await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 3000);
+
+            double p1 = player.Position;
+            bool playingBefore = await WaitUntilAsync(() => !player.IsPaused && player.Position > p1 + 0.2, 3000, 25);
+            double p2 = player.Position;
+            report.AddCheck("切换前原片正常播放", playingBefore,
+                $"{p1:0.00}s → {p2:0.00}s，pause={player.IsPaused}，label={_vm.PlayPauseLabel}");
+
+            // 注入必定失败的 ffmpeg（不存在的路径），经 ComboBox SelectionChanged 触发真实画质切换
+            _proxyService = new ProxyService(Path.Combine(Path.GetTempPath(), $"clipvault-missing-ffmpeg-{Guid.NewGuid():N}.exe"));
+            long seqBeforeSelect = _source.FileLoadedSeq;
+            double posBeforeSelect = player.Position;
+            var swFallback = Stopwatch.StartNew();
+            _ = SelectQualityInCombo($"{proxyHeight}p");
+
+            bool fellBack = await WaitUntilAsync(
+                () => _vm.SelectedQuality?.Key == "source"
+                      && _vm.ProxyStatusText.Contains("回退原片", StringComparison.Ordinal)
+                      && SelectedQualityComboKey() == "source",
+                20000, 30);
+            long fallbackMs = swFallback.ElapsedMilliseconds;
+            await Task.Delay(150); // 固定等待：回退后的状态栏文本落定再取样
+
+            bool statusProxyOk = _vm.ProxyStatusText == "代理生成失败，已回退原片";
+            bool statusTextOk = _vm.StatusText.StartsWith("代理生成失败：", StringComparison.Ordinal);
+            bool stillOriginal = !_source.IsCurrentProxy && _source.CurrentSourceLabel == "原片"
+                                 && _source.FileLoadedSeq == seqBeforeSelect
+                                 && PathEquals(_source.LastLoadedPath, Path.GetFullPath(videoPath));
+            bool proxyAbsent = !ProxyService.IsUsableFile(expectedProxy) && !File.Exists(expectedProxy);
+            report.Metrics["fallback_ms"] = fallbackMs;
+            report.Metrics["fallback_proxy_status"] = _vm.ProxyStatusText;
+            report.Metrics["fallback_status_text"] = _vm.StatusText;
+            report.Metrics["fallback_proxy_exists"] = File.Exists(expectedProxy);
+            report.AddCheck("代理生成失败自动回退原片", fellBack && statusProxyOk && statusTextOk && stillOriginal && proxyAbsent,
+                $"选择 {proxyHeight}p（经 ComboBox，ffmpeg 指向不存在的路径）→ {fallbackMs} ms 后回退；档位={_vm.SelectedQuality?.Label}，下拉选中={SelectedQualityComboKey()}，代理状态=\"{_vm.ProxyStatusText}\"，状态栏=\"{_vm.StatusText}\"，播放源={_source.CurrentSourceLabel}，播放源文件未变={_source.FileLoadedSeq == seqBeforeSelect}，代理文件={(File.Exists(expectedProxy) ? "存在" : "未生成")}");
+
+            double r1 = player.Position;
+            bool stillPlaying = await WaitUntilAsync(() => !player.IsPaused && player.Position > r1 + 0.2, 3000, 25);
+            double r2 = player.Position;
+            string hw = player.HwdecCurrent;
+            bool hwOk = hw.Length > 0 && hw != "no" && !hw.StartsWith("sw", StringComparison.OrdinalIgnoreCase);
+            report.Metrics["fallback_pos_before_s"] = Math.Round(posBeforeSelect, 3);
+            report.Metrics["fallback_pos_after_s"] = Math.Round(player.Position, 3);
+            report.Metrics["fallback_hwdec_current"] = hw;
+            report.AddCheck("回退后原片继续播放且保持硬解", stillPlaying && hwOk && player.VideoWidth >= 3840 && player.VideoHeight >= 2160,
+                $"位置 {r1:0.00}s → {r2:0.00}s，pause={player.IsPaused}，渲染 {player.VideoWidth}×{player.VideoHeight}，hwdec-current={hw}，label={_vm.PlayPauseLabel}");
         }
-        catch
+        catch (Exception ex)
         {
-            return false;
+            report.Errors.Add(ex.ToString());
+            report.AddCheck("回退自测流程未中断", false, ex.Message);
+            DiagLog.Write("selftest(proxy-failure) exception: " + ex);
         }
+        finally
+        {
+            total.Stop();
+            report.TotalMs = total.ElapsedMilliseconds;
+            AddMpvErrorCheck(report);
+            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
+            WriteSelfTestReport(report, reportPath);
+            exitCode = report.Passed ? 0 : 1;
+        }
+
+        ShutdownSelfTest(exitCode == 0);
     }
 
-    private async Task<bool> WaitSeekSettledAsync(double target, double tolerance, int timeoutMs)
+    private async Task RunEofSelfTestAsync(string videoPath, string reportPath)
     {
-        var sw = Stopwatch.StartNew();
-        int stable = 0;
-        while (sw.ElapsedMilliseconds < timeoutMs)
-        {
-            if (_player != null && Math.Abs(_player.Position - target) <= tolerance)
-            {
-                if (++stable >= 3) return true;
-            }
-            else
-            {
-                stable = 0;
-            }
-            await Task.Delay(40); // 固定等待：状态轮询间隔
-        }
-        return false;
-    }
+        videoPath = Path.GetFullPath(videoPath);
+        var report = NewSelfTestReport(videoPath, "eof");
+        var total = Stopwatch.StartNew();
+        int exitCode = 1;
 
-    private async Task<bool> WaitForFileLoadedAsync(long seqBefore, int timeoutMs, string? requirePath = null)
-    {
-        return await WaitUntilAsync(
-            () => _source.FileLoadedSeq > seqBefore && (requirePath == null || PathEquals(_source.LastLoadedPath, requirePath)),
-            timeoutMs,
-            30);
+        try
+        {
+            ShowPlayerView();
+            bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
+            if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
+            report.AddCheck("libmpv 初始化", ready,
+                ready ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}" : "初始化失败");
+            if (!ready) throw new InvalidOperationException("libmpv 初始化失败");
+            var player = _player!;
+
+            long seqBeforeOpen = _source.FileLoadedSeq;
+            var swOpen = Stopwatch.StartNew();
+            await OpenFileAsync(videoPath);
+            bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000, videoPath);
+            if (loaded)
+                await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 4000);
+            report.AddCheck("原片加载", loaded,
+                $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {_source.Duration:0.000}s；{MediaProbe.BuildSummary(_mediaInfo)}");
+            if (!loaded) throw new InvalidOperationException("原片加载超时");
+            double dur = _source.Duration;
+            if (dur <= 1.0) throw new InvalidOperationException($"视频过短（{dur:0.000}s），无法测试片尾重播");
+
+            // ---------- 1. 播放到自然片尾：明确结束态（重播按钮 + 已播放完毕徽标 + 进度停在总时长） ----------
+            player.SetPaused(false);
+            ApplyPlaybackUi(false, false);
+            double seekAt = Math.Max(0, dur - 0.65);
+            var swEof = Stopwatch.StartNew();
+            player.SeekExact(seekAt);
+            bool endedUiOk = await WaitUntilAsync(
+                () => player.EofReached && player.IsPaused && _vm.IsEnded
+                      && _vm.PlayPauseLabel == "重播"
+                      && Math.Abs(_vm.PositionSeconds - dur) <= 0.03
+                      && _vm.PlaybackBadge.Contains("已播放完毕"),
+                6000, 25);
+            long eofMs = swEof.ElapsedMilliseconds;
+            string labelAtEof = _vm.PlayPauseLabel;
+            string badgeAtEof = _vm.PlaybackBadge;
+            double posAtEof = _vm.PositionSeconds;
+            report.Metrics["eof_reached_ms"] = eofMs;
+            report.Metrics["eof_label"] = labelAtEof;
+            report.Metrics["eof_badge"] = badgeAtEof;
+            report.Metrics["eof_display_position_s"] = Math.Round(posAtEof, 3);
+            report.AddCheck("播放到片尾：停在末帧并显示「重播 / 已播放完毕」", endedUiOk,
+                $"seek {seekAt:0.000}s 后 {eofMs} ms 到片尾；eof={player.EofReached}，mpv pause={player.IsPaused}，vm.IsEnded={_vm.IsEnded}，按钮={labelAtEof}，进度={posAtEof:0.000}/{dur:0.000}s，徽标=「{badgeAtEof}」");
+
+            // ---------- 2. 片尾按空格：从头重播并推进 ----------
+            RaiseWindowKey(VirtualKey.Space);
+            bool replaySpaceOk = await WaitUntilAsync(
+                () => !player.IsPaused && !player.EofReached && !_vm.IsEnded
+                      && _vm.PlayPauseLabel == "暂停"
+                      && player.Position > 0.02 && player.Position < Math.Max(1.5, dur * 0.35),
+                5000, 25);
+            double p1 = player.Position;
+            bool advancing = await WaitUntilAsync(() => player.Position > p1 + 0.12, 3000, 25);
+            double p2 = player.Position;
+            report.Metrics["eof_replay_space_position_s"] = Math.Round(p2, 3);
+            report.AddCheck("片尾按空格重播：回到开头并恢复播放", replaySpaceOk && advancing,
+                $"按空格后 pause={player.IsPaused}，eof={player.EofReached}，IsEnded={_vm.IsEnded}，按钮={_vm.PlayPauseLabel}，位置 {p1:0.000}s → {p2:0.000}s（推进={advancing}）");
+
+            // ---------- 3. 再由自然片尾点击播放按钮（TogglePlayPause）：从头重播 ----------
+            player.SetPaused(false);
+            ApplyPlaybackUi(false, false);
+            player.SeekExact(Math.Max(0, dur - 0.45));
+            bool endedAgain = await WaitUntilAsync(
+                () => player.EofReached && player.IsPaused && _vm.IsEnded && _vm.PlayPauseLabel == "重播",
+                6000, 25);
+            string labelAgain = _vm.PlayPauseLabel;
+            TogglePlayPause();
+            bool replayClickOk = await WaitUntilAsync(
+                () => !player.IsPaused && !player.EofReached && !_vm.IsEnded
+                      && _vm.PlayPauseLabel == "暂停"
+                      && player.Position >= 0 && player.Position < Math.Max(1.5, dur * 0.35),
+                5000, 25);
+            double c1 = player.Position;
+            bool clickAdvancing = await WaitUntilAsync(() => player.Position > c1 + 0.08, 3000, 25);
+            double c2 = player.Position;
+            report.Metrics["eof_replay_click_position_s"] = Math.Round(c2, 3);
+            report.AddCheck("片尾点击播放按钮重播：回到开头并恢复播放", endedAgain && replayClickOk && clickAdvancing && c2 > c1 + 0.08,
+                $"二次到片尾={endedAgain}（按钮={labelAgain}），点击后 pause={player.IsPaused}，eof={player.EofReached}，IsEnded={_vm.IsEnded}，按钮={_vm.PlayPauseLabel}，位置 {c1:0.000}s → {c2:0.000}s，耗时 {swEof.ElapsedMilliseconds} ms");
+        }
+        catch (Exception ex)
+        {
+            report.Errors.Add(ex.ToString());
+            report.AddCheck("自测流程未中断", false, ex.Message);
+            DiagLog.Write("selftest(eof) exception: " + ex);
+        }
+        finally
+        {
+            total.Stop();
+            report.TotalMs = total.ElapsedMilliseconds;
+            AddMpvErrorCheck(report);
+            report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
+            WriteSelfTestReport(report, reportPath);
+            exitCode = report.Passed ? 0 : 1;
+        }
+
+        ShutdownSelfTest(exitCode == 0);
     }
 }

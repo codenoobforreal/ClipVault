@@ -9,7 +9,7 @@ using Microsoft.UI.Xaml;
 
 namespace ClipVault.Win;
 
-public sealed partial class MainWindow
+public sealed partial class Phase1ValidationWindow
 {
     private static readonly string[] CoreTestActors = ["演员甲"];
     private static readonly string[] CoreTestDirectors = ["导演乙"];
@@ -220,6 +220,9 @@ public sealed partial class MainWindow
         // 固定等待：等暂停帧上屏后再截图
         await Task.Delay(200);
         RepositionChild();
+        Win32.MakeTopMost(_mainHwnd);
+        // 固定等待：确保验证窗口位于最前再打开弹层取证
+        await Task.Delay(120);
 
         uint pid = (uint)Environment.ProcessId;
         Win32.GetWindowRect(_mainHwnd, out var mainRect);

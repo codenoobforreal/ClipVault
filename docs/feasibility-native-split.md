@@ -57,11 +57,15 @@
 
 ### 2.2 会报废的资产（若换 UI 框架）
 
+> 状态：2026-12-18 Phase 2 已落地（见 §11.2）——Avalonia 工程与 `HeadlessTests` 已删除，窗口壳自测已在 WinUI 壳重建。
+
 - `tests/ClipVault.HeadlessTests`：内存加载真实 XAML，绑定/播控派生状态/快捷键测试。换 UI 框架即报废，需在新框架上重建等效测试。
 - `Views/MainWindow.SelfTest.*`（5 个分部文件）：窗口壳端到端自测，绑定在 Avalonia 事件与控件上。
 - `Theme/Tokens.axaml`、三个对话框 + LibraryView 的 XAML：需翻译成目标框架的 XAML/代码。
 
 ### 2.3 基础设施影响（若换 UI 框架）
+
+> 状态：2026-12-18 Phase 2 已落地（见 §11.2）——`gate.cs`/`pack.cs`/`pack-zip.cs`/`control_clipvault.cs` 与各路径辅助脚本已切到 WinUI 产物；mac 侧条目仍待 Phase 3。
 
 | 资产 | 影响 |
 |---|---|
@@ -284,7 +288,7 @@ clipvault/
 | 10k 整库滚动（1202 步） | 平均 **3.8 ms/步**，峰值 30.4 ms/步（≈60fps 预算 16.7ms 内多数步骤达标） | 持续掉帧才触发 | 未触发 |
 | 虚拟化 | 滚完整库仅实现 **10 个 ListBoxItem** / 10000 条 | — | 生效 |
 | 10k 查询面（M5 压测） | 搜索 20 ms、分页 64 ms、状态刷新 207 ms、导出 141 ms、重建导入 2.35 s | — | 全部富余 |
-| **真实发现**：10k 重复入批去重 | **46.2 s**（阈值 20 s，FAIL） | 首次写入同量仅 10.7 s | `IngestBatch` 去重路径扩展性差，1.0 前值得优化（纯 DB 侧，与 UI 无关） |
+| **真实发现**：10k 重复入批去重 | 原 **46.2 s**（阈值 20 s，FAIL）→ 修复后 **1.1 s**（见 §11.2 修复记录） | 首次写入同量 10.7 s → 1.8 s | 根因：`file_path` 缺索引 + 去重 OR 查询退化为全表扫描；修复后 10k M5 11/11 PASS |
 
 证据：`.artifacts/verify-clipvault/bench/bench-dist-20261218-112342.json`、`.artifacts/verify-clipvault/spike-e-10k/report.json`；滚动场景插桩在工作树 `spike-winui3` 的 `MainWindow.SelfTest.Scroll.cs`（`--selftest-scrollperf`）。
 
@@ -400,7 +404,7 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 
 ## 11. WinUI 3 迁移方案（已定案，2026-12-18）
 
-> 状态：**方案已定案；Phase 0 已完成（2026-12-18），Phase 1 待启动**。
+> 状态：**方案已定案；Phase 0、Phase 1、Phase 2 均已完成（2026-12-18）；Windows 壳已是 WinUI 3，Avalonia 壳与 HeadlessTests 已删除**。
 
 ### 11.1 技术决策（锁死）
 
@@ -424,16 +428,41 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 - 新建 `ClipVault.Core.csproj`，核心 7 模块 + ViewModels + `AppPaths/AppServices/DiagLog` 平移；Avalonia 壳只留视图层并引用 Core。
 - 出口：`dotnet test` + `gate --fast` 零行为变化。
 - 完成证据（工作树 `winui3-phase0-core`）：`ClipVault.Tests` 101 通过 / 0 跳过（原默认跳过的 `BulkImportAndBackupPasses` 已改为常驻回归，千条压测 11/11 PASS 约 3s），`HeadlessTests` 8 通过；`gate --fast` PASS；`gate --full` 15/15 PASS（含裁剪分析、3 个端到端冒烟、依赖审计、性能阈值）；`pack.cs` 绿色目录 294.7 MB 校验通过（锁文件按工程拆分，裁剪分析改用 `RestoreRecursive=false` 独立锁副本后 `--no-restore` 构建）。
-- 遗留：10k 重复入库去重 46.2s 属纯 DB 侧 bug，未在 Phase 0 一并修，留待后续处理。
+- 遗留：10k 重复入库去重 46.2s 属纯 DB 侧 bug，未在 Phase 0 一并修（已于 2026-12-18 修复，见 §11.2 重复入库去重性能修复）。
 
 **Phase 1：WinUI 3 壳逐块对齐（已启动；Avalonia 版留在旁边作行为参照 oracle）**
 - 顺序：应用外壳/路径配置 → 媒体库页（列表+筛选+侧栏编辑+独立窗口对话框）→ 播放器页（mpv host + 自绘时间轴 + 播控快捷键）→ 剪辑台（时间轴缩略图、代理切档、裁剪合并视图）→ 备份/导入。
-- 出口：M0、M1–M4 场景在 WinUI 壳上的自测全通过；`--full` 在 WinUI 产物上全绿；应用目录 ≤ ~70MB（slim+AOT）。
+- 出口：M0、M1–M4 场景在 WinUI 壳上的自测全通过；`--full` 在 WinUI 产物上全绿；应用目录 ≤ ~70MB（slim+AOT）。（2026-12-18 已全部达成，见下「Phase 1 出口核验」。）
 - 进展（2026-12-18）：`src/ClipVault.Win` 工程骨架已建（slim WinUI 3 + Core 引用 + mpv 子 HWND 壳）；§11.3 六项小验证已完成（5 项通过 + 混合 DPI 受单屏环境限制），详见 §11.3 执行结果。
+- **第 1 块（应用外壳/路径配置）已完成**：`Theme/Tokens.xaml` 调色板（与 Avalonia 版对齐，十六进制色值仅存于 token 文件）；主窗口工具栏（打开视频 / 媒体库 / 剪辑 / 画质档位 / 通知）、播放器与媒体库视图切换、状态栏、`MainViewModel` 状态同步、`AppServices/AppConfig` 路径配置接入、拖放打开、Ctrl+O/Ctrl+L/Ctrl+S 与播放器 Space/←/→ 快捷键；小验证壳拆成独立 `Phase1ValidationWindow`（生产壳不再带探针控件，回归 18/18 PASS）。冒烟：带测试片上启动生产壳，日志确认 `win mpv initialized`、`shell open ingest created`、`win shell ready`。
+- **第 2 块（媒体库页）已完成**：`Views/LibraryView`（ItemsRepeater + StackLayout 列表、点击选中高亮、加载更多分页；关键词 + 展开式多条件筛选；侧栏元数据编辑与技术参数详情；活动进度条状态栏）；`ILibraryWorkspaceUi` 适配器接 WinUI picker（`FileOpenPicker`/`FileSavePicker`/`FolderPicker` + `InitializeWithWindow`）；`ManualEntryDialog` / `ConfirmDialog` 走独立顶层 `Window`（不经根窗口弹层，避开子 HWND airspace）；工具栏「导入备份 ▾」MenuFlyout 显式 `ShouldConstrainToRootBounds=false`；筛选/编辑文本框双向同步走 TextChanged + VM 通知（避免 x:Bind TwoWay 写回光标跳动）；系统播放器打开复用 Core `SystemPlayer.Open`（防复发规则 9）。冒烟：带测试片启动自动入库 → Ctrl+L 切媒体库，截图确认计数「匹配 1 · 在线 1」、列表选中高亮、详情编辑区与技术参数齐全；空库空态提示正常。`gate --fast` 7/7 PASS、`check-repeated-mistakes` PASS。
+- **第 3 块（播放器页）已完成**：新建 `Controls/TimelineCanvas`（Win2D CanvasControl 自绘播放时间轴：轨道/进度/关键帧刻度/滑块/悬停态，单击=精确 seek 并播放、拖拽=70ms 节流关键帧预览 seek、松手=精确 seek；色值取 `Theme/Tokens.xaml`），替换 `TimelineHost` 占位；`PlaybackSourceMachine` 接入（`PlaybackSourceHost` 适配器：画质档位切换、代理按需生成/进度/失败回退原片、换源恢复位置/暂停/片尾、`SetSelectedQualitySilently`、代理加载失败回退原片）；`OpenFileAsync` 对齐 Avalonia（`BeginOpen` 序号防竞态、`SetOpenedMedia`、`LoadOriginal`、后台 `KeyframeService.GetKeyframesAsync` 回填）；`FileLoadFailed` 接状态机与系统播放器兜底；播控/进度全部改读 `_source.Duration`；画质下拉展开时播控快捷键让位。**修复子窗口定位 bug**：`RepositionChild` 底部预留漏算状态栏高度，mpv 子 HWND 向下盖住时间轴上半区（且点时间轴会点到视频子窗口），补齐 `StatusBarHost.ActualHeight` 后对齐。冒烟：① 播放中 00:09.53/00:12.00，时间轴显示进度、关键帧刻度与滑块；② 点击时间轴中段 seek 到 00:07.10 并继续播放；③ 空格暂停（按钮变「播放」）；④ 隔离根 `defaultQuality=720p` 启动自动生成代理（日志 `proxy ready ... (720p, 1915 ms)`），界面显示「代理 720p」「720p 代理已就绪」、徽标切为「720p 代理 · 1280×720 · H.264 · D3D11VA 硬解 · 已播放完毕」、按钮「重播」。证据：`.artifacts/player-smoke-root/`、`.artifacts/proxy-smoke-root/`。`gate --fast` 7/7 PASS、`check-repeated-mistakes` PASS。
+- **第 4 块（剪辑台与备份/导入、窗口壳自测移植）已完成**：
+  - 剪辑台：`MainWindow.xaml` 视频行拆为「视频列 + 右侧 `EditPanel`（360 宽）」列布局，mpv 子 HWND 宽度随面板显示/隐藏收窄；新增 `MainWindow.Edit.cs`（`EditWorkspace` / `EditWorkspaceUi` 适配器、裁剪点输入与吸附按钮、片段列表/移除/清空、导出/取消/进度、系统播放器打开原片、`EnterEditModeAsync`/`ExitEditMode`、`OpenEntryInEditorAsync`、`--start-edit`、Ctrl+E / Ctrl+Shift+E、`IDisposable` 释放缩略图取消源）；`TimelineCanvas` 扩展缩略图条（Win2D `CanvasBitmap.LoadAsync(..., 96f)`、`ClearStrip`、`HasThumbnailStrip`/像素尺寸）与 `Segments` 区间叠加，编辑态高度 68 / 播放态 40；`Theme/Tokens.xaml` 补 `Timeline.Playhead`/`Timeline.StripKeyframe`/`Timeline.SegmentFill`；媒体库条目「剪辑」入口接 `OpenEntryInEditorAsync`，打开新文件或切媒体库时自动退出剪辑台。
+  - 备份/导入：沿用第 2 块 `LibraryView` 的导出/合并导入/清空重建入口与 WinUI picker/ConfirmDialog；本次由 `--selftest-m3` 在 WinUI 壳跑通 `BackupVerification` 11 项（含界面导出、合并导入缺失重绑定、清空重建取消/确认）。
+  - 窗口壳自测移植：WinUI 壳支持与 Avalonia 版相同的 `--selftest*` 参数与报告格式（`SelfTest/MainWindow.SelfTest.cs` 分派与公共辅助、`.Player.cs`（M0/代理失败/片尾）、`.Library.cs`（M1）、`.M4.cs`），并加 `ConfirmDialog.OpenedHook`、`PlayerFilePickerOverride`、`EditExportPathOverride`、`SystemOpenLauncherOverride`、`LastSystemPlayerProcess`、`HandleDroppedPathsAsync` 自测接缝。WinUI 无法进程内构造 `KeyRoutedEventArgs`/`DragEventArgs`：快捷键调用与 `KeyboardAccelerator` 回调相同的处理器（快捷键绑定本身已由 §11.3 v2 真实 SendInput 覆盖），拖放校验 `AllowDrop` + 同一落点处理器。结果（报告写入 `.artifacts/st-all/<场景>/report.json`）：**M0 20/20、eof 6/6、proxy-failure 6/6、library(M1) 23/23、m2 22/22、m3 11/11、m4 18/18（另连跑 3 次）、m5 11/11、media 3/3 全部 PASS**，检查项数与 `control_clipvault.cs` 的 `ExpectedChecks` 一致，进程退出码均为 0。
+  - **修复自测退出卡死（用户反馈界面“未响应”）**：M4 在终止外部系统播放器进程后关闭窗口，UI 线程同步 `MpvPlayer.Dispose()` 内 `mpv_terminate_destroy` 可能长期不返回；`OnClosed` 改为后台线程执行销毁并限时等待（1500ms；正常约 40ms，超时记 `mpv dispose timed out` 后继续关闭，由进程退出回收），`ShutdownSelfTest` 改走 `Close()` 正常关闭路径（不用 `Application.Exit()`）。修复后全部场景均正常退出，`gate --fast` 7/7 PASS、`check-repeated-mistakes` PASS。
+  - 人工待确认项（沿用 §11.3）：真实 Explorer 拖放、输入法组合过程、picker 对话框交互、混合 DPI 多屏。
+- **Phase 1 出口核验（2026-12-18，完成）**：
+  - AOT 发布接入：`ClipVault.Win.csproj` 增加 `<PublishAot>true</PublishAot>`（放工程属性而非命令行 `-p:`，不再向 `ClipVault.Core` 传播，`Core/packages.lock.json` 无变化）；Win 工程自身锁文件新增 `Microsoft.DotNet.ILCompiler` 11.0.1、`Microsoft.NET.ILLink.Tasks` 11.0.1、`runtime.win-x64.Microsoft.DotNet.ILCompiler` 11.0.1（预期项）；`TimelineCanvas` 补 `partial`（CsWinRT1028）。
+  - **AOT 兼容修复**：NativeAOT 下媒体库筛选 ComboBox 的 `ItemsSource="{x:Bind Vm.*Options}"` 赋 `IReadOnlyList<FilterOption>` 抛 0x80070057 并导致 0xC000027B（Microsoft.UI.Xaml.dll）崩溃；改为构造时用代码填充 `ComboBoxItem`（`Tag=FilterOption`）并做 `SelectedIndex` / `SelectionChanged` 双向同步（与画质下拉同模式，AOT 已验证）。其余 XAML `x:Bind` 仅保留 DataTemplate 内直接属性绑定（AOT 验证可用）。
+  - 产物体积（`.artifacts/phase1-aot-final/`，`dotnet publish -c Release`）：发布目录 119.1 MB（含 pdb 47.3 MB），去 pdb 71.8 MB；按发布口径剔除 pdb 与非 zh-CN/en-us 语言 MUI 后，绿色目录 `.artifacts/winui-dist-final/ClipVault/` 应用本体 **68.5 MB**（71 个文件，满足 ≤ ~70MB），exe 10.2 MB；含 runtime 资产（FFmpeg + libmpv 249.7 MB）整目录 318.2 MB。
+  - 产物级验证（在 AOT 绿色目录 `winui-dist-final` 上执行，退出码均为 0）：9 个 `--selftest*` 场景全 PASS——M0 20/20、eof 6/6、proxy-failure 6/6、library(M1) 23/23、m2 22/22、m3 11/11、m4 18/18、m5 11/11、media 3/3（与 `control_clipvault.cs` 的 `ExpectedChecks` 一致），证据 `.artifacts/st-aot-final/<场景>/report.json`；`--phase1-validate` 18/18 PASS（`.artifacts/phase1-run-final-aot/phase1-validation.json`，覆盖 AOT 下 mpv/Win2D/时间轴自绘/核心依赖验证）。
+  - 仓库门禁：`dotnet run scripts/gate.cs -- --full` 16/16 PASS（wall=122.2s；规则/格式/严格构建/裁剪分析/单元测试/Headless/3 个端到端冒烟 default·eof·proxy-failure/依赖审计/锁文件/性能阈值）；`check-repeated-mistakes` PASS。
+  - 说明：`pack.cs` / `gate.cs` / `control_clipvault.cs` 仍指向 Avalonia 目标；本次 WinUI 绿色目录按发布口径手工组装，把门禁与打包切到 WinUI 产物列入 Phase 2。
 
-**Phase 2：清理**
-- 删除 Avalonia 包、旧 Views/Controls、HeadlessTests；`AGENTS.md` 与文档改为 WinUI 定位；更新门禁与打包脚本。
-- 本报告中 §2.2（报废资产）与 §2.3（基础设施影响）随之落地。
+**Phase 2：清理（已完成，2026-12-18）**
+- 删除 `src/ClipVault/`（Avalonia 壳：Views/Controls/Theme/App/packages.lock 等 30 个受控文件）与 `tests/ClipVault.HeadlessTests/`（4 个测试/配置源码 + 锁文件与 xunit 配置）；`ClipVault.slnx` 只保留 `ClipVault.Core`、`ClipVault.Win`、`ClipVault.Tests`。HeadlessTests 全部是 Avalonia XAML 窗口测试，纯 ViewModel 单测（`MainViewModelTests` 等）已在 `ClipVault.Tests`，无需迁移。
+- `scripts/gate.cs`：工作区改三工程；格式步骤三份（WinUI 壳/核心层/单元测试）；裁剪分析改为对 `ClipVault.Win` 用隔离锁副本 `EnableTrimAnalyzer=true` 构建；依赖审计与锁文件改 Win 工程；移除 Headless 步骤。`gate --fast` 5/5 PASS；`gate --full` 13/13 PASS（wall=132.9s，含 default/eof/proxy-failure 真实 WinUI 壳冒烟：default 20/20、eof 6/6、proxy-failure 6/6；单元测试 101 通过 / 0 跳过；性能阈值 ready=384 ms / ws=155.6 MiB / priv=106.2 MiB）。
+- `scripts/pack.cs`：改为 `dotnet publish` WinUI 工程（csproj 已带 `PublishAot`），发布后按口径组装绿色目录——剔除 pdb、语言目录只留 zh-CN/en-us、非语言资产目录（如 `Microsoft.UI.Xaml`）保留；产物校验必需文件（含 `ClipVault.pri`、WindowsAppSDK/Win2D 运行时 DLL）并显式拒绝 pdb 与 onnxruntime/DirectML。实测 `pack` → `dist/ClipVault/`：**318.2 MB（应用本体 68.5 MB / 70 文件 + runtime 249.7 MB）**；`VERSIONS.txt` 记录 `app_publish: self-contained nativeaot windowsappsdk-self-contained`。`pack-zip.cs`、`worktree-add.cs`/`link-assets.cs`/`make-testdata.cs`/`fetch-runtime.cs` 与 `control_clipvault.cs`（dev exe 路径改为 `src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe`，源码新鲜度扫描 Win+Core）均切到 WinUI 路径。
+- 产物验证：`control_clipvault doctor --target dev` 11/11 PASS、`--target dist` 12/12 PASS；打包产物 `dist/ClipVault` 上 9 个 `--selftest*` 场景全 PASS——M0 20/20、eof 6/6、proxy-failure 6/6、library(M1) 23/23、m2 22/22、m3 11/11、m4 18/18、m5 11/11、media 3/3（退出码 0；证据 `.artifacts/verify-clipvault/phase2-pack-<场景>/report.json`）。
+- 规则与文档：`check-repeated-mistakes.cs` 主工程指向 `ClipVault.Win`（规则 3/6/7/9/11/12/25、路径常量与扫描根同步；规则 12 按 WinUI 主 TFM 允许其余工程使用基础 TFM）；`AGENTS.md`、`README.md`、`docs/project-summary.md`、`verify-clipvault/SKILL.md` 与 features 文档改为 WinUI 3 定位（历史里程碑报告保留原样）。
+- 本报告 §2.2（报废资产）与 §2.3（基础设施影响）已全部落地。
+
+**重复入库去重性能修复（2026-12-18，已完成）**
+- 根因：`entries.file_path` 没有索引，且 `UpsertEntry` 用 `WHERE file_path = $path OR ($fp <> '' AND fingerprint = $fp)` 的 OR 查询让 SQLite 无法走索引，每条入库都全表扫描；首次写入随表增长与重复入库随库规模都呈 O(n²) 退化（Spike E：10k 首次 10.7s、重复 46.2s 超 20s 阈值）。
+- 修复：`LibraryStore.Initialize` 增加 `CREATE INDEX IF NOT EXISTS idx_entries_file_path ON entries(file_path)`（旧库启动时自动补齐，`SchemaVersion` 不变）；去重查询拆成两次索引查询（先按路径、无命中且指纹非空再按指纹，均 `ORDER BY id ASC LIMIT 1`），保持「路径优先、最小 id 优先」原语义；M5 分页检查偏移改为按 `syntheticCount` 推导（默认 1000 仍为 0/800/1000），使 `--selftest-m5-count 10000` 可整跑。
+- 验证：`ClipVault.Tests` 102 通过 / 0 跳过（新增批内去重语义回归与旧库升级补齐索引断言）；`--scenario m5 --benchmark-count 10000` **11/11 PASS**：首次入库 `batch_ingest_ms=1771`（原 10673）、重复入库 `batch_repeat_ingest_ms=1104`（原 46235，约 42×）、分页 `pagination_query_ms=79`；证据 `.artifacts/verify-clipvault/fix-10k-m5/report.json`、`.artifacts/fix-10k-m5.log`。
 
 **Phase 3：mac 原生化**——不变，仍前置 mac 硬件，Windows 1.0 之后。
 
@@ -469,13 +498,20 @@ Release 构建 `--selftest-scrollperf`（10k）7/7 PASS：滚动平均 3.6 ms/�
 - 不用完整 `Microsoft.WindowsAppSDK` 元包发布；不用 experimental TableView；不把 `ContentDialog` 当视频上的弹层。
 - 不赌微软短期缩小 WinAppSDK 体积、修复 airspace、或一方 TableView 转正（按"不会发生"做计划，发生了算送分）。
 - Phase 1 期间不给 Avalonia 版再加新功能（避免沉没成本继续累积）。
-- 顺带（与 UI 无关、两版都受益）：**10k 重复入库去重 46.2s 超阈值**是真 bug（纯 DB 侧），Phase 0 未一并修，留待后续单独处理。
+- 顺带（与 UI 无关、两版都受益）：**10k 重复入库去重 46.2s 超阈值**是真 bug（纯 DB 侧），Phase 0 未一并修；已于 2026-12-18 修复（见 §11.2 重复入库去重性能修复）。
 
 ### 11.5 当前进度与下一步
 
 - Phase 0：已完成（见 §11.2）。
 - Phase 1 首步：`src/ClipVault.Win` 骨架 + §11.3 六项小验证已完成（见 §11.3 执行结果）。
-- 下一步：按 §11.2 顺序逐块迁移——应用外壳/路径配置 → 媒体库页 → 播放器页（含自绘 Win2D 时间轴）→ 剪辑台 → 备份/导入，并把窗口壳自测场景移植到 WinUI 壳。
+- 已完成第 1 块：应用外壳/路径配置（见 §11.2 进展）。
+- 已完成第 2 块：媒体库页（列表/分页/筛选/侧栏编辑/独立顶层对话框/备份导入入口，见 §11.2 进展）。
+- 已完成第 3 块：播放器页（Win2D 时间轴、mpv 子窗口定位修正、播放源状态机/代理切档、关键帧回填、播控快捷键，见 §11.2 进展）。
+- 已完成第 4 块：剪辑台（面板/缩略图条/片段叠加/无损裁剪与合并/导出取消/系统播放器）、备份/导入验证与窗口壳自测全场景移植（M0、M1–M4、eof、proxy-failure、m2/m3/m5/media 全 PASS；修复自测关闭卡死，见 §11.2 进展）。
+- Phase 1 出口核验已完成：AOT 发布接通（csproj `PublishAot`，Core 锁文件不再污染）、修复 AOT 下媒体库筛选下拉 `ItemsSource` 绑定崩溃、最终 AOT 绿色目录应用本体 68.5 MB（≤ ~70MB）、9 个自测全 PASS、`--phase1-validate` 18/18 PASS、`gate --full` 16/16 PASS（见 §11.2）。
+- Phase 2 清理已完成（2026-12-18）：Avalonia 工程与 HeadlessTests 已删除，`ClipVault.slnx` 只留 Core/Win/Tests；`gate.cs`/`pack.cs`/`pack-zip.cs`/`control_clipvault.cs` 全部切到 WinUI 产物（`pack` 自带 pdb 与语言资源裁剪、onnxruntime/DirectML 防回归）；`AGENTS.md`/`README.md`/`docs/project-summary.md`/SKILL 与 features 文档改为 WinUI 3 定位。`gate --fast` 5/5 PASS、`gate --full` 13/13 PASS、`pack` 绿色目录 318.2 MB（应用本体 68.5 MB / 70 文件）、dist `doctor` 12/12 PASS、dist 上 9 个 `--selftest*` 场景全 PASS（见 §11.2）。
+- 重复入库去重性能修复已完成（2026-12-18，见 §11.2）：`idx_entries_file_path` 索引 + 去重查询拆两次索引查询，10k 重复入库 46.2s → 1.1s（首次 10.7s → 1.8s），`--scenario m5 --benchmark-count 10000` 11/11 PASS。
+- 下一步：Windows 1.0 收尾（遗留项见 §7.2 F/G/H）；Phase 3（mac 原生化）仍前置 mac 硬件，Windows 1.0 之后。
 
 ---
 

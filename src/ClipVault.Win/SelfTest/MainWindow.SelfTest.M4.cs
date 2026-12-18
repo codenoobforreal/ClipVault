@@ -1,16 +1,12 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using ClipVault.Editing;
 using ClipVault.Media;
 using ClipVault.Verification;
+using ClipVault.ViewModels;
+using Microsoft.UI.Xaml;
 
-namespace ClipVault.Views;
+namespace ClipVault.Win;
 
 /// <summary>
 /// M4 自测：剪辑台进入/退出、关键帧列表与播放头吸附、缩略图条预抽缓存、
@@ -18,15 +14,13 @@ namespace ClipVault.Views;
 /// 单段无损裁剪、参数一致多段无损合并、参数不一致拒绝合并并反馈差异、导出取消与清理、
 /// 真实外部播放器进程与播放失败系统播放器兜底。
 /// </summary>
-public partial class MainWindow
+public sealed partial class MainWindow
 {
     private async Task RunM4SelfTestAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
-        var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
-        report.Metrics["selftest_mode"] = "m4";
+        var report = NewSelfTestReport(videoPath, "m4");
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         int exitCode = 1;
 
         string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m4-{Guid.NewGuid():N}");
@@ -38,10 +32,12 @@ public partial class MainWindow
         {
             Directory.CreateDirectory(outDir);
             Directory.CreateDirectory(fixtureDir);
+            _ = fixtureDir;
             if (_tools.FfmpegPath.Length == 0 || _tools.FfprobePath.Length == 0)
                 throw new InvalidOperationException("未找到 ffmpeg/ffprobe，无法运行 M4 自测");
 
-            bool ready = await WaitUntilAsync(() => _player is { IsInitialized: true }, 8000);
+            ShowPlayerView();
+            bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
             if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
             report.AddCheck("libmpv 初始化", ready, ready
                 ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}"
@@ -69,25 +65,24 @@ public partial class MainWindow
 
             // ---------- 1. 进入剪辑台 ----------
             bool entered = await EnterEditModeAsync();
-            bool panelOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.IsVisible && Timeline.Height == 68
+            bool panelOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
                            && _vm.EditButtonLabel == "退出剪辑";
             var kfs = _vm.Keyframes;
             bool kfOk = kfs.Count >= 6 && kfs[0] <= 0.01 && kfs.Any(k => Math.Abs(k - 2.0) < 0.01)
                         && kfs.Any(k => Math.Abs(k - 10.0) < 0.01);
             double startVal = 0, endVal = 0;
-            bool startParsed = TryParseSeconds(_vm.EditStartText, out startVal);
-            bool endParsed = TryParseSeconds(_vm.EditEndText, out endVal);
+            bool startParsed = EditWorkspace.TryParseSeconds(_vm.EditStartText, out startVal);
+            bool endParsed = EditWorkspace.TryParseSeconds(_vm.EditEndText, out endVal);
             bool defaultsOk = startParsed && endParsed
                               && Math.Abs(startVal - (kfs.Count > 0 ? kfs[0] : 0)) < 0.002
                               && Math.Abs(endVal - sourceDuration) < 0.002
                               && _vm.Segments.Count == 0 && Timeline.Segments != null && Timeline.Segments!.Count == 0;
             report.AddCheck("进入剪辑台：面板/关键帧列表/默认裁剪点", panelOk && kfOk && defaultsOk,
-                $"进入={entered}，EditPanel.Visible={EditPanel.IsVisible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；起点={_vm.EditStartText}，终点={_vm.EditEndText}，时长={sourceDuration:0.000}s；{_vm.EditSourceText}");
+                $"进入={entered}，EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；起点={_vm.EditStartText}，终点={_vm.EditEndText}，时长={sourceDuration:0.000}s；{_vm.EditSourceText}");
 
             // ---------- 2. 缩略图条预抽与缓存 ----------
-            bool thumbLoaded = await WaitUntilAsync(() => Timeline.ThumbnailStrip != null, 15000, 50);
+            bool thumbLoaded = await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);
             string stripPath = ThumbnailService.StripPath(_source.Fingerprint);
-            var bmp = Timeline.ThumbnailStrip;
             bool stripFileOk = ThumbnailService.IsUsableFile(stripPath)
                                && Path.GetFileName(stripPath) == $"{_source.Fingerprint}{ThumbnailService.Suffix}";
             DateTime mtime1 = stripFileOk ? File.GetLastWriteTimeUtc(stripPath) : default;
@@ -98,14 +93,14 @@ public partial class MainWindow
                 cachedPath = await ThumbnailService.EnsureStripAsync(_tools.FfmpegPath, videoPath, _source.Fingerprint, _source.Duration);
                 mtime2 = File.GetLastWriteTimeUtc(stripPath);
             }
-            bool thumbOk = thumbLoaded && stripFileOk && bmp != null
-                           && bmp!.PixelSize.Width == ThumbnailService.StripFrames * ThumbnailService.FrameWidth
-                           && bmp.PixelSize.Height == ThumbnailService.FrameHeight
+            bool bmpOk = Timeline.StripPixelWidth == ThumbnailService.StripFrames * ThumbnailService.FrameWidth
+                         && Timeline.StripPixelHeight == ThumbnailService.FrameHeight;
+            bool thumbOk = thumbLoaded && stripFileOk && bmpOk
                            && cachedPath == stripPath && mtime2 == mtime1;
             report.Metrics["thumbnail_strip_path"] = stripPath;
             report.Metrics["thumbnail_strip_size"] = stripFileOk ? new FileInfo(stripPath).Length : 0;
             report.AddCheck("时间轴缩略图条：FFmpeg 预抽 10 帧并缓存复用", thumbOk,
-                $"加载={thumbLoaded}，Bitmap={(bmp == null ? "无" : $"{bmp.PixelSize.Width}×{bmp.PixelSize.Height}")}，文件={stripPath}（{(stripFileOk ? new FileInfo(stripPath).Length : 0)} bytes），缓存命中={cachedPath == stripPath && mtime2 == mtime1}，提示={_vm.EditKeyframeText}");
+                $"加载={thumbLoaded}，Bitmap={(bmpOk ? $"{Timeline.StripPixelWidth}×{Timeline.StripPixelHeight}" : "无")}，文件={stripPath}（{(stripFileOk ? new FileInfo(stripPath).Length : 0)} bytes），缓存命中={cachedPath == stripPath && mtime2 == mtime1}，提示={_vm.EditKeyframeText}");
 
             // ---------- 3. 裁剪点 = 播放头吸附 ----------
             player.SetPaused(true);
@@ -173,9 +168,9 @@ public partial class MainWindow
                           && _vm.SegmentCountText.Contains("片段 2 个") && _vm.SegmentCountText.Contains("8.00s")
                           && Timeline.Segments != null && Timeline.Segments!.Count == 2
                           && Math.Abs(Timeline.Segments![0].Start - 2) < 0.001 && Math.Abs(Timeline.Segments![1].End - 12) < 0.001
-                          && SegmentList.ItemCount == 2;
+                          && SegmentList.Items.Count == 2;
             report.AddCheck("手动字段添加多段片段并显示在列表与时间轴", segsOk,
-                $"添加={addA}/{addB}，片段数={_vm.Segments.Count}，摘要=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，计数={_vm.SegmentCountText}，时间轴区间={Timeline.Segments?.Count}，列表项={SegmentList.ItemCount}");
+                $"添加={addA}/{addB}，片段数={_vm.Segments.Count}，摘要=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，计数={_vm.SegmentCountText}，时间轴区间={Timeline.Segments?.Count}，列表项={SegmentList.Items.Count}");
 
             // ---------- 6. 移除 / 清空 / 无片段导出拒绝 ----------
             bool removed = _edit.RemoveSegmentAt(1);
@@ -209,10 +204,9 @@ public partial class MainWindow
 
             // ---------- 7. 剪辑中切换 720p 代理预览并切回原片 ----------
             player.SetPaused(true);
-            var opt720 = _vm.QualityOptions.First(o => o.Key == "720p");
             long seqBeforeProxy = _source.FileLoadedSeq;
             var swProxy = Stopwatch.StartNew();
-            QualityBox.SelectedItem = opt720;
+            _ = SelectQualityInCombo("720p");
             bool proxyReady = await WaitUntilAsync(
                 () => _source.IsCurrentProxy && _vm.ProxyStatusText.Contains("已就绪")
                       && _source.FileLoadedSeq > seqBeforeProxy
@@ -220,8 +214,8 @@ public partial class MainWindow
                 90000, 100);
             long proxyMs = swProxy.ElapsedMilliseconds;
             if (proxyReady) await Task.Delay(300); // 固定等待：代理切换后的编辑态与时间轴重绘落定再取样
-            bool editKept = _edit.IsEditing && _vm.IsEditing && EditPanel.IsVisible && Timeline.Height == 68
-                            && Timeline.ThumbnailStrip != null && _vm.Segments.Count == 2;
+            bool editKept = _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
+                            && Timeline.HasThumbnailStrip && _vm.Segments.Count == 2;
             string proxyBadge = _vm.PlaybackBadge;
             bool proxyBadgeOk = proxyReady && _source.CurrentSourceLabel.Contains("720p 代理")
                                 && (proxyBadge.Contains("720p 代理") || proxyBadge.Contains("代理"));
@@ -237,9 +231,8 @@ public partial class MainWindow
                 proxySnapOk = ps is double pv && Math.Abs(pv - 4.0) < 0.002 && _vm.EditStartText == "4.000";
             }
 
-            var optSource = _vm.QualityOptions.First(o => o.Key == "source");
             long seqBeforeSource = _source.FileLoadedSeq;
-            QualityBox.SelectedItem = optSource;
+            _ = SelectQualityInCombo("source");
             bool sourceBack = await WaitUntilAsync(
                 () => !_source.IsCurrentProxy && _source.CurrentSourceLabel == "原片" && _source.FileLoadedSeq > seqBeforeSource
                       && _player != null && PathEquals(_player.CurrentPath, videoPath),
@@ -251,8 +244,8 @@ public partial class MainWindow
                     && _player.HwdecCurrent != "no" && !_player.HwdecCurrent.StartsWith("sw", StringComparison.OrdinalIgnoreCase),
                     4000, 50);
             }
-            bool sourceKept = sourceBack && _edit.IsEditing && EditPanel.IsVisible && Timeline.Height == 68
-                              && Timeline.ThumbnailStrip != null && _vm.Segments.Count == 2
+            bool sourceKept = sourceBack && _edit.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
+                              && Timeline.HasThumbnailStrip && _vm.Segments.Count == 2
                               && _player != null && _player.VideoWidth >= 3840;
             report.AddCheck("剪辑中切换 720p 代理预览（生成/保持剪辑状态/坐标一致）并切回原片",
                 proxyReady && proxyBadgeOk && editKept && proxySnapOk && sourceKept,
@@ -406,7 +399,7 @@ public partial class MainWindow
             report.AddCheck("剪辑规划导出前置校验：非关键帧裁剪点在启动 FFmpeg 前被拒绝", guardOk,
                 $"错误=「{guardErr}」，输出存在={File.Exists(guardOut)}");
 
-            // 恢复两个正常片段（供后续真实外部播放器 / 退出测试观察状态）
+            // 恢复一个正常片段（供后续真实外部播放器 / 退出测试观察状态）
             _edit.ClearSegments();
             _vm.EditStartText = "2.000";
             _vm.EditEndText = "6.000";
@@ -462,12 +455,12 @@ public partial class MainWindow
 
             // ---------- 13. 退出剪辑台恢复 ----------
             ExitEditMode();
-            bool exitOk = !_edit.IsEditing && !_vm.IsEditing && !EditPanel.IsVisible && Timeline.Height == 40
-                          && Timeline.ThumbnailStrip == null && Timeline.Segments == null
+            bool exitOk = !_edit.IsEditing && !_vm.IsEditing && EditPanel.Visibility != Visibility.Visible && Timeline.Height == 40
+                          && !Timeline.HasThumbnailStrip && Timeline.Segments == null
                           && _vm.Segments.Count == 0 && !_vm.HasSegments && _vm.EditButtonLabel == "剪辑"
                           && _vm.Keyframes.Count >= 6 && _vm.HasFile;
             report.AddCheck("退出剪辑台：面板隐藏、时间轴恢复、片段清空、关键帧保留", exitOk,
-                $"编辑中={_edit.IsEditing}，Panel.Visible={EditPanel.IsVisible}，Timeline.Height={Timeline.Height}，缩略图条={(Timeline.ThumbnailStrip == null ? "清空" : "残留")}，片段数={_vm.Segments.Count}，按钮={_vm.EditButtonLabel}，关键帧数={_vm.Keyframes.Count}，播放器仍有文件={_vm.HasFile}");
+                $"编辑中={_edit.IsEditing}，Panel.Visible={EditPanel.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，缩略图条={(!Timeline.HasThumbnailStrip ? "清空" : "残留")}，片段数={_vm.Segments.Count}，按钮={_vm.EditButtonLabel}，关键帧数={_vm.Keyframes.Count}，播放器仍有文件={_vm.HasFile}");
 
             // ---------- 14. 应用内播放失败 → 系统默认播放器兜底 ----------
             string? launchedPath = null;
@@ -497,7 +490,6 @@ public partial class MainWindow
         finally
         {
             try { ExitEditMode(); } catch { /* 忽略 */ }
-            try { if (!_closing) { /* 清理临时目录 */ } } catch { /* 忽略 */ }
             try
             {
                 if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
@@ -508,55 +500,12 @@ public partial class MainWindow
             }
             total.Stop();
             report.TotalMs = total.ElapsedMilliseconds;
-            if (_player != null)
-            {
-                try
-                {
-                    var allLogs = _player.GetRecentLogs(500);
-                    var errors = allLogs
-                        .Where(l => l.StartsWith("[fatal]", StringComparison.Ordinal) || l.StartsWith("[error]", StringComparison.Ordinal))
-                        .ToList();
-                    report.Metrics["mpv_error_log_count"] = errors.Count;
-                    report.AddCheck("mpv 运行日志无 error/fatal", errors.Count == 0,
-                        errors.Count == 0 ? "0 条错误日志" : string.Join(" | ", errors.Take(5)));
-                    report.RelevantMpvLogs = allLogs
-                        .Where(l => l.Contains("hardware", StringComparison.OrdinalIgnoreCase)
-                                    || l.Contains("hwdec", StringComparison.OrdinalIgnoreCase)
-                                    || l.StartsWith("[error]", StringComparison.Ordinal)
-                                    || l.StartsWith("[fatal]", StringComparison.Ordinal))
-                        .TakeLast(30)
-                        .ToList();
-                }
-                catch
-                {
-                    // 忽略
-                }
-            }
+            AddMpvErrorCheck(report);
             report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-                var json = report.ToJson();
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
-                Console.WriteLine($"[SELFTEST] report -> {reportPath}");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
-            }
-            int passed = report.Checks.Count(c => c.Passed);
-            Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
-            Console.Out.Flush();
+            WriteSelfTestReport(report, reportPath);
             exitCode = report.Passed ? 0 : 1;
         }
 
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
-    }
-
-    private async Task RunFfmpegFixtureAsync(string[] args)
-    {
-        var res = await SystemMediaProcess.Instance.RunAsync(_tools.FfmpegPath, args);
-        if (res.ExitCode != 0)
-            throw new InvalidOperationException("ffmpeg 生成夹具失败：" + res.Stderr.Trim());
+        ShutdownSelfTest(exitCode == 0);
     }
 }

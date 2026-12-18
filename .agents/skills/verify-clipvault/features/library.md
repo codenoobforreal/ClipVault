@@ -22,7 +22,7 @@ ClipVault keeps entries in `data/library.db` (SQLite, WAL, FTS5) under the writa
 
 ## Driving it with control-clipvault
 
-Preconditions: build the target (`dotnet build src/ClipVault/ClipVault.csproj -c Debug`), one test clip exists, no other `ClipVault.exe` is running, interactive desktop available.
+Preconditions: build the target (`dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug`), one test clip exists, no other `ClipVault.exe` is running, interactive desktop available.
 
 - **Library self-test (isolated temporary DB):**
   ```

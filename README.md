@@ -1,6 +1,6 @@
 # ClipVault
 
-ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端绿色打包/大批量导入压测：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选、丢失原片重定位、备份导出与导入重建、关键帧裁剪点、缩略图时间轴、无损裁剪、多段无损合并（参数不一致拒绝并反馈差异）、系统播放器兜底、含 FFmpeg/libmpv/SQLite 的绿色目录与事务化批量入库。FFmpeg/FFprobe 进程调用已收进统一的媒体进程 module（真实进程与 fake runner 双 adapter，见 [docs/media-process-module.md](docs/media-process-module.md)）；播放器片尾停在末帧时显示「重播 / 已播放完毕」并可从片尾用按钮或空格从头重播。剩余 macOS 构建见 [docs/project-summary.md](docs/project-summary.md)。
+ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，离线运行，免安装。Windows 界面使用 WinUI 3（Windows App SDK 2.7 slim 引用 + Win2D，unpackaged + NativeAOT），核心层与界面分离在 `src/ClipVault.Core`。当前完成 M0 技术验证、M1 媒体库骨架、M2 多条件搜索筛选/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端绿色打包/大批量导入压测：应用内播放 4K 原片、按需代理、SQLite 媒体库、FFprobe 自动回填、元数据增删改查、系统默认播放器打开、多条件筛选、丢失原片重定位、备份导出与导入重建、关键帧裁剪点、缩略图时间轴、无损裁剪、多段无损合并（参数不一致拒绝并反馈差异）、系统播放器兜底、含 FFmpeg/libmpv/SQLite 的绿色目录与事务化批量入库。FFmpeg/FFprobe 进程调用已收进统一的媒体进程 module（真实进程与 fake runner 双 adapter，见 [docs/media-process-module.md](docs/media-process-module.md)）；播放器片尾停在末帧时显示「重播 / 已播放完毕」并可从片尾用按钮或空格从头重播。剩余 macOS 构建见 [docs/project-summary.md](docs/project-summary.md)。
 
 ## 当前状态
 
@@ -23,7 +23,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 ## 环境要求
 
-- Windows 10 或 Windows 11，x64。
+- Windows 10 或 Windows 11，x64。WinUI 3 壳以 unpackaged + `WindowsAppSDKSelfContained` 发布，无需单独安装 Windows App Runtime。
 - .NET 11 SDK（11.0.101+，STS），用于构建。
 - FFmpeg 7.1 full shared 构建（GPLv3，含 `libx264`、AAC 与常用解封装/解码器，随包文件位于 `runtime/ffmpeg/`：`ffmpeg.exe`、`ffprobe.exe` 及 `av*/sw*/postproc` 运行时 DLL）。开发运行时依次从 `config.json`、`runtime/ffmpeg/`、`PATH` 查找；打包时优先复制仓库 `runtime/ffmpeg/` 或 `FFMPEG_DIR` 指定目录。
 - libmpv 2.x 的 `libmpv-2.dll`，放在 `runtime/libmpv/win-x64/libmpv-2.dll`。该文件不入库，获取方式见 [runtime/libmpv/README.md](runtime/libmpv/README.md)。
@@ -38,7 +38,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 创建 `../clipvault-dev/<分支名>` 并自动链接主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链，不必复制二进制。
 
    ```bash
-   dotnet build src/ClipVault/ClipVault.csproj -c Debug
+   dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug
    ```
 
 3. 生成测试视频。脚本需要带 libx264 和 libx265 的 FFmpeg。`testdata/*.mp4` 不入库。
@@ -53,9 +53,9 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
    ```bash
    # 启动到媒体库
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe
    # 打开视频：自动入库并进入播放器
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe testdata/clip_4k_h264.mp4
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe testdata/clip_4k_h264.mp4
    ```
 
    不带参数启动时进入**媒体库**视图：左侧条目列表，右侧录入编号、标题、演员、导演、类别并保存，可重新探测、在应用内播放、用系统默认播放器打开或删除条目（不删除原片）。筛选栏支持关键词（FTS5 + 子串兜底）、编号、演员、导演、类别、时长区间、分辨率、视频/音频编码、文件状态组合筛选，结果分页「加载更多」。原片移动或改名后，刷新/启动会标记为丢失；点击「重定位历史目录」扫描所有条目原片所在目录，或「重定位目录…」选择目录（选中丢失条目时只重定位该条目）按大小预筛 + 内容指纹比对找回原片。工具栏「导出备份…」把媒体库导出为单文件 `.mblib`（zip：`manifest.json` + `library.json`，不含视频）；「导入备份 ▾」支持合并导入（按编号/内容指纹去重并合并元数据）或清空重建媒体库，导入后新条目原片缺失时可选择目标目录自动扫描重绑定。点击「入库视频…」可多选视频入库；把视频拖入窗口或点击播放器的「打开视频」也会自动入库，已在媒体库中的原片（按路径或内容指纹识别）直接复用条目不重复创建。数据库为 `data/library.db`（SQLite，WAL，FTS5）。
@@ -69,14 +69,14 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 5. 运行自测。每个场景的检查项数量由 helper 的 `EXPECTED_CHECKS` 在运行时断言并打印（`selftest: PASS checks=N/M`），本文不复述具体条数；M5 的合成条目数用 `--selftest-m5-count N` 调整（默认值见 `--help`）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
 
    ```bash
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json
-   src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json
+   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json
    ```
 
    | 参数 | 作用 |
@@ -95,7 +95,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    | `--selftest-proxy-failure` | 运行失败回退检查：代理生成失败后回到原片并保持播放 |
    | `CLIPVAULT_ROOT=<目录>` | 把 `config.json`、`data/clipvault.log`、`data/library.db`、`proxies/`、`thumbs/` 等写到指定目录。工具仍从捆绑目录、配置覆盖或 PATH 查找 |
 
-6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本优先从仓库 `runtime/ffmpeg/`（其次 `FFMPEG_DIR` 或 `PATH`）复制 `ffmpeg.exe`、`ffprobe.exe` 及 shared 构建的运行时 DLL，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 复制 libmpv；应用本身以自包含、裁剪、ReadyToRun、单文件压缩方式发布。打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，产物约 295 MB。
+6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本优先从仓库 `runtime/ffmpeg/`（其次 `FFMPEG_DIR` 或 `PATH`）复制 `ffmpeg.exe`、`ffprobe.exe` 及 shared 构建的运行时 DLL，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 复制 libmpv；应用本身以 WinUI 3 slim + NativeAOT 方式自包含发布（剔除 pdb、语言资源只保留 zh-CN / en-us，并拒绝 onnxruntime/DirectML 混入）。打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，整目录约 318 MB（应用本体约 69 MB，FFmpeg + libmpv 约 250 MB）。
 
    ```bash
    dotnet run scripts/pack.cs
@@ -120,11 +120,11 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 ```text
 ClipVault/
-├─ ClipVault.exe        # 单文件自包含应用（裁剪 + ReadyToRun + 压缩）
+├─ ClipVault.exe        # NativeAOT 自包含应用（WinUI 3）
+├─ ClipVault.pri        # XAML 资源索引
 ├─ e_sqlite3.dll
-├─ libSkiaSharp.dll
-├─ libHarfBuzzSharp.dll
-├─ av_libglesv2.dll
+├─ Microsoft.ui.xaml.dll / Microsoft.WindowsAppRuntime.dll / Microsoft.Graphics.Canvas.dll 等 Windows App SDK 自包含运行时
+├─ en-us/ zh-CN/        # WinUI 本地化资源（其余语言目录已裁剪）
 ├─ runtime/
 │  ├─ VERSIONS.txt      # 打包版本与 SHA-256 清单
 │  ├─ ffmpeg/           # ffmpeg.exe + ffprobe.exe + shared 运行时 DLL
@@ -151,10 +151,7 @@ ClipVault/
 
 | 路径 | 内容 |
 |---|---|
-| `src/ClipVault/` | Avalonia 12 应用壳（视图层，Phase 1 期间作行为参照） |
-| `src/ClipVault.Win/` | WinUI 3 壳（Phase 1 迁移中：应用外壳骨架 + `--phase1-validate` 小验证入口） |
-| `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |
-| `src/ClipVault/Views/` | 主窗口、媒体库视图、剪辑台与各里程碑 `--selftest*` 自测 |
+| `src/ClipVault.Win/` | WinUI 3 应用壳（主窗口/媒体库视图/剪辑台、原生 mpv 宿主、Win2D 时间轴、各里程碑 `--selftest*` 自测与 `--phase1-validate` 小验证） |
 | `src/ClipVault.Core/` | 核心层（与 UI 无关，供壳与测试工程引用） |
 | `src/ClipVault.Core/Backup/` | `.mblib` 备份模型、导出、校验与导入编排 |
 | `src/ClipVault.Core/Editing/` | 剪辑模型、关键帧吸附校验、片段探测、无损裁剪/合并导出 |
@@ -166,7 +163,6 @@ ClipVault/
 | `src/ClipVault.Core/ViewModels/` | 视图模型与工作台编排（无界面框架依赖） |
 | `scripts/` | 测试视频生成、绿色打包、取运行时、静态门禁与防复发规则脚本（均为 C# file-based app） |
 | `tests/ClipVault.Tests/` | MSTest 纯逻辑单测与无窗口流程验证（严格档与主工程一致） |
-| `tests/ClipVault.HeadlessTests/` | Avalonia Headless 界面测试（真实 XAML 编译绑定、输入模拟，不依赖窗口/libmpv/GPU） |
 | `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |

@@ -222,12 +222,12 @@ static string FindRepoRoot(string start)
     for (var d = new DirectoryInfo(dir); d != null; d = d.Parent)
     {
         if (File.Exists(Path.Combine(d.FullName, "AGENTS.md")) &&
-            File.Exists(Path.Combine(d.FullName, "src", "ClipVault", "ClipVault.csproj")))
+            File.Exists(Path.Combine(d.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
         {
             return d.FullName;
         }
     }
-    throw new InvalidOperationException("未找到 ClipVault 仓库根目录（需要 AGENTS.md 与 src/ClipVault/ClipVault.csproj）");
+    throw new InvalidOperationException("未找到 ClipVault 仓库根目录（需要 AGENTS.md 与 src/ClipVault.Win/ClipVault.Win.csproj）");
 }
 
 static bool TryFindMainWorktree(string targetRoot, out string mainRoot, out string error)

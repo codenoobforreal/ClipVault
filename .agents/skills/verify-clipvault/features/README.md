@@ -1,14 +1,14 @@
 # ClipVault verification map
 
-This directory is the maintained source for verifying the user-facing behavior of ClipVault (M0). Read this index before driving the app, then use the matching feature file as the recipe. ClipVault is a Windows desktop GUI app (Avalonia 12 + libmpv + FFmpeg CLI) with one window and no HTTP/CLI/service surface.
+This directory is the maintained source for verifying the user-facing behavior of ClipVault (M0). Read this index before driving the app, then use the matching feature file as the recipe. ClipVault is a Windows desktop GUI app (WinUI 3 + Windows App SDK 2.7 + libmpv + FFmpeg CLI) with one window and no HTTP/CLI/service surface.
 
 ## Baseline preconditions
 
 - Run every command from the repository root `C:/project/clipvault` (Git Bash on Windows).
 - Helper invocation: `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- <command>`.
-- Choose one target: dev (`src/ClipVault/bin/Debug/<TargetFramework>/ClipVault.exe`, bundle root = repo root) or dist (`dist/ClipVault/ClipVault.exe`, bundle root = `dist/ClipVault`). Default is dev; pass `--target dist` for the green package.
+- Choose one target: dev (`src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe`, bundle root = repo root) or dist (`dist/ClipVault/ClipVault.exe`, bundle root = `dist/ClipVault`). Default is dev; pass `--target dist` for the green package.
 - Optional isolated writable root: pass `--root .artifacts/verify-clipvault/roots/<label>` to `doctor`/`selftest`/`capture`/`launch`. The helper sets `CLIPVAULT_ROOT` so the app writes `config.json`, `data/clipvault.log`, and `proxies/` only under that dir, while tools still come from the target's bundle root. This is the recommended baseline for fresh-profile proofs and leaves the repo's `data/`/`proxies/` untouched.
-- Build the dev target before verifying code changes: `dotnet build src/ClipVault/ClipVault.csproj -c Debug`. Rebuild the package with `dotnet run scripts/pack.cs` or `... control_clipvault.cs pack` if `dist/` is stale.
+- Build the dev target before verifying code changes: `dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug`. Rebuild the package with `dotnet run scripts/pack.cs` or `... control_clipvault.cs pack` if `dist/` is stale.
 - Seed media: `testdata/clip_4k_h264.mp4` (3840×2160, 30 fps, H.264 High, 12.00 s, AAC) and `testdata/clip_4k_hevc10.mp4` (3840×2160, HEVC Main10, 8.00 s). Regenerate with `dotnet run scripts/make-testdata.cs` if missing; doctor validates their shape.
 - `config.json` in the app root must have `"defaultQuality": "source"` (if the root is fresh, the app creates the defaults on launch).
 - Run `doctor` (with the target and optional root flag) and require exit 0 before driving. Fix every `FAIL` line first.
@@ -34,8 +34,8 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Mutation/side-effect proof requires a second view: the proxy file on disk probed by ffprobe (`<tier>p 代理文件（H.264 High <height>）` + `代理与原片时长对齐` checks, `metrics.proxy_path` exists), or the log's `startup: root=...` tool-resolution line.
 - Record the feature ID, check names, and entry point used with every artifact.
 - Report an unreachable or unscripted path with the attempted path and the unmet precondition. Known unscripted entry points: `打开视频` file picker, drag-drop onto the window, real pointer input (clicking the play/pause button, opening/selecting in the ComboBox popup, mouse press/move/release on the timeline), `config.json` `defaultQuality` values other than `source` and custom tool-path overrides, copying the package to another machine, and Windows SmartScreen/first-run prompts.
-- Scripted but not OS-level: keyboard shortcuts are raised as in-window routed `KeyDown` events with the `QualityBox` ComboBox focused; proxy selection sets `QualityBox.SelectedItem` (fires the real `SelectionChanged` handler); timeline checks call the handlers `TimelineControl` raises directly; fallback failure is injected at the ffmpeg process boundary. State these limits when a task is specifically about OS input routing.
-- Do not report a skipped entry point as verified through a different path (for example, startup-argument loading does not verify the file picker; `QualityBox.SelectedItem` does not verify opening/clicking the ComboBox popup).
+- Scripted but not OS-level: keyboard shortcut checks invoke the same handlers wired to the window `KeyboardAccelerator`s (accelerator binding itself is covered by real `SendInput` injection in `--phase1-validate`, not by selftest); proxy selection sets `QualityBox.SelectedIndex` (fires the real `SelectionChanged` handler); timeline checks call the scrub handlers `TimelineCanvas` raises directly; fallback failure is injected at the ffmpeg process boundary. State these limits when a task is specifically about OS input routing.
+- Do not report a skipped entry point as verified through a different path (for example, startup-argument loading does not verify the file picker; `QualityBox.SelectedIndex` does not verify opening/clicking the ComboBox popup).
 
 ## Features
 

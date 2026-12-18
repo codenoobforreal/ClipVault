@@ -1,6 +1,6 @@
 # ClipVault
 
-Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .NET 11（STS）、Avalonia 12、libmpv、FFmpeg CLI 与 SQLite。绿色目录分发，免安装。已完成 M0–M5 与媒体进程 module。macOS 构建暂缓。需求、架构与里程碑见 `docs/project-summary.md`。
+Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .NET 11（STS）、WinUI 3（Windows App SDK 2.7 slim 引用 + Win2D，unpackaged + self-contained + NativeAOT）、libmpv、FFmpeg CLI 与 SQLite。绿色目录分发，免安装。已完成 M0–M5 与媒体进程 module；Windows 壳已迁移到 WinUI 3，核心层在 `src/ClipVault.Core`。macOS 构建暂缓。需求、架构与里程碑见 `docs/project-summary.md`。
 
 ## 项目文档
 
@@ -10,15 +10,14 @@ Windows 桌面端的本地视频媒体库与无损剪辑工具。技术栈是 .N
 
 ## 常用命令
 
-- 构建 Debug：`dotnet build src/ClipVault/ClipVault.csproj -c Debug`
-- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`。合并进 `main` 或打包前跑 `-- --full`（含 default/eof/proxy-failure 真实窗口端到端冒烟与性能阈值，需要桌面会话、runtime 工具与 testdata 测试片；library/m2/m3/m4/m5 窗口壳流程发布前用验证脚本全量执行）。每个档位包含哪些步骤，见 `--help`。
-- 单元测试（含无窗口流程）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`。覆盖纯逻辑单测，并直接驱动 `Verification/` 模块跑 M1–M3、媒体进程与批量压测的无窗口流程；缺测试素材或 ffmpeg 时流程用例跳过。
-- 界面测试（Headless）：`dotnet test tests/ClipVault.HeadlessTests/ClipVault.HeadlessTests.csproj -c Debug`。在内存中加载真实 XAML，覆盖编译绑定、播控派生状态、快捷键与文本输入，不需要窗口/libmpv/GPU。端到端窗口壳行为仍由 `--selftest*` 覆盖。
+- 构建 Debug：`dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug`
+- 静态门禁（改动后必跑）：`dotnet run scripts/gate.cs -- --fast`。合并进 `main` 或打包前跑 `-- --full`（含裁剪分析、default/eof/proxy-failure 真实窗口端到端冒烟与性能阈值，需要桌面会话、runtime 工具与 testdata 测试片；library/m2/m3/m4/m5 窗口壳流程发布前用验证脚本全量执行）。每个档位包含哪些步骤，见 `--help`。
+- 单元测试（含无窗口流程）：`dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug`。覆盖纯逻辑单测，并直接驱动 `Verification/` 模块跑 M1–M3、媒体进程与批量压测的无窗口流程；缺测试素材或 ffmpeg 时流程用例跳过。窗口壳端到端行为由 `--selftest*` 覆盖。
 - 生成测试片：`dotnet run scripts/make-testdata.cs`（产物视频不入库）。
 - 工作树创建与资产链接：`dotnet run scripts/worktree-add.cs -- <分支名>`（创建 `../clipvault-dev/<分支名>` 并自动把主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64`、`testdata/*.mp4` 链接进新工作树）；已有工作树补链：`dotnet run scripts/link-assets.cs`（默认取 `git worktree list` 第一项为主工作树）。
 - 验证：`dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- doctor`。selftest 场景、代理档位、隔离根目录、绿色打包与 GUI 取证的命令见 `.agents/skills/verify-clipvault/SKILL.md`。
 - 防复发检查：`dotnet run scripts/check-repeated-mistakes.cs`（`.githooks/pre-commit` 自动跑；改动前也可手动跑）。
-- 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
+- 绿色打包：`dotnet run scripts/pack.cs` → `dist/ClipVault/`（WinUI 3 slim + NativeAOT 发布，剔除 pdb、只留 zh-CN/en-us 语言资源、禁止 onnxruntime/DirectML 混入；产物含 `runtime/VERSIONS.txt` 与必需文件校验）。
 - 用户视角 zip 包：`dotnet run scripts/pack-zip.cs` → `dist/ClipVault-vX.Y.Z.zip`（随发布流程执行，须先打 tag；复用绿色目录压缩为单个 zip，版本取当前 HEAD 上的 tag，HEAD 无 tag 会报错，成功后清理旧包只留最新一个）。供体验者走完整"下载 → 解压 → 运行"链路，反馈问题时报 zip 文件名里的 tag 即可对上发布历史。
 - 运行时二进制获取：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256、gh-proxy 镜像回退、FFmpeg 成套安装到 `runtime/ffmpeg/`）。
 - 进度报告：有人问「进行到哪里了」或「怎么停了」时，先给出进度证据，再给下一步。进度证据取自 `gate`/selftest 输出中的步骤 PASS/FAIL、检查数或 `.artifacts` 证据路径。然后列出已完成、未完成、下一步。不要只回一句「继续」。

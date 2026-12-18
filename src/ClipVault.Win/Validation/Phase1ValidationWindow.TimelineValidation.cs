@@ -10,7 +10,7 @@ using Windows.UI;
 
 namespace ClipVault.Win;
 
-public sealed partial class MainWindow
+public sealed partial class Phase1ValidationWindow
 {
     private const int TimelineThumbCount = 1000;
     private const double ThumbWidth = 64;

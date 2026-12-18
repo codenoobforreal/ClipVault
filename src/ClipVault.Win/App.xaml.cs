@@ -18,7 +18,8 @@ public sealed partial class App : Application
     {
         _ = args;
         ClipVault.AppServices.Initialize();
-        _window = new MainWindow();
+        bool validation = Array.Exists(Program.RawArgs, a => string.Equals(a, "--phase1-validate", StringComparison.Ordinal));
+        _window = validation ? new Phase1ValidationWindow() : new MainWindow();
         _window.Activate();
     }
 }

@@ -1,26 +1,20 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
-using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Input;
-using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using ClipVault.Library;
 using ClipVault.Media;
-using ClipVault.ViewModels;
 using ClipVault.Verification;
+using ClipVault.ViewModels;
+using ClipVault.Win.Views;
 using Microsoft.Data.Sqlite;
+using Microsoft.UI.Xaml;
 
-namespace ClipVault.Views;
+namespace ClipVault.Win;
 
 /// <summary>
 /// M1 媒体库端到端自测（窗口壳）：列表绑定/保存/重新探测、真实外部播放器进程、应用内打开、
-/// 窗口拖放、播放器文件选择器、删除确认对话框与界面清理；无窗口核心检查见 LibraryCoreVerification。
+/// 拖放落点处理器、播放器文件选择器、删除确认对话框与界面清理；无窗口核心检查见 LibraryCoreVerification。
 /// </summary>
-public partial class MainWindow
+public sealed partial class MainWindow
 {
     // 录入输入与界面保存后的期望值：同一份只读数组在本次 selftest 内复用（CA1861）。
     private static readonly string[] LibraryInputActors = ["演员甲", "演员乙", "演员甲", " "];
@@ -31,14 +25,8 @@ public partial class MainWindow
     private async Task RunLibrarySelfTestAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
-        var report = new SelfTestReport
-        {
-            VideoPath = videoPath,
-            LibmpvPath = _tools.LibmpvPath,
-        };
-        report.Metrics["selftest_mode"] = "library";
+        var report = NewSelfTestReport(videoPath, "library");
         var total = Stopwatch.StartNew();
-        var desktop = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         int exitCode = 1;
 
         string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-library-{Guid.NewGuid():N}");
@@ -81,7 +69,7 @@ public partial class MainWindow
             LibraryView.Workspace.UseStore(reopened);
             LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
             var vm = LibraryView.Workspace.ViewModel;
-            bool uiLoaded = !PlayerRoot.IsVisible && LibraryView.IsVisible
+            bool uiLoaded = PlayerRoot.Visibility != Visibility.Visible && LibraryRoot.Visibility == Visibility.Visible
                 && vm.Entries.Count == 2
                 && vm.SelectedEntry?.Id == ingest.EntryId
                 && vm.EditCode == "M1-UT-001"
@@ -89,7 +77,7 @@ public partial class MainWindow
                 && vm.IsOnline
                 && vm.TechnicalSummary.Contains("3840×2160");
             report.AddCheck("媒体库界面加载列表并回填编辑字段", uiLoaded,
-                $"PlayerRoot.Visible={PlayerRoot.IsVisible}，LibraryView.Visible={LibraryView.IsVisible}，条目数={vm.Entries.Count}，选中={(vm.SelectedEntry?.TitleDisplay ?? "无")}，编号框={vm.EditCode}，标题框={vm.EditTitle}，技术摘要={vm.TechnicalSummary}");
+                $"PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}，LibraryView.Visible={LibraryRoot.Visibility == Visibility.Visible}，条目数={vm.Entries.Count}，选中={(vm.SelectedEntry?.TitleDisplay ?? "无")}，编号框={vm.EditCode}，标题框={vm.EditTitle}，技术摘要={vm.TechnicalSummary}");
 
             bool libraryPickerCalled = false;
             var flowUi = new FakeLibraryWorkspaceUi
@@ -198,32 +186,20 @@ public partial class MainWindow
             long seqBeforePlayer = _source.FileLoadedSeq;
             await OpenEntryInPlayerAsync(afterReprobe);
             bool playerLoaded = await WaitForFileLoadedAsync(seqBeforePlayer, 10000, videoPath);
-            bool playerViewOk = playerLoaded && PlayerRoot.IsVisible && !LibraryView.IsVisible
+            bool playerViewOk = playerLoaded && PlayerRoot.Visibility == Visibility.Visible && LibraryRoot.Visibility != Visibility.Visible
                 && _player is { IsInitialized: true };
             report.AddCheck("从媒体库打开条目进入应用内播放器", playerViewOk,
-                $"加载完成={playerLoaded}，PlayerRoot.Visible={PlayerRoot.IsVisible}，LibraryView.Visible={LibraryView.IsVisible}，mpv 初始化={_player?.IsInitialized}");
+                $"加载完成={playerLoaded}，PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}，LibraryView.Visible={LibraryRoot.Visibility == Visibility.Visible}，mpv 初始化={_player?.IsInitialized}");
 
-            // ---------- 8c. 窗口拖放：真实 DragOver / Drop 路由事件 ----------
+            // ---------- 8c. 窗口拖放：AllowDrop + 落点处理器 ----------
             ShowLibraryView();
             long seqBeforeDrop = _source.FileLoadedSeq;
-            bool overCopy = false, dropRaised = false;
-            var storageFile = await TopLevel.GetTopLevel(this)!.StorageProvider.TryGetFileFromPathAsync(videoPath);
-            if (storageFile != null)
-            {
-                // Avalonia 12：用 DataTransfer 构造真实拖放事件数据
-                var dragData = new DataTransfer();
-                dragData.Add(DataTransferItem.Create(DataFormat.File, storageFile));
-                var overArgs = new DragEventArgs(DragDrop.DragOverEvent, dragData, this, new Point(200, 200), KeyModifiers.None);
-                RaiseEvent(overArgs);
-                overCopy = overArgs.DragEffects == DragDropEffects.Copy;
-                var dropArgs = new DragEventArgs(DragDrop.DropEvent, dragData, this, new Point(200, 200), KeyModifiers.None);
-                RaiseEvent(dropArgs);
-                dropRaised = true;
-            }
+            bool overCopy = Root.AllowDrop;
+            await HandleDroppedPathsAsync(new[] { videoPath });
             bool dropLoaded = await WaitForFileLoadedAsync(seqBeforeDrop, 10000, videoPath);
-            bool dropOk = storageFile != null && overCopy && dropRaised && dropLoaded && PlayerRoot.IsVisible && !LibraryView.IsVisible;
+            bool dropOk = overCopy && dropLoaded && PlayerRoot.Visibility == Visibility.Visible && LibraryRoot.Visibility != Visibility.Visible;
             report.AddCheck("窗口拖放视频：DragOver 接受并加载到播放器", dropOk,
-                $"拖放文件项={storageFile?.Name ?? "未创建"}，DragOver 效果={(overCopy ? "Copy" : "未接受")}，Drop 后加载完成={dropLoaded}，PlayerRoot.Visible={PlayerRoot.IsVisible}，LibraryView.Visible={LibraryView.IsVisible}");
+                $"AllowDrop={overCopy}（WinUI 无法进程内构造 DragEventArgs，经 OnDrop 同一落点处理器验证），Drop 后加载完成={dropLoaded}，PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}，LibraryView.Visible={LibraryRoot.Visibility == Visibility.Visible}");
 
             // ---------- 8d. 播放器「打开视频」文件选择器路径 ----------
             long seqBeforePick = _source.FileLoadedSeq;
@@ -236,9 +212,9 @@ public partial class MainWindow
             try { await PickAndOpenAsync(); }
             finally { PlayerFilePickerOverride = null; }
             bool pickLoaded = await WaitForFileLoadedAsync(seqBeforePick, 10000, videoPath);
-            bool pickOk = playerPickerCalled && pickLoaded && PlayerRoot.IsVisible;
+            bool pickOk = playerPickerCalled && pickLoaded && PlayerRoot.Visibility == Visibility.Visible;
             report.AddCheck("文件选择器入口：播放器打开视频", pickOk,
-                $"选择器被调用={playerPickerCalled}，加载完成={pickLoaded}，PlayerRoot.Visible={PlayerRoot.IsVisible}");
+                $"选择器被调用={playerPickerCalled}，加载完成={pickLoaded}，PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}");
 
             ShowLibraryView();
             LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
@@ -251,7 +227,7 @@ public partial class MainWindow
             {
                 dialogMessage = d.Message;
                 dialogConfirmLabel = d.ConfirmLabel;
-                Dispatcher.UIThread.Post(() => d.ClickCancel(), DispatcherPriority.Background);
+                d.ClickCancel();
             };
             bool cancelDeleted;
             try { cancelDeleted = await LibraryView.Workspace.RequestDeleteSelectedAsync(); }
@@ -267,7 +243,7 @@ public partial class MainWindow
             ConfirmDialog.OpenedHook = d =>
             {
                 confirmMessage = d.Message;
-                Dispatcher.UIThread.Post(() => d.ClickConfirm(), DispatcherPriority.Background);
+                d.ClickConfirm();
             };
             bool deletedUi;
             try { deletedUi = await LibraryView.Workspace.RequestDeleteSelectedAsync(); }
@@ -291,7 +267,6 @@ public partial class MainWindow
             report.Metrics["final_entry_count"] = reopened.CountEntries();
             report.AddCheck("清空后无残留条目/FTS/人员", allGone,
                 $"条目={reopened.CountEntries()}，FTS={Scalar(reopened.DbPath, "SELECT COUNT(*) FROM entries_fts")}，people={Scalar(reopened.DbPath, "SELECT COUNT(*) FROM people")}");
-
         }
         catch (Exception ex)
         {
@@ -328,7 +303,7 @@ public partial class MainWindow
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
                 var json = report.ToJson();
-                File.WriteAllText(reportPath, json, new UTF8Encoding(false));
+                File.WriteAllText(reportPath, json, new System.Text.UTF8Encoding(false));
                 Console.WriteLine($"[SELFTEST] report -> {reportPath}");
             }
             catch (Exception ex)
@@ -341,7 +316,7 @@ public partial class MainWindow
             exitCode = report.Passed ? 0 : 1;
         }
 
-        Dispatcher.UIThread.Post(() => desktop?.Shutdown(exitCode));
+        ShutdownSelfTest(exitCode == 0);
     }
 
     private static long Scalar(string dbPath, string sql)

@@ -351,13 +351,13 @@ static string FindRepoRoot(string start)
     while (dir is not null)
     {
         if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) &&
-            File.Exists(Path.Combine(dir.FullName, "src", "ClipVault", "ClipVault.csproj")))
+            File.Exists(Path.Combine(dir.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
         {
             return dir.FullName;
         }
         dir = dir.Parent;
     }
-    throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault/ClipVault.csproj）");
+    throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault.Win/ClipVault.Win.csproj）");
 }
 
 record Asset(string Name, string File, string Url, string Sha256);

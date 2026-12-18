@@ -59,7 +59,7 @@ if (packExit != 0)
 // 打包前的最小校验：缺关键文件就不生成 zip，避免产出不可用的发布包
 string[] required =
 [
-    "ClipVault.exe", "config.json", "runtime/VERSIONS.txt",
+    "ClipVault.exe", "ClipVault.pri", "e_sqlite3.dll", "config.json", "runtime/VERSIONS.txt",
     "runtime/ffmpeg/ffmpeg.exe", "runtime/ffmpeg/ffprobe.exe",
     "runtime/libmpv/win-x64/libmpv-2.dll",
 ];
@@ -191,11 +191,11 @@ static string FindRepoRoot(string start)
     while (dir is not null)
     {
         if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md")) &&
-            File.Exists(Path.Combine(dir.FullName, "src", "ClipVault", "ClipVault.csproj")))
+            File.Exists(Path.Combine(dir.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
         {
             return dir.FullName;
         }
         dir = dir.Parent;
     }
-    throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault/ClipVault.csproj）");
+    throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault.Win/ClipVault.Win.csproj）");
 }

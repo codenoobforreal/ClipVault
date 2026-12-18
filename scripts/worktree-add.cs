@@ -141,7 +141,7 @@ static string? FindRepoRoot(string start)
     for (var d = new DirectoryInfo(dir); d != null; d = d.Parent)
     {
         if (File.Exists(Path.Combine(d.FullName, "AGENTS.md")) &&
-            File.Exists(Path.Combine(d.FullName, "src", "ClipVault", "ClipVault.csproj")))
+            File.Exists(Path.Combine(d.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
         {
             return d.FullName;
         }

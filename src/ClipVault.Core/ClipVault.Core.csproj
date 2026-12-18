@@ -24,7 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 旧 Avalonia 壳的视图自测仍直接构造 Verification 模块；测试工程访问 internal 纯逻辑 -->
+    <!-- WinUI 壳（AssemblyName=ClipVault）的视图自测直接构造 Verification 模块；测试工程访问 internal 纯逻辑 -->
     <InternalsVisibleTo Include="ClipVault" />
     <InternalsVisibleTo Include="ClipVault.Tests" />
   </ItemGroup>

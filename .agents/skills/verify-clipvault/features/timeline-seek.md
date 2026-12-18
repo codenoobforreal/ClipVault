@@ -30,7 +30,7 @@ Preconditions:
 - **Release performs an exact seek.** In the same run, check `拖拽 scrub：松手精确 seek` passes: release target `6.500s` lands within 0.45 s, `metrics.scrub_release_to_exact_ms` recorded.
 - **HEVC clip timeline.** Run `... control_clipvault.cs selftest --video testdata/clip_4k_hevc10.mp4 --name timeline-hevc10`. Exit code `0`; the four timeline checks above pass on the 8 s clip as well.
 - **Keyframe ticks are drawn.** Run `... control_clipvault.cs capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/timeline-gui/ticks.png --settle 1.0`. The PNG timeline row shows evenly spaced tick marks (every 2 s for the test clip), a blue progress fill ending at the knob, and the time text matching the knob position.
-- **Unscripted pointer path.** Real mouse press/move/release, pointer capture, and click coordinates are not synthesized by the helper. Selftest calls `HandleTimelineScrubStarted/Preview/Completed` (the handlers `TimelineControl` raises). If the task is specifically about mouse hit-testing or pointer capture, report it as `not verified: no scripted pointer entry point`.
+- **Unscripted pointer path.** Real mouse press/move/release, pointer capture, and click coordinates are not synthesized by the helper. Selftest calls `HandleTimelineScrubStarted/Preview/Completed` (the handlers `TimelineCanvas` raises). If the task is specifically about mouse hit-testing or pointer capture, report it as `not verified: no scripted pointer entry point`.
 
 ## Gotchas
 
