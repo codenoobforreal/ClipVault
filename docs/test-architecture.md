@@ -78,4 +78,5 @@
 
 - 测试工程与主工程同严格档：`TreatWarningsAsErrors=true`、`AnalysisMode=Recommended`、同 TFM（规则 12）；`MSTest` 保持 4.5.2，锁文件入库（门禁“锁文件”步骤校验）。
 - 测试项目不引用 `ClipVault.Win`；真实窗口验证只走应用 `--selftest*` 与 gate 冒烟。
+- 防复发检查 `scripts/check-repeated-mistakes.cs`（pre-commit 自动跑）规则 33–35 强制本架构：`tests/` 下 XML 配置良构、活跃文档只引用存在的测试类与路径、测试工程保持 MSTest 单框架且每个 `[TestClass]` 带 `TestCategory`（程序集初始化类 `TestEnvironment` 豁免）。
 - 调整分层时同步更新本文件、`AGENTS.md` 命令与 `.agents/skills/verify-clipvault/SKILL.md` 的测试层说明。
