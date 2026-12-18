@@ -118,7 +118,12 @@
 //      amend + re-tag (operators cannot push a tag whose release note contradicts it).
 //      scripts/pack-zip.cs also refuses to cut a zip when the tag's release note is missing or
 //      still has placeholders. Checked on both trees (working tree + --ref).
-//      (rules 22-26 are checked on both trees)
+//  27. Supported video extensions have one source: VideoFormats.Extensions / IsVideoPath in
+//      src/ClipVault.Core/Media/VideoFormats.cs. Pickers, drag/drop and SystemPlayer shell
+//      open read that list; a second hand-copied array drifts (an unguarded dropped .bat/.exe
+//      once flowed through mpv failure into SystemPlayer's UseShellExecute). SystemPlayer.Open
+//      also rejects non-video paths at that choke point. Checked on both trees.
+//      (rules 22-27 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -134,6 +139,7 @@ const string WinSrc = "src/ClipVault.Win";
 const string Csproj = WinSrc + "/ClipVault.Win.csproj";
 const string StateOwner = CoreSrc + "/ViewModels/MainViewModel.cs";
 const string TokensFile = WinSrc + "/Theme/Tokens.xaml";
+const string VideoFormatsFile = CoreSrc + "/Media/VideoFormats.cs";
 const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 
@@ -210,6 +216,7 @@ try
     errors.AddRange(CheckWorktreeSingleWay(root, gitRef));
     errors.AddRange(CheckTrimLockIsolation(root, gitRef));
     errors.AddRange(CheckSelfTestFixedWaits(root, gitRef));
+    errors.AddRange(CheckVideoFormatSource(root, gitRef));
     errors.AddRange(CheckCommits(root));
     errors.AddRange(CheckReleaseNotes(root, gitRef));
     errors.AddRange(CheckColors(root, gitRef));
@@ -252,7 +259,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1278,6 +1285,35 @@ static List<string> CheckReleaseNotes(string root, string? gitRef)
             errors.Add($"{rel}:{lineno}: 发布说明含未填写占位符 '{m.Value}'；" +
                        "先填入实测值（或删掉该数字）再提交与打 tag——占位符曾随 v0.2.0 tag 进入提交，事后只能改写历史重打标签；" +
                        "scripts/pack-zip.cs 同样会拒绝缺发布说明或含占位符的 tag");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 27
+
+static List<string> CheckVideoFormatSource(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    // 拼接触发串，避免检查器自身源码被这条规则命中。
+    string marker = "\"" + ".m2ts" + "\"";
+    foreach (var (rel, text) in SourceFiles(root, gitRef))
+    {
+        if (rel == VideoFormatsFile)
+        {
+            continue;
+        }
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            if (!line.Contains(marker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{lineno}: 视频扩展名白名单重复了一份；唯一来源是 {VideoFormatsFile} 的 " +
+                       "VideoFormats.Extensions / VideoFormats.IsVideoPath，拖放、文件选择器与系统播放器兜底都从这里取，" +
+                       "不要在界面层另抄扩展名数组（两份名单会漂移并放过非视频文件）");
         }
     }
     return errors;

@@ -317,6 +317,11 @@ public sealed partial class MainWindow
             _vm.ReportEditFeedback("原片不存在，无法用系统播放器打开");
             return false;
         }
+        if (!IsVideoPath(path))
+        {
+            _vm.ReportEditFeedback("仅支持用系统播放器打开视频文件：" + Path.GetFileName(path));
+            return false;
+        }
         LastSystemPlayerProcess = null;
         var err = SystemPlayer.Open(path, null, p => LastSystemPlayerProcess = p);
         if (err != null)

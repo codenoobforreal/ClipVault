@@ -19,16 +19,8 @@ namespace ClipVault.Win;
 /// </summary>
 public sealed partial class MainWindow : Window, IDisposable
 {
-    private static readonly string[] VideoExtensions =
-    [
-        ".mp4", ".mkv", ".mov", ".m4v", ".avi", ".ts", ".m2ts", ".mts",
-        ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".vob", ".3gp",
-    ];
-
-    /// <summary>仅接受视频扩展名的本地文件（拖放 / 打开 / 系统播放器兜底共用白名单）。</summary>
-    internal static bool IsVideoPath(string? path)
-        => !string.IsNullOrWhiteSpace(path)
-           && VideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+    /// <summary>仅接受视频扩展名的本地文件（白名单唯一来源：VideoFormats）。</summary>
+    internal static bool IsVideoPath(string? path) => VideoFormats.IsVideoPath(path);
 
     private readonly MainViewModel _vm = new();
     private readonly MediaTools _tools;
@@ -579,7 +571,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         var picker = new Windows.Storage.Pickers.FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, _mainHwnd);
-        foreach (string ext in VideoExtensions)
+        foreach (string ext in VideoFormats.Extensions)
         {
             picker.FileTypeFilter.Add(ext);
         }
@@ -629,7 +621,7 @@ public sealed partial class MainWindow : Window, IDisposable
         var videos = paths.Where(IsVideoPath).ToList();
         if (videos.Count == 0)
         {
-            _vm.ReportStatus("仅支持拖入视频文件（" + string.Join("、", VideoExtensions) + "）");
+            _vm.ReportStatus("仅支持拖入视频文件（" + string.Join("、", VideoFormats.Extensions) + "）");
             return;
         }
         if (paths.Count > videos.Count)

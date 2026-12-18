@@ -275,12 +275,17 @@ internal sealed class LibraryCoreVerification
             string missingPath = Path.Combine(tempDir, "not-exist.mp4");
             bool notLaunched = false;
             string? missingErr = SystemPlayer.Open(missingPath, _ => notLaunched = true);
+            string nonVideoPath = Path.Combine(tempDir, "not-a-video.bat");
+            File.WriteAllText(nonVideoPath, "@echo off\r\n");
+            bool nonVideoLaunched = false;
+            string? nonVideoErr = SystemPlayer.Open(nonVideoPath, _ => nonVideoLaunched = true);
             bool sysOk = openErr == null
                 && string.Equals(launchedPath, Path.GetFullPath(videoPath), StringComparison.OrdinalIgnoreCase)
-                && missingErr != null && !notLaunched;
+                && missingErr != null && !notLaunched
+                && nonVideoErr != null && !nonVideoLaunched;
             report.AddCheck("系统默认播放器打开（Shell 边界）", sysOk,
                 openErr == null
-                    ? $"已调用 Shell 打开 {launchedPath}；缺失文件提示=「{missingErr}」且未触发启动={!notLaunched}"
+                    ? $"已调用 Shell 打开 {launchedPath}；缺失文件提示=「{missingErr}」且未触发启动={!notLaunched}；非视频拒绝=「{nonVideoErr}」且未触发启动={!nonVideoLaunched}"
                     : "打开失败：" + openErr);
         }
         catch (Exception ex)

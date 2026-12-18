@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using ClipVault.Backup;
 using ClipVault.Library;
+using ClipVault.Media;
 using ClipVault.ViewModels;
 using ClipVault.Win.Native;
 using Microsoft.UI.Xaml;
@@ -15,13 +16,6 @@ public sealed partial class LibraryView : UserControl
     public event Action<LibraryEntry>? OpenInPlayerRequested;
     public event Action<LibraryEntry>? EditRequested;
     public event Action<LibraryEntry>? SystemOpenRequested;
-
-    /// <summary>视频选择器接受的扩展名（WinUI FileOpenPicker 用点前缀扩展名；MainWindow 同用）。</summary>
-    internal static readonly string[] VideoExtensions =
-    [
-        ".mp4", ".mkv", ".mov", ".m4v", ".avi", ".ts", ".m2ts", ".mts",
-        ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".vob", ".3gp",
-    ];
 
     /// <summary>备份包选择器接受的扩展名。</summary>
     private static readonly string[] BackupExtensions = [".mblib"];
@@ -585,7 +579,7 @@ public sealed partial class LibraryView : UserControl
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
             WinRT.Interop.InitializeWithWindow.Initialize(picker, _view.OwnerHwnd);
             picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.List;
-            foreach (string ext in VideoExtensions)
+            foreach (string ext in VideoFormats.Extensions)
             {
                 picker.FileTypeFilter.Add(ext);
             }
@@ -615,7 +609,7 @@ public sealed partial class LibraryView : UserControl
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
             WinRT.Interop.InitializeWithWindow.Initialize(picker, _view.OwnerHwnd);
             picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.List;
-            foreach (string ext in VideoExtensions)
+            foreach (string ext in VideoFormats.Extensions)
             {
                 picker.FileTypeFilter.Add(ext);
             }
