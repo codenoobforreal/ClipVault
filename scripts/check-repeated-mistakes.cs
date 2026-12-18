@@ -1,203 +1,104 @@
 #!/usr/bin/env dotnet
 // Guard rails for mistakes this repo has already made twice.
 //
-// Checks (each error names the fix to use):
-//   1. FFmpeg/FFprobe process plumbing lives only in Media/MediaProcess.cs. The only other
-//      allowed Process.Start is the shell association in Library/SystemPlayer.cs.
+// Each rule states the forbidden pattern, its scope and the fix (errors repeat the fix).
+// "[both trees]" = also re-checked under `--ref <git-ref>` to prove it catches the real
+// historical mistake; "[working tree]" = current checkout only (skipped for `--ref`).
+// Rules without a tag scan HEAD only.
+//
+//   1. FFmpeg/FFprobe process plumbing only in Media/MediaProcess.cs; the only other allowed
+//      Process.Start is the shell association in Library/SystemPlayer.cs. [both trees]
 //   2. Playback UI state has one owner: MainViewModel.ApplyPlaybackState. PlayPauseLabel is
-//      computed, and no other file writes PlayPauseLabel / IsPaused / IsEnded directly.
-//   3. No hardcoded target-framework literal (net<NN>.<M>, e.g. the TFM spelled out) outside
-//      the csproj in live surfaces (README/AGENTS/GLOSSARY, scripts/, .agents/). A TFM bump
-//      breaks every such path; derive from src/ClipVault.Win/ClipVault.Win.csproj instead.
-//      Historical reports in docs/ are exempt.
-//   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 version strings in
-//      scripts/. scripts/pack.cs derives them from the csproj and obj/project.assets.json.
-//   5. Commit subjects on the current branch are Chinese; Conventional Commits prefixes stay
-//      untranslated. Scans the last 20 subjects of HEAD. `--commit-msg <file>` applies the same
-//      check to one message file, so .githooks/commit-msg rejects a bad subject before it lands
-//      instead of leaving it for the next scan.
-//   6. Color literals live only in Theme/Tokens.xaml: views and C# code carry no hex colors or
-//      named color values (Background="Black" evaded a hex-only check twice), and brush token
-//      references in XAML use {ThemeResource Key} so theme changes re-evaluate them (styles
-//      stay {StaticResource StyleKey}). C# custom-drawn controls load the merged
-//      Theme/Tokens.xaml dictionary; no second palette in code.
-//   7. App.xaml only merges resource dictionaries (no StaticResource lookups): tokens live in
-//      Theme/Tokens.xaml and must resolve after the merged dictionaries load.
-//   8. FFmpeg shared runtime in runtime/ffmpeg/ is replaced as a set. If any avcodec-*.dll
-//      is present, ffmpeg.exe/ffprobe.exe must import exactly the av*/sw*/postproc DLL set
-//      that exists in the directory — no missing DLL, no stray DLL from another library
-//      series. A partially replaced directory (e.g. 6.x DLLs next to an 8.x exe) breaks the
-//      dev build and scripts/pack.cs while git stays green, because these binaries are not
-//      tracked.
-//   9. No #pragma warning disable in src/: TreatWarningsAsErrors is on in ClipVault.Win.csproj,
-//      so a suppressed warning is a missed migration. Migrate the obsolete API instead.
-//  10. Helper scripts are C# file-based apps (`dotnet run <script>.cs`) and nothing else: the
-//      repo's only guaranteed toolchain is the .NET SDK. A .py/.sh/.ps1 script silently adds a
-//      Python / Git Bash / PowerShell prerequisite that a fresh machine usually does not have
-//      (checked on the working tree; historical trees keep the scripts they shipped with).
-//      .githooks/ is scanned too: the extensionless hook shim stays legal because it only
-//      forwards to a .cs script, while a .sh/.ps1 "helper" next to it is flagged.
-//  11. The strict build gate cannot be quietly weakened: ClipVault.Win.csproj must keep
-//      AnalysisMode=Recommended|All and TreatWarningsAsErrors=true, the repo root must keep
-//      .editorconfig, and neither may neutralise analyzer rules (NoWarn with CA/IDE ids, or
-//      dotnet_diagnostic.<ID>.severity = none|silent|suggestion). Lowering the gate is a
-//      deliberate review decision, never a side effect of fixing one warning.
-//      (checked on the working tree)
-//  12. Every other project in the repo (core library and MSTest project) builds under the same
-//      rules as the WinUI app: the same base TargetFramework (the app TFM without its -windows*
-//      suffix, or a matching -windows* TFM for UseWinUI projects), TreatWarningsAsErrors=true
-//      and AnalysisMode=Recommended|All. The app csproj stays the single source of truth for the
-//      TFM, so a TFM bump that forgets another project or the analyzer level is caught here.
-//      (checked on the working tree)
-//  13. Every script path mentioned in a live surface (README/AGENTS/.agents) exists. Scripts get
-//      renamed and re-languaged; docs that still point at the old file teach the next agent a
-//      command that cannot run. The error names the missing path, so the fix is mechanical.
-//  14. No temporary/negative-test files left behind: `__*probe*` names and names with
-//      identifier tokens temp/tmp/scratch/throwaway/negative/dummy (e.g. TrimProbeTemp.cs,
-//      GateNegativeTemp.cs). Proving a rule catches a mistake must use `--ref <commit>` on
-//      this script or put injected files under ignored .artifacts/ and delete them in the
-//      same step; forgetting a scratch source file in src/tests turns a "proof" into a
-//      committed broken checkout.
-//  15. No hard-coded self-test check counts in live surfaces. The count lives in
-//      control_clipvault.cs's EXPECTED_CHECKS and is asserted plus printed at run time
-//      (`selftest: PASS checks=N/M`); a number copied into prose silently goes stale the first
-//      time a scenario gains or loses a check, and nobody notices because nothing fails.
-//      (rules 13-15 are checked on the working tree)
-//  16. core.hooksPath points at .githooks. A fresh clone that never ran
-//      `git config core.hooksPath .githooks` has no hooks at all, and git says nothing about it,
-//      so "the rules run on every commit" quietly becomes false.
-//  17. .git/config holds no credentials (http.*.extraheader, *-access-token, GitHub token
-//      prefixes, or a URL with userinfo). A token parked in local config is a plaintext secret
-//      that travels with every copy of the working directory and is invisible in review.
-//      Transport goes over the SSH deploy key; short-lived tokens are passed per-invocation
-//      via -c overrides, never persisted.
-//  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12). The GitHub App key stays
-//      in ~/.ssh/; a committed key is a permanent leak that rewriting history does not undo.
+//      derived; no other file writes PlayPauseLabel / IsPaused / IsEnded. [both trees]
+//   3. No hardcoded TFM literal (net<NN>.<M>) outside the csproj in live surfaces
+//      (README/AGENTS/GLOSSARY, scripts/, .agents/); derive from ClipVault.Win.csproj.
+//      docs/ historical reports exempt. [both trees]
+//   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 versions in
+//      scripts/; scripts/pack.cs derives them from csproj + obj/project.assets.json. [both trees]
+//   5. Commit subjects are Chinese (Conventional prefixes stay untranslated); scans last 20
+//      subjects of HEAD. `--commit-msg <file>` checks one message for .githooks/commit-msg.
+//   6. Color literals only in Theme/Tokens.xaml: no hex or named colors in views/C#; XAML
+//      brush tokens use {ThemeResource Key} (styles stay {StaticResource StyleKey});
+//      custom-drawn C# controls load Theme/Tokens.xaml, no second palette. [both trees]
+//   7. App.xaml only merges resource dictionaries (no StaticResource lookups). [both trees]
+//   8. runtime/ffmpeg/ shared runtime is replaced as a set: if avcodec-*.dll exists,
+//      ffmpeg.exe/ffprobe.exe must import exactly the av*/sw*/postproc DLL set present;
+//      no missing DLL, no stray DLL from another series. [working tree]
+//   9. No #pragma warning disable in src/ (TreatWarningsAsErrors is on): migrate the API. [both trees]
+//  10. Helper scripts are C# file-based apps (`dotnet run <script>.cs`) only; no .py/.sh/.ps1.
+//      .githooks/ is scanned too (extensionless hook shim legal if it forwards to a .cs).
+//      [working tree]
+//  11. Strict gate stays: ClipVault.Win.csproj keeps AnalysisMode=Recommended|All and
+//      TreatWarningsAsErrors=true; root keeps .editorconfig; no NoWarn CA/IDE ids and no
+//      dotnet_diagnostic.<ID>.severity = none|silent|suggestion. [working tree]
+//  12. Every project (core, tests) matches the app's base TFM (or matching -windows* TFM for
+//      UseWinUI), TreatWarningsAsErrors=true, AnalysisMode=Recommended|All. [working tree]
+//  13. Every script path mentioned in a live surface (README/AGENTS/GLOSSARY, scripts/,
+//      .agents/) exists; the error names the missing path. [working tree]
+//  14. No leftover temp/negative files: `__*probe*` names or identifier tokens
+//      temp/tmp/scratch/throwaway/negative/dummy. Prove with `--ref` or ignored .artifacts/
+//      deleted in the same step. [working tree]
+//  15. No hard-coded selftest check counts in live surfaces; the count lives in
+//      control_clipvault.cs EXPECTED_CHECKS and is asserted/printed at run time. [working tree]
+//  16. core.hooksPath points at .githooks. [working tree]
+//  17. .git/config holds no credentials (http.*.extraheader, *-access-token, token prefixes,
+//      URL userinfo); transport uses the SSH deploy key, short-lived tokens via -c only. [working tree]
+//  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12); GitHub App key stays in ~/.ssh/. [working tree]
 //  19. Text files under src/, tests/, docs/releases/*.md, root docs (README/AGENTS/
 //      THIRD-PARTY-NOTICES/editorconfig/global.json), scripts/**.cs, .agents/**.cs and
-//      .githooks/** keep the .editorconfig line ending/encoding/final-newline rules:
-//      CRLF and UTF-8 without BOM by default, LF for the script/hook paths.
-//      dotnet format only covers C# projects; markdown, axaml, json and csproj silently drift
-//      when edited with sed/redirects or written by tools that default to LF. The error names
-//      file and line.
-//  20. The main checkout stays on `main` and clean: no feature branch checked out there and no
-//      uncommitted/untracked changes. All development happens in a linked worktree created by
-//      `dotnet run scripts/worktree-add.cs -- <branch>` (it also links runtime/testdata assets),
-//      so the main worktree can always run gate/pack from a clean main. Switching to a feature
-//      branch inside the main worktree is rejected the same way as editing it. Checked on the
-//      working tree only (skipped for --ref).
-//  21. Every feature recipe under .agents/skills/verify-clipvault/features/*.md (except
-//      README.md) keeps the entry contract: an H1 title followed by exactly these H2 sections
-//      in order: Sub-features, How to get to it (user POV), Driving it with control-clipvault,
-//      Gotchas. The error names the file and the expected headings; the contract lives here,
-//      not as prose duplicated in features/README.md.
-//      (rules 19-21 are checked on the working tree)
-//  22. The user-facing zip package version comes only from the tag on HEAD, not from
-//      auto-inferred signals (git describe, --dirty, commit short hash, or "latest tag"
-//      via --sort) or from csproj <Version> (which drifts across tags). A package must be
-//      cut by a release action (`git tag`), so the zip name matches the release tag exactly
-//      and feedback can name a real version. The error names the forbidden signal and the
-//      one supported source. Checked on both trees so `--ref` can prove it catches the
-//      historical auto-inferring version.
-//  23. Worktree creation has one supported path: `scripts/worktree-add.cs`, which links the
-//      main worktree's runtime/ffmpeg, runtime/libmpv/win-x64 and testdata/*.mp4. Invoking
-//      git's worktree add subcommand directly in live surfaces, docs or checker hints
-//      produces a worktree without those ignored assets, so tests and selftests silently
-//      skip/fail there. Only scripts/worktree-add.cs itself may spell the raw command.
-//      Checked on both trees (working tree + --ref) so the historical hints can be used as proof.
-//  24. Trim-analysis builds isolate the NuGet lock file: any scripts/**.cs invocation that
-//      enables EnableTrimAnalyzer must also pass NuGetLockFilePath= pointing at an ignored
-//      path (.artifacts/ or temp), copying packages.lock.json there first when needed; the
-//      implicit ILLink.Tasks restore otherwise rewrites the tracked lock file. Checked on
-//      both trees so `--ref` proves it catches the original gate invocation.
-//  25. Real-window selftests justify literal fixed waits: a numeric Task.Delay(...) call in
-//      src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs must end with `// 固定等待：<reason>`.
-//      State waits use WaitUntilAsync/polling; only observation windows or process settle
-//      earn a fixed delay. Checked on both trees so `--ref` catches the historical waits.
-//  26. Release notes under docs/releases/*.md must not commit or ship unfilled placeholders
-//      (PLACEHOLDER/TODO/TBD/FIXME): fill the measured value or drop the number before
-//      committing and tagging. A placeholder once reached a tagged release and forced a local
-//      amend + re-tag (operators cannot push a tag whose release note contradicts it).
-//      scripts/pack-zip.cs also refuses to cut a zip when the tag's release note is missing or
-//      still has placeholders. Checked on both trees (working tree + --ref).
-//  27. Supported video extensions have one source: VideoFormats.Extensions / IsVideoPath in
-//      src/ClipVault.Core/Media/VideoFormats.cs. Pickers, drag/drop and SystemPlayer shell
-//      open read that list; a second hand-copied array drifts (an unguarded dropped .bat/.exe
-//      once flowed through mpv failure into SystemPlayer's UseShellExecute). SystemPlayer.Open
-//      also rejects non-video paths at that choke point. Checked on both trees.
-//  28. Every interactive control in src/ClipVault.Win/**/*.xaml (Button, TextBox, ComboBox,
-//      ListBox, ListView, Expander, MenuFlyoutItem, etc.) carries a non-empty
-//      AutomationProperties.AutomationId. The first WinUI port shipped 60+ controls with
-//      none, so keyboard/screen-reader automation could not address them; new controls copy
-//      the nearest example, so the check names the tag and the attribute to add.
-//      Checked on both trees.
-//  29. XAML views use the built-in text styles, not FontSize literals: a TextBlock picks
-//      CaptionTextBlockStyle / BodyTextBlockStyle / BodyStrongTextBlockStyle /
-//      SubtitleTextBlockStyle via Style="{StaticResource ...}". The first WinUI port carried
-//      40+ raw FontSize values (11/12/14/15/16) across MainWindow, LibraryView and dialogs,
-//      which cannot follow the Fluent type ramp or theme scaling. Checked on both trees.
-//  30. Production WinUI code never calls the synchronous LibraryWorkspace I/O methods
+//      .githooks/** follow .editorconfig: CRLF + UTF-8 no BOM + final newline by default,
+//      LF for script/hook paths (error names file:line). [working tree]
+//  20. Main checkout stays on main and clean; develop in a linked worktree from
+//      `dotnet run scripts/worktree-add.cs -- <branch>` (links runtime/testdata assets). [working tree]
+//  21. Each .agents/skills/verify-clipvault/features/*.md (except README.md) keeps H1 + exact
+//      H2 order: Sub-features, How to get to it (user POV), Driving it with control-clipvault,
+//      Gotchas. Contract lives here, not in features/README.md. [working tree]
+//  22. Zip package version comes only from the tag on HEAD (no git describe, --dirty, short
+//      hash, --sort or csproj <Version>); cut by `git tag`. [both trees]
+//  23. Worktree creation has one path: `scripts/worktree-add.cs` (links runtime/ffmpeg,
+//      runtime/libmpv/win-x64, testdata/*.mp4); only that script may spell the raw command. [both trees]
+//  24. Any scripts/**.cs enabling EnableTrimAnalyzer must pass NuGetLockFilePath= to an
+//      ignored path (.artifacts/ or temp), copying packages.lock.json there first. [both trees]
+//  25. Numeric Task.Delay(...) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs must end
+//      with `// 固定等待：<reason>`; state waits use WaitUntilAsync/polling. [both trees]
+//  26. docs/releases/*.md must not commit or ship unfilled placeholders
+//      (PLACEHOLDER/TODO/TBD/FIXME); scripts/pack-zip.cs also refuses them. [both trees]
+//  27. Supported video extensions live only in VideoFormats.Extensions / IsVideoPath
+//      (src/ClipVault.Core/Media/VideoFormats.cs); SystemPlayer.Open rejects non-video. [both trees]
+//  28. Every interactive control in src/ClipVault.Win/**/*.xaml carries a non-empty
+//      AutomationProperties.AutomationId. [both trees]
+//  29. XAML views use built-in text styles (CaptionTextBlockStyle / BodyTextBlockStyle /
+//      BodyStrongTextBlockStyle / SubtitleTextBlockStyle via Style="{StaticResource ...}"),
+//      not FontSize literals. [both trees]
+//  30. Production WinUI code never calls synchronous LibraryWorkspace I/O on the UI thread
 //      (UseStore / RefreshFromStore / ApplyFilter / ResetFilter / LoadMore /
-//      SaveSelectedMetadata / DeleteSelectedCore / Reload*) on the UI thread: the first WinUI
-//      port did so at 8 sites and froze the window while RefreshFileStatuses scanned every
-//      entry with File.Exists. Use the *Async counterparts (or AttachStore on startup);
-//      synchronous methods stay for SelfTest/, Validation/ and windowless Verification only.
-//      Checked on both trees.
-//  31. The WinUI app references Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer with
-//      PrivateAssets=all: without it WUI0xxx-WUI4xxx (x:Bind modes, AutomationId, UWP
-//      leftovers) build green — the first WinUI port had no analyzer and 6 OneTime x:Bind
-//      warnings appeared only after it was added. Checked on both trees so `--ref` proves
-//      the historical gap.
-//  32. Every AppWindow.Resize call scales DIP dimensions by Win32.GetDpiForWindow(hwnd)/96:
-//      AppWindow.Resize takes physical pixels, and three call sites in the first WinUI port
-//      passed raw DIP numbers (MainWindow, DialogUtil, Phase1ValidationWindow), shrinking
-//      windows and dialogs on high-DPI displays. Checked on both trees.
-//  33. XML config files under tests/ (*.runsettings, *.csproj) must stay well-formed XML:
-//      XML comments cannot contain "--". During the test-layering refactor an agent wrote
-//      --filter / --full inside csproj and runsettings comments three times; MSBuild only
-//      reports the csproj at build time and VSTest only reports the runsettings when the
-//      suite starts. The error names file:line and the fix (remove "--" from comments).
-//      Checked on the working tree.
-//      (rules 22-33: 22-32 on both trees, 33 on the working tree)
-//  34. Live surfaces only name existing test sources: every tests/ClipVault.Tests/... path
-//      (glob * checks its parent directory) and every *Tests identifier mentioned in
-//      README/AGENTS/.agents must match a real file or [TestClass] under tests/. Splitting
-//      MediaModuleTests into Integration/Media/* left stale MediaModuleTests references in
-//      README and the media-process feature recipe; rule 13 only covered scripts. The error
-//      names file:line, the missing path/identifier and the fix. Working tree only.
-//  35. Tests stay on one framework and every test declares its layer: ClipVault.Tests.csproj
-//      references MSTest and no second framework (xunit/NUnit/TUnit), sets RunSettingsFilePath
-//      to ClipVault.Tests.runsettings (default filter TestCategory!=EndToEnd), while
-//      ClipVault.Tests.e2e.runsettings selects TestCategory=EndToEnd; every [TestClass] carries
-//      [TestCategory("Unit"|"Integration"|"EndToEnd")] except the assembly-init TestEnvironment.
-//      Choosing/keeping MSTest took several operator rounds; an untagged class slips into the
-//      default fast suite and can silently reintroduce runtime/testdata dependencies or skips.
-//      Working tree only.
-//  36. Keyframe parsing is scoped to the edit desk: a KeyframeSession may only be created in
-//      src/ClipVault.Win/MainWindow.Edit.cs (enter-edit orchestration; exit/dispose cancels its
-//      background scan and window probes). Open/playback paths must not start keyframe parsing:
-//      operators corrected this twice (playback-only viewing needs no parsing; the background
-//      track must stop when leaving edit). Enforced by the selftest guards too: default scenario
-//      asserts no session/keyframes in playback, M4 asserts the session exists in edit and is
-//      gone after exit.
+//      SaveSelectedMetadata / DeleteSelectedCore / Reload*); use *Async or AttachStore.
+//      Sync methods stay for SelfTest/, Validation/ and windowless Verification. [both trees]
+//  31. WinUI app references Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer with
+//      PrivateAssets=all (WUI0xxx-WUI4xxx stay enforced). [both trees]
+//  32. Every AppWindow.Resize call scales DIP dimensions by Win32.GetDpiForWindow(hwnd)/96. [both trees]
+//  33. tests/ XML configs (*.runsettings, *.csproj) must stay well-formed: XML comments
+//      cannot contain "--" (error names file:line). [working tree]
+//  34. Live surfaces only name existing test sources: tests/ClipVault.Tests/... paths and
+//      *Tests identifiers must match a real file or [TestClass] under tests/. [working tree]
+//  35. Tests stay on MSTest only; RunSettingsFilePath is ClipVault.Tests.runsettings (default
+//      filter TestCategory!=EndToEnd) with ClipVault.Tests.e2e.runsettings selecting EndToEnd;
+//      every [TestClass] carries [TestCategory("Unit"|"Integration"|"EndToEnd")] except
+//      TestEnvironment. [working tree]
+//  36. KeyframeSession may only be created in src/ClipVault.Win/MainWindow.Edit.cs; open and
+//      playback paths must not parse keyframes; selftests guard both. [both trees]
 //  37. Keyframe/cache tuning defaults and ranges live only in AppConfig (Default*/Min*/Max*
-//      constants): media-layer code and the settings dialog must reference those constants instead
-//      of writing numeric literals, and the media layer must not declare a second `Default*`
-//      numeric constant. Operators asked for time-bounded cache retention plus user-adjustable
-//      window radius/threads/capacity; duplicated literals drift and silently ignore settings.
+//      constants): no numeric literals in media layer or settings dialog, no second Default*
+//      constant. [both trees]
 //  38. Automated selftests never launch the OS shell association: Core.Verification and
-//      src/ClipVault.Win/SelfTest must pass a launcher callback to SystemPlayer.Open (never a
-//      literal null), and an M4-style button check must set SystemOpenLauncherOverride before
-//      calling OpenCurrentInSystemPlayer. The WinUI button itself must pass the override seam,
-//      not null. A real .mp4 ShellExecute popped Windows Media Player's first-run dialog on a
-//      clean machine, returned no Process, and failed the check on baseline too; production's
-//      user-initiated shell open stays intact, so a lint is the enforcement point. Checked on
-//      both trees.
+//      src/ClipVault.Win/SelfTest pass a launcher callback to SystemPlayer.Open (never
+//      null); M4-style button checks set SystemOpenLauncherOverride first; production's
+//      user-initiated shell open stays intact. [both trees]
 //
-// Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
-//   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
-//   dotnet run scripts/check-repeated-mistakes.cs -- --ref <git-ref>  # historical tree (proof of regression)
-//   dotnet run scripts/check-repeated-mistakes.cs -- --commit-msg <file>  # one commit message (git hook)
+// Usage (repo root; needs only the .NET SDK):
+//   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
+//   dotnet run scripts/check-repeated-mistakes.cs -- --ref <git-ref>  # historical tree (proof)
+//   dotnet run scripts/check-repeated-mistakes.cs -- --commit-msg <file>  # one commit message (hook)
 
 using System.Diagnostics;
 using System.Text;
