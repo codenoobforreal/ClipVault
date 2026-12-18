@@ -10,6 +10,7 @@ public static class AppServices
     public static AppConfig Config { get; private set; } = new();
     public static MediaTools Tools { get; private set; } = new();
     public static LibraryStore Library { get; private set; } = null!;
+    public static KeyframeCache Keyframes { get; private set; } = null!;
     public static string LibraryError { get; private set; } = "";
     private static bool _initialized;
 
@@ -31,6 +32,7 @@ public static class AppServices
         Tools = MediaTools.Create(Config);
 
         Library = new LibraryStore(AppPaths.LibraryDbPath);
+        Keyframes = new KeyframeCache(AppPaths.LibraryDbPath);
         try
         {
             Library.Initialize();

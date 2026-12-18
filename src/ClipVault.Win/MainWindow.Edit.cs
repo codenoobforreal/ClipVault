@@ -159,21 +159,38 @@ public sealed partial class MainWindow
         }
         ShowPlayerView();
         _editGeneration++;
+        int gen = _editGeneration;
         EditPanel.Visibility = Visibility.Visible;
         Timeline.Height = 68;
         _vm.EditSourceText = $"{Path.GetFileName(_source.OriginalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
 
-        // 关键帧列表：已由打开文件流程异步加载则复用；否则现场获取一次
+        // 关键帧：打开后渐进加载；裁剪点校验依赖全量列表，未补齐时等待后台扫描完成并提示
         IReadOnlyList<double> kfs = _vm.Keyframes;
-        if (kfs.Count == 0 && _tools.FfprobePath.Length > 0)
+        KeyframeSession? session = _keyframeSession;
+        bool sessionMatches = session is not null && PathEquals(session.FilePath, _source.OriginalPath);
+        if (sessionMatches && session!.IsComplete && session.Count > 0)
+        {
+            kfs = session.Snapshot();
+        }
+        if ((!sessionMatches || !session!.IsComplete) && _tools.FfprobePath.Length > 0)
         {
             try
             {
-                kfs = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, _source.OriginalPath);
-                if (!_closing)
+                if (sessionMatches)
                 {
-                    _vm.Keyframes = kfs;
+                    _vm.EditKeyframeText = $"关键帧 {session!.Count} 个，补齐中…";
+                    kfs = await session.EnsureCompleteAsync();
                 }
+                else
+                {
+                    _vm.EditKeyframeText = "关键帧加载中…";
+                    kfs = await KeyframeService.GetKeyframesAsync(_tools.FfprobePath, _source.OriginalPath);
+                }
+                if (_closing || gen != _editGeneration)
+                {
+                    return false;
+                }
+                _vm.Keyframes = kfs;
             }
             catch (Exception ex)
             {

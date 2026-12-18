@@ -2,9 +2,39 @@ using System.Globalization;
 
 namespace ClipVault.Media;
 
-/// <summary>用 ffprobe 提取视频流关键帧时间戳（秒），供时间轴显示与拖拽快速 seek 参考。</summary>
+/// <summary>
+/// 用 ffprobe 提取视频流关键帧时间戳（秒）：只读 packet 的 keyframe 标志而不解码帧，
+/// 供时间轴显示、拖拽预览参考与剪辑台关键帧校验使用。
+/// </summary>
 public static class KeyframeService
 {
+    /// <summary>关键帧扫描共用的字段：packet 的呈现时间与标志位（flags 含 K 即关键帧）。</summary>
+    public const string PacketFields = "packet=pts_time,flags";
+
+    /// <summary>全片顺序扫描参数：单线程 packet 读取（不解码），后台补齐与编辑前补齐共用。</summary>
+    public static IReadOnlyList<string> BuildFullScanArgs(string file) =>
+    [
+        "-v", "error", "-select_streams", "v:0", "-threads", "1",
+        "-show_entries", PacketFields, "-of", "csv=p=0", file,
+    ];
+
+    /// <summary>
+    /// 窗口扫描参数：从 <paramref name="startSeconds"/> 起读取 <paramref name="durationSeconds"/> 秒。
+    /// ffprobe 会 seek 到起点之前的关键帧并从实际落点计时长，调用方需要为窗口多留余量。
+    /// </summary>
+    public static IReadOnlyList<string> BuildWindowArgs(string file, double startSeconds, double durationSeconds)
+    {
+        string start = Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture);
+        string duration = Math.Max(0.001, durationSeconds).ToString("0.###", CultureInfo.InvariantCulture);
+        return
+        [
+            "-v", "error", "-select_streams", "v:0", "-threads", "1",
+            "-read_intervals", $"{start}%+{duration}",
+            "-show_entries", PacketFields, "-of", "csv=p=0", file,
+        ];
+    }
+
+    /// <summary>一次性取得全片关键帧列表（正常优先级）；渐进加载见 <see cref="KeyframeSession"/>。</summary>
     public static async Task<IReadOnlyList<double>> GetKeyframesAsync(
         string ffprobePath, string file, IMediaProcess? process = null, CancellationToken ct = default)
     {
@@ -13,13 +43,8 @@ public static class KeyframeService
 
         try
         {
-            var args = new[]
-            {
-                "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
-                "-show_entries", "frame=pts_time", "-of", "csv=p=0", file,
-            };
             var res = await (process ?? SystemMediaProcess.Instance)
-                .RunAsync(ffprobePath, args, ct: ct).ConfigureAwait(false);
+                .RunAsync(ffprobePath, BuildFullScanArgs(file), ct: ct).ConfigureAwait(false);
             if (res.ExitCode != 0) return new List<double>();
             return Parse(res.Stdout);
         }
@@ -30,20 +55,51 @@ public static class KeyframeService
         }
     }
 
-    /// <summary>解析 ffprobe csv=p=0 的 pts_time 输出：跳过无效行，只保留递增时间戳。</summary>
+    /// <summary>
+    /// 解析 ffprobe 输出的关键帧时间戳：支持 packet csv（pts_time,flags，仅含 K 标志算关键帧）与单列时间戳；
+    /// 跳过无效行，去重并按时间升序返回。
+    /// </summary>
     public static IReadOnlyList<double> Parse(string stdout)
     {
         var result = new List<double>();
         if (string.IsNullOrEmpty(stdout)) return result;
         foreach (var raw in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            var line = raw.Trim().TrimEnd(',');
-            if (line.Length == 0 || line.Contains('N')) continue;
-            if (double.TryParse(line, NumberStyles.Float, CultureInfo.InvariantCulture, out var t) && t >= 0 && !double.IsNaN(t))
+            if (TryParsePacketLine(raw) is double t)
             {
-                if (result.Count == 0 || t > result[^1] + 1e-4) result.Add(t);
+                result.Add(t);
             }
         }
-        return result;
+        if (result.Count <= 1) return result;
+        result.Sort();
+        var deduped = new List<double>(result.Count) { result[0] };
+        for (int i = 1; i < result.Count; i++)
+        {
+            if (result[i] > deduped[^1] + 1e-4) deduped.Add(result[i]);
+        }
+        return deduped;
+    }
+
+    /// <summary>解析一行 packet 输出：返回关键帧时间戳；非关键帧、无效行或负时间返回 null。</summary>
+    public static double? TryParsePacketLine(string line)
+    {
+        var s = line.Trim();
+        if (s.Length == 0) return null;
+        string timePart;
+        int comma = s.IndexOf(',');
+        if (comma >= 0)
+        {
+            if (!s[(comma + 1)..].Contains('K')) return null;
+            timePart = s[..comma];
+        }
+        else
+        {
+            timePart = s;
+        }
+        if (timePart.Length == 0 || timePart.Contains('N')) return null;
+        return double.TryParse(timePart, NumberStyles.Float, CultureInfo.InvariantCulture, out double t)
+               && t >= 0 && !double.IsNaN(t) && !double.IsInfinity(t)
+            ? t
+            : null;
     }
 }

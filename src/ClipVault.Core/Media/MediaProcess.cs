@@ -47,10 +47,31 @@ public interface IMediaProcess
         CancellationToken ct = default);
 }
 
+/// <summary>媒体进程调度优先级：后台关键帧补齐用低优先级，避免与播放、界面抢 CPU。</summary>
+public enum MediaProcessPriority
+{
+    Normal,
+    BelowNormal,
+}
+
+/// <summary>
+/// 流式媒体进程 seam：stdout 按行回调，供需要渐进产出结果的后台扫描（关键帧补齐）使用。
+/// 进程启动、优先级与取消清理仍集中在本 module 的真实 adapter 内。
+/// </summary>
+public interface IMediaStreamProcess
+{
+    Task<MediaProcessResult> RunStreamAsync(
+        string exePath,
+        IReadOnlyList<string> args,
+        Action<string> onStdoutLine,
+        MediaProcessPriority priority = MediaProcessPriority.Normal,
+        CancellationToken ct = default);
+}
+
 /// <summary>
 /// 真实进程 adapter：负责启动、stdout/stderr 读取、-progress pipe:1 解析、取消时杀进程树与退出码返回。
 /// </summary>
-public sealed class SystemMediaProcess : IMediaProcess
+public sealed class SystemMediaProcess : IMediaProcess, IMediaStreamProcess
 {
     public static readonly SystemMediaProcess Instance = new();
 
@@ -166,6 +187,101 @@ public sealed class SystemMediaProcess : IMediaProcess
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw new OperationCanceledException(ct);
+        }
+    }
+
+    public async Task<MediaProcessResult> RunStreamAsync(
+        string exePath,
+        IReadOnlyList<string> args,
+        Action<string> onStdoutLine,
+        MediaProcessPriority priority = MediaProcessPriority.Normal,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var tool = ToolName(exePath);
+        var psi = new ProcessStartInfo
+        {
+            FileName = exePath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+
+        using var proc = new Process { StartInfo = psi };
+        try
+        {
+            if (!proc.Start())
+                throw new InvalidOperationException($"无法启动 {tool} 进程");
+        }
+        catch (Exception ex) when (ex is not InvalidOperationException)
+        {
+            throw new InvalidOperationException($"无法启动 {tool} 进程：{ex.Message}", ex);
+        }
+        if (priority == MediaProcessPriority.BelowNormal)
+        {
+            try
+            {
+                proc.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch
+            {
+                // 进程可能已退出或不支持设置优先级：仍继续执行
+            }
+        }
+
+        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
+        using var reg = ct.Register(() =>
+        {
+            try
+            {
+                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // 进程可能已退出
+            }
+        });
+
+        try
+        {
+            string? line;
+            while ((line = await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)) != null)
+            {
+                onStdoutLine(line);
+            }
+            await proc.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return new MediaProcessResult
+            {
+                ToolName = tool,
+                ExitCode = proc.ExitCode,
+                Stderr = stderr,
+            };
+        }
+        catch (IOException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch
+        {
+            try
+            {
+                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // 进程可能已退出
+            }
+            throw;
         }
     }
 

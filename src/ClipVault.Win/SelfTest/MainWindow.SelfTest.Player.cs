@@ -66,6 +66,15 @@ public sealed partial class MainWindow
             await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 3000);
             await WaitUntilAsync(() => !player.IsPaused && player.Position > 0.05, 3000, 25);
 
+            // ---------- 1b. 打开后焦点离开「打开视频」按钮 ----------
+            var focusedAfterOpen = Root.XamlRoot is null ? null : FocusManager.GetFocusedElement(Root.XamlRoot);
+            bool timelineFocused = ReferenceEquals(focusedAfterOpen, Timeline);
+            bool openButtonPassive = !OpenButton.AllowFocusOnInteraction;
+            report.Metrics["focus_after_open"] = focusedAfterOpen is Microsoft.UI.Xaml.FrameworkElement fe ? fe.Name : focusedAfterOpen?.GetType().Name ?? "(none)";
+            report.Metrics["open_button_allow_focus_on_interaction"] = OpenButton.AllowFocusOnInteraction;
+            report.AddCheck("打开后焦点落在时间轴而非「打开视频」按钮", timelineFocused && openButtonPassive,
+                $"打开后焦点={report.Metrics["focus_after_open"]}（期望 Timeline）；OpenButton.AllowFocusOnInteraction={OpenButton.AllowFocusOnInteraction}（期望 False，点击不抢焦点）");
+
             // ---------- 2. 播放推进 ----------
             double p1 = player.Position;
             await Task.Delay(1000); // 固定等待：测 1s 内播放位置推进量

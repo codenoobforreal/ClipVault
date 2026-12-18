@@ -36,6 +36,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private IntPtr _mainHwnd;
     private IntPtr _mpvHwnd;
     private MpvPlayer? _player;
+    private KeyframeSession? _keyframeSession;
     private long? _currentEntryId;
     private MediaInfo? _mediaInfo;
 
@@ -95,6 +96,7 @@ public sealed partial class MainWindow : Window, IDisposable
         AddPlayerAccelerator(Windows.System.VirtualKey.Space, TogglePlayPause);
         AddPlayerAccelerator(Windows.System.VirtualKey.Left, () => HandleRelativeSeek(-5));
         AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => HandleRelativeSeek(5));
+        Root.PreviewKeyDown += OnRootPreviewKeyDown;
 
         Root.Loaded += OnRootLoaded;
         Root.SizeChanged += (_, _) => RepositionChild();
@@ -730,22 +732,90 @@ public sealed partial class MainWindow : Window, IDisposable
         UpdatePlaybackBadge();
 
         _source.LoadOriginal();
+        FocusPlayerSurface();
+        StartKeyframeSession(path, seq);
+    }
 
-        if (_tools.FfprobePath.Length > 0)
+    /// <summary>
+    /// 打开文件后把键盘焦点从工具栏按钮移到播放区域（时间轴）：
+    /// 空间键等播放快捷键不再被仍持有焦点的「打开视频」按钮截走。
+    /// </summary>
+    private void FocusPlayerSurface()
+    {
+        try
         {
-            string ffprobe = _tools.FfprobePath;
-            _ = Task.Run(async () =>
-            {
-                var kfs = await KeyframeService.GetKeyframesAsync(ffprobe, path);
-                _dispatcher.TryEnqueue(() =>
-                {
-                    if (_source.IsCurrentOpen(seq) && !_closing)
-                    {
-                        _vm.Keyframes = kfs;
-                    }
-                });
-            });
+            Timeline.Focus(FocusState.Programmatic);
         }
+        catch
+        {
+            // 焦点切换失败不影响播放；空格键仍由 Root.PreviewKeyDown 兜底
+        }
+    }
+
+    /// <summary>
+    /// 启动当前文件的渐进式关键帧加载会话：先查缓存，未命中则后台低优先级补齐 + 播放头附近窗口优先。
+    /// 旧会话（上一个文件）在这里释放并取消其扫描/探针。
+    /// </summary>
+    private void StartKeyframeSession(string path, int seq)
+    {
+        _keyframeSession?.Dispose();
+        _keyframeSession = null;
+        if (_tools.FfprobePath.Length == 0)
+        {
+            return;
+        }
+        var session = new KeyframeSession(_tools.FfprobePath, path, AppServices.Keyframes);
+        _keyframeSession = session;
+        bool completedLogged = false;
+        session.Changed += list => _dispatcher.TryEnqueue(() =>
+        {
+            if (_closing || !ReferenceEquals(_keyframeSession, session) || !_source.IsCurrentOpen(seq))
+            {
+                return;
+            }
+            _vm.Keyframes = list;
+            if (!completedLogged && session.IsComplete)
+            {
+                completedLogged = true;
+                DiagLog.Write($"keyframes complete: count={list.Count}; path={path}");
+            }
+        });
+        session.Start();
+        session.RequestWindow(_player?.Position ?? 0);
+    }
+
+    /// <summary>播放头移动/跳转时请求解析其附近窗口；已覆盖或已完成时内部直接忽略。</summary>
+    private void RequestKeyframeWindow(double seconds)
+    {
+        _keyframeSession?.RequestWindow(seconds);
+    }
+
+    /// <summary>
+    /// 播放器视图内空格键统一为播放/暂停：在路由到聚焦控件之前拦截，
+    /// 避免焦点落在任意按钮上时空格触发该按钮（打开文件选择框、切换剪辑等）。
+    /// 文本框输入与画质下拉展开时让位；焦点在播放/暂停按钮自身时交给按钮原生处理（效果一致且避免双触发）。
+    /// </summary>
+    private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        _ = sender;
+        if (e.Key != Windows.System.VirtualKey.Space)
+        {
+            return;
+        }
+        if (IsTextInputFocused() || QualityBox.IsDropDownOpen)
+        {
+            return;
+        }
+        if (PlayerRoot.Visibility != Visibility.Visible || _player is null || !_vm.HasFile)
+        {
+            return;
+        }
+        if (Root.XamlRoot is not null && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), PlayPauseButton))
+        {
+            return;
+        }
+        TogglePlayPause();
+        e.Handled = true;
     }
 
     // ---------------------------------------------------------------- 媒体库条目 → 播放器 / 系统播放器
@@ -891,9 +961,11 @@ public sealed partial class MainWindow : Window, IDisposable
             {
                 // 片尾停帧时保持进度条与时间显示在完整时长（mpv 最后一条 time-pos 常为 11.99）
                 _vm.PositionSeconds = _source.Duration > 0 ? _source.Duration : seconds;
+                RequestKeyframeWindow(_vm.PositionSeconds);
                 return;
             }
             _vm.SetPosition(seconds);
+            RequestKeyframeWindow(seconds);
         });
         player.DurationChanged += duration => _dispatcher.TryEnqueue(() =>
         {
@@ -1064,6 +1136,7 @@ public sealed partial class MainWindow : Window, IDisposable
             target = Math.Max(0, _source.Duration - 0.05);
         }
         MarkSeekedAwayFromEnd(target);
+        RequestKeyframeWindow(target);
         _player.SeekExact(target);
     }
 
@@ -1090,6 +1163,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         // 单击任意位置：精确 seek 并开始播放（原本暂停或已到片尾则恢复播放）
         MarkSeekedAwayFromEnd(seconds);
+        RequestKeyframeWindow(seconds);
         _player.SeekExact(seconds);
         if (_player.IsPaused || _player.EofReached)
         {
@@ -1117,6 +1191,7 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         // 松手：精确 seek
         MarkSeekedAwayFromEnd(seconds);
+        RequestKeyframeWindow(seconds);
         _player.SeekExact(seconds);
     }
 
@@ -1171,6 +1246,8 @@ public sealed partial class MainWindow : Window, IDisposable
         _ = args;
         _closing = true;
         _source.CancelProxyJob();
+        _keyframeSession?.Dispose();
+        _keyframeSession = null;
         try
         {
             ExitEditMode();
