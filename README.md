@@ -164,7 +164,7 @@ ClipVault/
 | `src/ClipVault.Core/Verification/` | 无窗口流程自测与验证模块 |
 | `src/ClipVault.Core/ViewModels/` | 视图模型与工作台编排（无界面框架依赖） |
 | `scripts/` | 测试视频生成、绿色打包、取运行时、静态门禁与防复发规则脚本（均为 C# file-based app） |
-| `tests/ClipVault.Tests/` | MSTest 4.5.2 分层测试：Unit（纯逻辑）+ Integration（本地库/文件/假 adapter）默认运行；EndToEnd（真实 ffmpeg/libmpv/testdata）用专用 settings 显式运行；细节见 `docs/test-architecture.md`（严格档与主工程一致） |
+| `tests/ClipVault.Tests/` | MSTest 分层测试：默认快速套件 + 显式 EndToEnd（分层边界见 `docs/test-architecture.md`；严格档与主工程一致） |
 | `testdata/` | M0–M5 与媒体进程 module 自测/回归 JSON 记录；`*.mp4` 由脚本重建 |
 | `docs/` | 项目方案与验证报告 |
 | `docs/agents/` | agent 工作约定：问题跟踪、标签和领域文档 |
