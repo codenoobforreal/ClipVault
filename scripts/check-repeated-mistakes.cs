@@ -152,7 +152,13 @@
 //      AppWindow.Resize takes physical pixels, and three call sites in the first WinUI port
 //      passed raw DIP numbers (MainWindow, DialogUtil, Phase1ValidationWindow), shrinking
 //      windows and dialogs on high-DPI displays. Checked on both trees.
-//      (rules 22-32 are checked on both trees)
+//  33. XML config files under tests/ (*.runsettings, *.csproj) must stay well-formed XML:
+//      XML comments cannot contain "--". During the test-layering refactor an agent wrote
+//      --filter / --full inside csproj and runsettings comments three times; MSBuild only
+//      reports the csproj at build time and VSTest only reports the runsettings when the
+//      suite starts. The error names file:line and the fix (remove "--" from comments).
+//      Checked on the working tree.
+//      (rules 22-33: 22-32 on both trees, 33 on the working tree)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -162,6 +168,8 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 
 const string CoreSrc = "src/ClipVault.Core";
 const string WinSrc = "src/ClipVault.Win";
@@ -271,6 +279,7 @@ try
         errors.AddRange(CheckEditorConfigFormat(root));
         errors.AddRange(CheckMainWorktreeClean(root));
         errors.AddRange(CheckFeatureRecipeFormat(root));
+        errors.AddRange(CheckTestXmlConfigs(root));
     }
 }
 catch (Exception ex)
@@ -293,7 +302,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, and test-xml-config rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -810,6 +819,40 @@ static List<string> CheckProjectConsistency(string root)
         if (!mode.Success || mode.Groups[1].Value is not ("Recommended" or "All"))
         {
             errors.Add($"{rel}: AnalysisMode must be Recommended or All, same as {Csproj}");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 33
+
+static List<string> CheckTestXmlConfigs(string root)
+{
+    var errors = new List<string>();
+    string testsDir = Path.Combine(root, "tests");
+    if (!Directory.Exists(testsDir))
+    {
+        return errors;
+    }
+    var candidates = Directory.EnumerateFiles(testsDir, "*", SearchOption.AllDirectories)
+        .Where(p => (p.EndsWith(".runsettings", StringComparison.OrdinalIgnoreCase) ||
+                     p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) &&
+                    !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") &&
+                    !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+        .Order(StringComparer.Ordinal);
+    foreach (var path in candidates)
+    {
+        string rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+        try
+        {
+            XDocument.Parse(File.ReadAllText(path), LoadOptions.SetLineInfo);
+        }
+        catch (XmlException ex)
+        {
+            int line = ex.LineNumber;
+            errors.Add($"{rel}:{line}: XML 解析失败（{ex.Message}）；测试配置必须保持良构：XML 注释内不能写连续的 \"--\"" +
+                       "（例如 --filter、--full 要改写成 filter/full 或在注释外写），特殊字符转义为 &amp;/&lt;；" +
+                       "改完运行 dotnet test --no-build 验证，不要用 sed 直接改写 XML");
         }
     }
     return errors;
