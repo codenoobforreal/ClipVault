@@ -165,6 +165,14 @@
 //      MediaModuleTests into Integration/Media/* left stale MediaModuleTests references in
 //      README and the media-process feature recipe; rule 13 only covered scripts. The error
 //      names file:line, the missing path/identifier and the fix. Working tree only.
+//  35. Tests stay on one framework and every test declares its layer: ClipVault.Tests.csproj
+//      references MSTest and no second framework (xunit/NUnit/TUnit), sets RunSettingsFilePath
+//      to ClipVault.Tests.runsettings (default filter TestCategory!=EndToEnd), while
+//      ClipVault.Tests.e2e.runsettings selects TestCategory=EndToEnd; every [TestClass] carries
+//      [TestCategory("Unit"|"Integration"|"EndToEnd")] except the assembly-init TestEnvironment.
+//      Choosing/keeping MSTest took several operator rounds; an untagged class slips into the
+//      default fast suite and can silently reintroduce runtime/testdata dependencies or skips.
+//      Working tree only.
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -287,6 +295,7 @@ try
         errors.AddRange(CheckFeatureRecipeFormat(root));
         errors.AddRange(CheckTestXmlConfigs(root));
         errors.AddRange(CheckTestReferences(root));
+        errors.AddRange(CheckTestLayering(root));
     }
 }
 catch (Exception ex)
@@ -309,7 +318,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, and test-reference rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, and test-layering rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -927,6 +936,108 @@ static List<string> CheckTestReferences(string root)
                 }
                 errors.Add($"{rel}:{lineno}: 引用了不存在的测试类/文件标识 {token}；测试拆分/改名后同步更新文档" +
                            "（如 MediaModuleTests 已拆到 Integration/Media/* 与 Integration/Playback/*），未知名字会被维护者当成可复制的真实现");
+            }
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 35
+
+static List<string> CheckTestLayering(string root)
+{
+    var errors = new List<string>();
+    string testsDir = Path.Combine(root, "tests", "ClipVault.Tests");
+    string csprojRel = "tests/ClipVault.Tests/ClipVault.Tests.csproj";
+    string csprojPath = Path.Combine(root, csprojRel);
+    if (!File.Exists(csprojPath))
+    {
+        errors.Add($"{csprojRel}: 缺少测试工程文件；测试分层约定见 docs/test-architecture.md");
+        return errors;
+    }
+    string csproj = File.ReadAllText(csprojPath);
+    var packages = Regex.Matches(csproj, @"<PackageReference\s+Include=""([^""]+)""")
+        .Select(m => m.Groups[1].Value).ToList();
+    if (!packages.Any(p => p.Equals("MSTest", StringComparison.OrdinalIgnoreCase) ||
+                           p.StartsWith("MSTest.", StringComparison.OrdinalIgnoreCase)))
+    {
+        errors.Add($"{csprojRel}: 缺少 MSTest 包引用；本仓库测试单框架为 MSTest 4.5.2（见 docs/test-architecture.md），" +
+                   "框架变更需操作者明确决定并同步文档与锁文件");
+    }
+    string[] competing = ["xunit", "nunit", "tunit", "fixie"];
+    foreach (string pkg in packages)
+    {
+        string lower = pkg.ToLowerInvariant();
+        if (competing.Any(c => lower == c || lower.StartsWith(c + ".", StringComparison.Ordinal) ||
+                               lower.StartsWith(c + "2", StringComparison.Ordinal) ||
+                               lower.StartsWith(c + "3", StringComparison.Ordinal)))
+        {
+            errors.Add($"{csprojRel}: 不要引入第二套测试框架 {pkg}；测试工程保持 MSTest 4.5.2 单框架" +
+                       "（默认快速套件 Unit + Integration，真实工具走 EndToEnd；见 docs/test-architecture.md），" +
+                       "混用两套发现器/断言会拖慢启动与报告并带来维护分叉");
+        }
+    }
+
+    string fastRel = "tests/ClipVault.Tests/ClipVault.Tests.runsettings";
+    string e2eRel = "tests/ClipVault.Tests/ClipVault.Tests.e2e.runsettings";
+    if (!Regex.IsMatch(csproj, @"<RunSettingsFilePath>[^<]*ClipVault\.Tests\.runsettings</RunSettingsFilePath>"))
+    {
+        errors.Add($"{csprojRel}: 缺少指向 ClipVault.Tests.runsettings 的 RunSettingsFilePath；" +
+                   "默认 dotnet test 必须只跑快速套件（TestCategory!=EndToEnd），真实媒体集成显式用 e2e settings");
+    }
+    string fastSettings = Path.Combine(root, fastRel);
+    string e2eSettings = Path.Combine(root, e2eRel);
+    if (!File.Exists(fastSettings) || !File.ReadAllText(fastSettings).Contains("TestCategory!=EndToEnd", StringComparison.Ordinal))
+    {
+        errors.Add($"{fastRel}: 缺少默认快速套件过滤 TestCategory!=EndToEnd；默认套件必须零外部依赖、零跳过");
+    }
+    if (!File.Exists(e2eSettings) || !File.ReadAllText(e2eSettings).Contains("TestCategory=EndToEnd", StringComparison.Ordinal))
+    {
+        errors.Add($"{e2eRel}: 缺少真实媒体集成过滤 TestCategory=EndToEnd；EndToEnd 只能显式开启");
+    }
+
+    if (!Directory.Exists(testsDir))
+    {
+        return errors;
+    }
+    string[] allowedCategories = ["Unit", "Integration", "EndToEnd"];
+    foreach (var file in Directory.EnumerateFiles(testsDir, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+    {
+        if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") ||
+            file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+        {
+            continue;
+        }
+        string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+        string text = File.ReadAllText(file);
+        bool assemblyInit = text.Contains("[AssemblyInitialize]", StringComparison.Ordinal) ||
+                            text.Contains("[AssemblyCleanup]", StringComparison.Ordinal);
+        foreach (Match match in Regex.Matches(text, @"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)"))
+        {
+            int start = Math.Max(0, match.Index - 600);
+            string prefix = text[start..match.Index];
+            if (!prefix.Contains("[TestClass]", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            string className = match.Groups[1].Value;
+            Match category = Regex.Match(prefix, @"\[TestCategory\(""([^""]+)""\)\]");
+            if (!category.Success)
+            {
+                if (assemblyInit)
+                {
+                    continue;
+                }
+                errors.Add($"{rel}: TestClass {className} 未标注 TestCategory；按 docs/test-architecture.md 补 " +
+                           "[TestCategory(\"Unit\")]（纯逻辑）、\"Integration\"（本地库/文件/假 adapter）或 \"EndToEnd\"（真实工具），" +
+                           "未标注会混进默认快速套件并可能重新引入外部依赖或跳过");
+                continue;
+            }
+            string value = category.Groups[1].Value;
+            if (!allowedCategories.Contains(value, StringComparer.Ordinal))
+            {
+                errors.Add($"{rel}: TestClass {className} 的 TestCategory(\"{value}\") 不在允许集合 Unit/Integration/EndToEnd 中；" +
+                           "分层与运行方式见 docs/test-architecture.md");
             }
         }
     }
