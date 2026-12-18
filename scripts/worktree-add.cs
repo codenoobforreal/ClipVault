@@ -122,6 +122,8 @@ if (!noLink)
     }
 }
 
+// 预建 .artifacts，门禁日志重定向等直接可用；各工作树证据独立，长期证据归档到主工作树。
+Directory.CreateDirectory(Path.Combine(targetDir, ".artifacts"));
 Console.WriteLine($"[worktree-add] 已创建工作树：{targetDir}（分支 {branch}，{(branchExists ? "检出已有分支" : "新建分支")}）");
 Console.WriteLine($"[worktree-add] 下一步：cd \"{targetDir}\" && dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug");
 return 0;

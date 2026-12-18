@@ -14,7 +14,8 @@
 //
 // 用法（仓库根目录，须先打 tag）：
 //   git tag -a vX.Y.Z -m "vX.Y.Z"
-//   dotnet run scripts/pack-zip.cs
+//   dotnet run scripts/pack-zip.cs [-- --verify]
+//   --verify 在打包完成后对 dist 产物跑 doctor 与全部 --selftest* 场景（使用隔离根目录）。
 
 using System.Diagnostics;
 using System.IO.Compression;
@@ -22,6 +23,24 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
+
+bool verify = false;
+foreach (var arg in args)
+{
+    switch (arg)
+    {
+        case "-h" or "--help":
+            Console.WriteLine("用法: dotnet run scripts/pack-zip.cs -- [--verify]");
+            Console.WriteLine("  --verify  打包完成后在 dist 产物上运行 doctor 与全部 --selftest* 场景（使用隔离根目录）");
+            return 0;
+        case "--verify":
+            verify = true;
+            break;
+        default:
+            Console.Error.WriteLine($"[pack-zip] 错误：未知参数 {arg}（--help 查看用法）");
+            return 2;
+    }
+}
 
 string root = FindRepoRoot(Environment.CurrentDirectory);
 string distDir = Path.Combine(root, "dist");
@@ -63,7 +82,7 @@ if (File.Exists(zipPath) && IsUsableZip(zipPath))
     {
         Console.WriteLine($"[pack-zip] 已清理 {skippedRemoved} 个旧版本包");
     }
-    return 0;
+    return Finish(verify, root, version);
 }
 
 Console.WriteLine("[pack-zip] 版本变动或旧包失效，重新构建绿色目录…");
@@ -115,7 +134,59 @@ if (removed > 0)
 {
     Console.WriteLine($"[pack-zip] 已清理 {removed} 个旧版本包");
 }
-return 0;
+return Finish(verify, root, version);
+
+static int Finish(bool verify, string root, string version)
+{
+    if (!verify)
+    {
+        Console.WriteLine("[pack-zip] 发布后验证建议：dotnet run scripts/pack-zip.cs -- --verify");
+        return 0;
+    }
+    return RunDistVerification(root, version);
+}
+
+static int RunDistVerification(string root, string version)
+{
+    string helper = Path.Combine(root, ".agents", "skills", "verify-clipvault", "scripts", "control_clipvault.cs");
+    string video = Path.Combine(root, "testdata", "clip_4k_h264.mp4");
+    if (!File.Exists(helper))
+    {
+        Console.Error.WriteLine($"[pack-zip] 错误：缺少验证助手 {helper}");
+        return 1;
+    }
+    if (!File.Exists(video))
+    {
+        Console.Error.WriteLine($"[pack-zip] 错误：缺少测试片 {video}；先运行 dotnet run scripts/make-testdata.cs");
+        return 1;
+    }
+    Console.WriteLine("[pack-zip] 在 dist 产物上运行 doctor 与全部 --selftest* 场景（隔离根目录）…");
+    string doctorRoot = Path.Combine(root, ".artifacts", "verify-clipvault", "roots", $"pack-zip-{version}-doctor");
+    int doctor = RunStreamed("dotnet", root,
+        ["run", helper, "--", "doctor", "--target", "dist", "--root", doctorRoot]);
+    if (doctor != 0)
+    {
+        Console.Error.WriteLine($"[pack-zip] FAIL: doctor --target dist (exit {doctor})");
+        return doctor;
+    }
+    string[] scenarios = ["default", "eof", "proxy-failure", "library", "m2", "m3", "m4", "m5", "media"];
+    foreach (var scenario in scenarios)
+    {
+        string name = $"pack-zip-{version}-{scenario}";
+        string scenarioRoot = Path.Combine(root, ".artifacts", "verify-clipvault", "roots", name);
+        int rc = RunStreamed("dotnet", root,
+            ["run", helper, "--", "selftest", "--target", "dist", "--scenario", scenario,
+             "--video", video, "--name", name, "--root", scenarioRoot]);
+        if (rc != 0)
+        {
+            Console.Error.WriteLine($"[pack-zip] FAIL: selftest {scenario} (exit {rc})");
+            return rc;
+        }
+        Console.WriteLine($"[pack-zip] selftest {scenario}: PASS");
+    }
+    Console.WriteLine("[pack-zip] 发布后验证 PASS（doctor + 全部自测场景）");
+    return 0;
+}
 
 // 只保留最新版本包，返回清理掉的个数
 static int KeepOnlyLatest(string distDir, string keepName)
