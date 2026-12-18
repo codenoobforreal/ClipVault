@@ -19,6 +19,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
@@ -33,6 +34,22 @@ if (version.Length == 0)
 }
 string zipName = $"ClipVault-{version}.zip";
 string zipPath = Path.Combine(distDir, zipName);
+
+// 发布说明必须存在且不能残留占位符：tag 与发布说明在发布点必须闭合，不能事后 amend 重打标签
+string releaseNote = Path.Combine(root, "docs", "releases", version + ".md");
+if (!File.Exists(releaseNote))
+{
+    throw new InvalidOperationException(
+        $"[pack-zip] 错误：缺少发布说明 docs/releases/{version}.md；先按发布流程写发布说明并提交，再打 tag 打包");
+}
+var placeholder = Regex.Match(File.ReadAllText(releaseNote),
+    @"(?<![A-Za-z0-9])(PLACEHOLDER|TODO|TBD|FIXME)(?![A-Za-z0-9])", RegexOptions.IgnoreCase);
+if (placeholder.Success)
+{
+    throw new InvalidOperationException(
+        $"[pack-zip] 错误：发布说明 docs/releases/{version}.md 含未填写占位符 '{placeholder.Value}'；" +
+        "先填入实测值或删掉该数字，再按发布流程提交与打 tag");
+}
 
 Console.WriteLine($"[pack-zip] version: {version}");
 Console.WriteLine($"[pack-zip] target: {zipPath}");

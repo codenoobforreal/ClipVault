@@ -71,9 +71,10 @@
 //      via -c overrides, never persisted.
 //  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12). The GitHub App key stays
 //      in ~/.ssh/; a committed key is a permanent leak that rewriting history does not undo.
-//  19. Text files under src/, tests/, root docs (README/AGENTS/editorconfig/global.json),
-//      scripts/**.cs, .agents/**.cs and .githooks/** keep the .editorconfig line ending/encoding/
-//      final-newline rules: CRLF and UTF-8 without BOM by default, LF for the script/hook paths.
+//  19. Text files under src/, tests/, docs/releases/*.md, root docs (README/AGENTS/
+//      THIRD-PARTY-NOTICES/editorconfig/global.json), scripts/**.cs, .agents/**.cs and
+//      .githooks/** keep the .editorconfig line ending/encoding/final-newline rules:
+//      CRLF and UTF-8 without BOM by default, LF for the script/hook paths.
 //      dotnet format only covers C# projects; markdown, axaml, json and csproj silently drift
 //      when edited with sed/redirects or written by tools that default to LF. The error names
 //      file and line.
@@ -111,7 +112,13 @@
 //      src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs must end with `// 固定等待：<reason>`.
 //      State waits use WaitUntilAsync/polling; only observation windows or process settle
 //      earn a fixed delay. Checked on both trees so `--ref` catches the historical waits.
-//      (rules 22-25 are checked on both trees)
+//  26. Release notes under docs/releases/*.md must not commit or ship unfilled placeholders
+//      (PLACEHOLDER/TODO/TBD/FIXME): fill the measured value or drop the number before
+//      committing and tagging. A placeholder once reached a tagged release and forced a local
+//      amend + re-tag (operators cannot push a tag whose release note contradicts it).
+//      scripts/pack-zip.cs also refuses to cut a zip when the tag's release note is missing or
+//      still has placeholders. Checked on both trees (working tree + --ref).
+//      (rules 22-26 are checked on both trees)
 //
 // Usage (repository root; needs only the .NET SDK — no Python, bash or PowerShell):
 //   dotnet run scripts/check-repeated-mistakes.cs                 # working tree
@@ -204,6 +211,7 @@ try
     errors.AddRange(CheckTrimLockIsolation(root, gitRef));
     errors.AddRange(CheckSelfTestFixedWaits(root, gitRef));
     errors.AddRange(CheckCommits(root));
+    errors.AddRange(CheckReleaseNotes(root, gitRef));
     errors.AddRange(CheckColors(root, gitRef));
     errors.AddRange(CheckAppResources(root, gitRef));
     errors.AddRange(CheckWarningPragmas(root, gitRef));
@@ -244,7 +252,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, worktree-single-way, trim-lock-isolation, selftest-wait-reason, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, worktree-single-way, trim-lock-isolation, selftest-wait-reason, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, and feature-recipe-format rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -954,7 +962,15 @@ static List<string> CheckEditorConfigFormat(string root)
             }
         }
     }
-    foreach (var rel in new[] { "README.md", "AGENTS.md", ".editorconfig", "global.json" })
+    string releasesDir = Path.Combine(root, "docs", "releases");
+    if (Directory.Exists(releasesDir))
+    {
+        foreach (var path in Directory.EnumerateFiles(releasesDir, "*.md", SearchOption.TopDirectoryOnly))
+        {
+            files.Add(Path.GetRelativePath(root, path).Replace('\\', '/'));
+        }
+    }
+    foreach (var rel in new[] { "README.md", "AGENTS.md", "THIRD-PARTY-NOTICES.md", ".editorconfig", "global.json" })
     {
         if (File.Exists(Path.Combine(root, rel)))
         {
@@ -1218,6 +1234,50 @@ static List<string> CheckSelfTestFixedWaits(string root, string? gitRef)
             }
             errors.Add($"{rel}:{i + 1}: 字面量 Task.Delay 没有理由；能轮询状态就改用 WaitUntilAsync 或状态循环，" +
                        "确实需要固定观察窗口/等外部进程时在行尾注明 `// 固定等待：<理由>`");
+        }
+    }
+    return errors;
+}
+
+// --------------------------------------------------------------------------- rule 26
+
+static List<string> CheckReleaseNotes(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    var placeholderRe = new Regex(@"(?<![A-Za-z0-9])(PLACEHOLDER|TODO|TBD|FIXME)(?![A-Za-z0-9])", RegexOptions.IgnoreCase);
+    IEnumerable<(string Rel, string Text)> notes;
+    if (gitRef is not null)
+    {
+        notes = GitTree(root, gitRef, "docs/releases")
+            .Where(rel => rel.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(rel => rel, StringComparer.Ordinal)
+            .Select(rel => (rel, RunGit(root, ["show", $"{gitRef}:{rel}"])));
+    }
+    else
+    {
+        string dir = Path.Combine(root, "docs", "releases");
+        if (!Directory.Exists(dir))
+        {
+            return errors;
+        }
+        notes = Directory.EnumerateFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .Select(path => (Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllText(path)));
+    }
+    foreach (var (rel, text) in notes)
+    {
+        int lineno = 0;
+        foreach (var line in SplitLines(text))
+        {
+            lineno++;
+            var m = placeholderRe.Match(line);
+            if (!m.Success)
+            {
+                continue;
+            }
+            errors.Add($"{rel}:{lineno}: 发布说明含未填写占位符 '{m.Value}'；" +
+                       "先填入实测值（或删掉该数字）再提交与打 tag——占位符曾随 v0.2.0 tag 进入提交，事后只能改写历史重打标签；" +
+                       "scripts/pack-zip.cs 同样会拒绝缺发布说明或含占位符的 tag");
         }
     }
     return errors;
