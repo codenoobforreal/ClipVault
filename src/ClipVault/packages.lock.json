@@ -36,23 +36,6 @@
           "Avalonia": "12.2.2"
         }
       },
-      "Microsoft.Data.Sqlite": {
-        "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "c5wvzCbCL/1rG0CwWsRxiEyNbOvhWo6SuYbnvXvmjqctxzfQdVeXHhG9Oy0w7Fj2pqZ5nq8qmb/EONffm4lBRg==",
-        "dependencies": {
-          "Microsoft.Data.Sqlite.Core": "[11.0.1, 12.0.0-a)",
-          "SQLitePCLRaw.bundle_e_sqlite3": "3.0.5",
-          "SQLitePCLRaw.core": "3.0.5"
-        }
-      },
-      "System.IO.Hashing": {
-        "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
-      },
       "Avalonia.Angle.Windows.Natives": {
         "type": "Transitive",
         "resolved": "2.1.27548.20260419",
@@ -169,6 +152,16 @@
         "resolved": "0.11.7",
         "contentHash": "zCwrbHqXE77aR5+fMh+WVDBfnAFSqwsC69pM9iutyuuxGWXAB0KeAhhX7akWsqRcXSbgRNvRsVweXP2zVeVaEg=="
       },
+      "Microsoft.Data.Sqlite": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "c5wvzCbCL/1rG0CwWsRxiEyNbOvhWo6SuYbnvXvmjqctxzfQdVeXHhG9Oy0w7Fj2pqZ5nq8qmb/EONffm4lBRg==",
+        "dependencies": {
+          "Microsoft.Data.Sqlite.Core": "[11.0.1, 12.0.0-a)",
+          "SQLitePCLRaw.bundle_e_sqlite3": "3.0.5",
+          "SQLitePCLRaw.core": "3.0.5"
+        }
+      },
       "Microsoft.Data.Sqlite.Core": {
         "type": "Transitive",
         "resolved": "11.0.1",
@@ -241,10 +234,22 @@
           "SQLitePCLRaw.core": "3.0.5"
         }
       },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
+      },
       "Tmds.DBus.Protocol": {
         "type": "Transitive",
         "resolved": "0.94.1",
         "contentHash": "11YMr7FnAbL83bQmVxlhbIKHvSLxjO81D12Ej0QMSGXMDTxNA9MTOa4MQxx43nv5el/efuPHwzyrj6a5ha2gug=="
+      },
+      "clipvault.core": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Data.Sqlite": "[11.0.1, )",
+          "System.IO.Hashing": "[11.0.1, )"
+        }
       }
     }
   }

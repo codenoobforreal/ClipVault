@@ -123,8 +123,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 const string Src = "src/ClipVault";
+const string CoreSrc = "src/ClipVault.Core";
 const string Csproj = Src + "/ClipVault.csproj";
-const string StateOwner = Src + "/ViewModels/MainViewModel.cs";
+const string StateOwner = CoreSrc + "/ViewModels/MainViewModel.cs";
 const string TokensFile = Src + "/Theme/Tokens.axaml";
 const string AppAxaml = Src + "/App.axaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
@@ -255,7 +256,7 @@ static List<string> CheckSource(string root, string? gitRef)
     var errors = new List<string>();
     var processRe = new Regex(@"\bnew\s+ProcessStartInfo\b|\bProcess\.Start\s*\(");
     var stateWriteRe = new Regex(@"\.(PlayPauseLabel|IsPaused|IsEnded)\s*=(?!=)");
-    string[] processAllowed = [$"{Src}/Media/MediaProcess.cs", $"{Src}/Library/SystemPlayer.cs"];
+    string[] processAllowed = [$"{CoreSrc}/Media/MediaProcess.cs", $"{CoreSrc}/Library/SystemPlayer.cs"];
     bool ownerSeen = false;
 
     foreach (var (rel, text) in SourceFiles(root, gitRef))
@@ -1219,30 +1220,38 @@ static List<string> CheckSelfTestFixedWaits(string root, string? gitRef)
 static IEnumerable<(string Rel, string Text)> SourceFiles(string root, string? gitRef, string[]? patterns = null)
 {
     patterns ??= ["*.cs"];
+    // 核心层抽到 src/ClipVault.Core 后仍属应用源码，规则 1/2/6/9/25 必须同时扫描两个工程。
+    string[] sourceRoots = [Src, CoreSrc];
     if (gitRef is not null)
     {
-        foreach (var rel in GitTree(root, gitRef, Src))
+        foreach (var sourceRoot in sourceRoots)
         {
-            bool wanted = patterns.Any(p => p == "*.cs"
-                ? rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
-                : rel.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase));
-            if (!wanted || rel.Contains("/obj/") || rel.Contains("/bin/"))
+            foreach (var rel in GitTree(root, gitRef, sourceRoot))
             {
-                continue;
+                bool wanted = patterns.Any(p => p == "*.cs"
+                    ? rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                    : rel.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase));
+                if (!wanted || rel.Contains("/obj/") || rel.Contains("/bin/"))
+                {
+                    continue;
+                }
+                yield return (rel, RunGit(root, ["show", $"{gitRef}:{rel}"]));
             }
-            yield return (rel, RunGit(root, ["show", $"{gitRef}:{rel}"]));
         }
         yield break;
     }
-    var baseDir = Path.Combine(root, Src);
-    if (!Directory.Exists(baseDir))
-    {
-        yield break;
-    }
     var files = new List<string>();
-    foreach (var pattern in patterns)
+    foreach (var sourceRoot in sourceRoots)
     {
-        files.AddRange(Directory.EnumerateFiles(baseDir, pattern, SearchOption.AllDirectories));
+        var baseDir = Path.Combine(root, sourceRoot);
+        if (!Directory.Exists(baseDir))
+        {
+            continue;
+        }
+        foreach (var pattern in patterns)
+        {
+            files.AddRange(Directory.EnumerateFiles(baseDir, pattern, SearchOption.AllDirectories));
+        }
     }
     foreach (var path in files.Distinct().Order(StringComparer.Ordinal))
     {

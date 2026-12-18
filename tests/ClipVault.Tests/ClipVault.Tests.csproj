@@ -17,7 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\ClipVault\ClipVault.csproj" />
+    <ProjectReference Include="..\..\src\ClipVault.Core\ClipVault.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

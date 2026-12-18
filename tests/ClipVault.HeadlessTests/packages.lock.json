@@ -389,6 +389,12 @@
           "Avalonia": "[12.2.2, )",
           "Avalonia.Desktop": "[12.2.2, )",
           "Avalonia.Themes.Fluent": "[12.2.2, )",
+          "ClipVault.Core": "[1.0.0, )"
+        }
+      },
+      "clipvault.core": {
+        "type": "Project",
+        "dependencies": {
           "Microsoft.Data.Sqlite": "[11.0.1, )",
           "System.IO.Hashing": "[11.0.1, )"
         }

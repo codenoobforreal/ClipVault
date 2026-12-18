@@ -151,15 +151,18 @@ ClipVault/
 
 | 路径 | 内容 |
 |---|---|
-| `src/ClipVault/` | Avalonia 12 应用源码 |
-| `src/ClipVault/Backup/` | `.mblib` 备份模型、导出、校验与导入编排 |
-| `src/ClipVault/Editing/` | 剪辑模型、关键帧吸附校验、片段探测、无损裁剪/合并导出 |
-| `src/ClipVault/Library/` | SQLite 媒体库存储、条目模型、搜索、重定位与系统默认播放器 |
-| `src/ClipVault/Media/` | 媒体进程 module（`MediaProcess.cs`，FFmpeg/FFprobe 统一 seam）、FFprobe 探测、关键帧列表、快速指纹、代理与缩略图条服务 |
-| `src/ClipVault/Playback/` | libmpv P/Invoke 和播放器封装 |
+| `src/ClipVault/` | Avalonia 12 应用壳（视图层） |
 | `src/ClipVault/Controls/` | 原生视频宿主和自绘时间轴 |
 | `src/ClipVault/Views/` | 主窗口、媒体库视图、剪辑台与各里程碑 `--selftest*` 自测 |
-| `src/ClipVault/Config/` | `config.json` 读写 |
+| `src/ClipVault.Core/` | 核心层（与 UI 无关，供壳与测试工程引用） |
+| `src/ClipVault.Core/Backup/` | `.mblib` 备份模型、导出、校验与导入编排 |
+| `src/ClipVault.Core/Editing/` | 剪辑模型、关键帧吸附校验、片段探测、无损裁剪/合并导出 |
+| `src/ClipVault.Core/Library/` | SQLite 媒体库存储、条目模型、搜索、重定位与系统默认播放器 |
+| `src/ClipVault.Core/Media/` | 媒体进程 module（`MediaProcess.cs`，FFmpeg/FFprobe 统一 seam）、FFprobe 探测、关键帧列表、快速指纹、代理与缩略图条服务 |
+| `src/ClipVault.Core/Playback/` | libmpv P/Invoke 和播放器封装 |
+| `src/ClipVault.Core/Config/` | `config.json` 读写 |
+| `src/ClipVault.Core/Verification/` | 无窗口流程自测与验证模块 |
+| `src/ClipVault.Core/ViewModels/` | 视图模型与工作台编排（无界面框架依赖） |
 | `scripts/` | 测试视频生成、绿色打包、取运行时、静态门禁与防复发规则脚本（均为 C# file-based app） |
 | `tests/ClipVault.Tests/` | MSTest 纯逻辑单测与无窗口流程验证（严格档与主工程一致） |
 | `tests/ClipVault.HeadlessTests/` | Avalonia Headless 界面测试（真实 XAML 编译绑定、输入模拟，不依赖窗口/libmpv/GPU） |

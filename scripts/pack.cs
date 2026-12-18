@@ -27,6 +27,7 @@ string config = EnvOr("CONFIG", "Release");
 const string rid = "win-x64";
 string outDir = Path.Combine(root, "dist", "ClipVault");
 string csproj = Path.Combine(root, "src", "ClipVault", "ClipVault.csproj");
+string coreCsproj = Path.Combine(root, "src", "ClipVault.Core", "ClipVault.Core.csproj");
 
 Console.WriteLine($"[pack] target: {outDir}");
 if (Directory.Exists(outDir))
@@ -118,9 +119,10 @@ WriteTextIfChanged(Path.Combine(outDir, "config.json"),
 // --- 依赖版本与校验记录 ---
 string csprojText = File.ReadAllText(csproj);
 string appVersion = FirstMatch(csprojText, @"<Version>(.*?)</Version>");
-string sqlitePackageVersion = FirstMatch(csprojText,
+// Microsoft.Data.Sqlite 归核心层管，版本从 ClipVault.Core.csproj 读
+string sqlitePackageVersion = FirstMatch(File.ReadAllText(coreCsproj),
     "<PackageReference Include=\"Microsoft.Data.Sqlite\" Version=\"([^\"]*)\"");
-string assetsPath = Path.Combine(root, "src", "ClipVault", "obj", "project.assets.json");
+string assetsPath = Path.Combine(root, "src", "ClipVault.Core", "obj", "project.assets.json");
 string sqliteBundleVersion = File.Exists(assetsPath)
     ? FirstMatch(File.ReadAllText(assetsPath), "\"SQLitePCLRaw.bundle_e_sqlite3/([^\"]*)\"")
     : "";

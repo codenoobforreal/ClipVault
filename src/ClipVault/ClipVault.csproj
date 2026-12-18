@@ -36,13 +36,11 @@
     <PackageReference Include="Avalonia" Version="12.2.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
-    <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 单元测试程序集需要访问 internal 的纯逻辑（MediaProcess 解析、ParseNameList 等） -->
-    <InternalsVisibleTo Include="ClipVault.Tests" />
+    <!-- 核心层（媒体库/媒体/剪辑/备份/播放核心/配置/Verification/ViewModels）独立成库，壳只留视图层 -->
+    <ProjectReference Include="..\ClipVault.Core\ClipVault.Core.csproj" />
   </ItemGroup>
 
   <Target Name="RemovePdbFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
