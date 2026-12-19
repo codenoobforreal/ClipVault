@@ -23,4 +23,4 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 
 ## 本地版本发布
 
-本地完成，不依赖 GitHub Release：gate `--full` 全绿 → 写发布说明 `docs/releases/vX.Y.Z.md` 并提交 → 打 tag → `pack` → `pack-zip` → push main/tag → `dist/` 只留最新 zip，保留 `.artifacts` 取证。
+本地完成，不依赖 GitHub Release：gate `--full` 全绿 → 用 `scripts/release-note.cs` 创建发布说明 `docs/releases/vX.Y.Z.md`，填写后提交 → 打 tag → `pack` → `pack-zip` → push main/tag → `dist/` 只留最新 zip，保留 `.artifacts` 取证。自测增删检查项时同步 `control_clipvault.cs` 的期望值（规则 40）。

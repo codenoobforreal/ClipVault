@@ -98,6 +98,9 @@
 //  39. scripts/gate.cs disables dotnet CLI telemetry for all child processes
 //      (Environment.SetEnvironmentVariable("DOTNET_CLI_TELEMETRY_OPTOUT", "1")) so timed
 //      steps do not flake on a ~10s network telemetry timeout. [both trees]
+//  40. M4 selftest report.AddCheck count must equal control_clipvault.cs ExpectedChecks["m4"];
+//      release-time zip verification fails on drift — sync the expected value when the scenario
+//      legitimately changes, or revert the selftest edit. [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
@@ -208,6 +211,7 @@ try
     errors.AddRange(CheckSelftestShellBoundary(root, gitRef));
     errors.AddRange(CheckCheckCounts(root, gitRef));
     errors.AddRange(CheckGateTelemetry(root, gitRef));
+    errors.AddRange(CheckExpectedChecksSync(root, gitRef));
     if (gitRef is null)
     {
         errors.AddRange(CheckFfmpegRuntime(root));
@@ -247,7 +251,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, and keyframe-settings-source rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, and selftest-expected-sync rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -1104,6 +1108,46 @@ static List<string> CheckGateTelemetry(string root, string? gitRef)
     return errors;
 }
 
+// --------------------------------------------------------------------------- rule 40
+
+static List<string> CheckExpectedChecksSync(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    const string controlRel = ".agents/skills/verify-clipvault/scripts/control_clipvault.cs";
+    const string m4Rel = "src/ClipVault.Win/SelfTest/MainWindow.SelfTest.M4.cs";
+
+    string? ReadTracked(string rel)
+    {
+        if (gitRef is not null)
+        {
+            string shown = RunGit(root, ["show", $"{gitRef}:{rel}"], throwOnError: false);
+            return shown.Length == 0 ? null : shown;
+        }
+        string path = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
+        return File.Exists(path) ? File.ReadAllText(path) : null;
+    }
+
+    string? controlText = ReadTracked(controlRel);
+    string? m4Text = ReadTracked(m4Rel);
+    if (controlText is null || m4Text is null)
+    {
+        return errors;
+    }
+    var expectedMatch = new Regex(@"\[\s*""m4""\s*\]\s*=\s*(\d+)").Match(controlText);
+    if (!expectedMatch.Success || !int.TryParse(expectedMatch.Groups[1].Value, out int expected))
+    {
+        return errors;
+    }
+    int actual = Regex.Count(m4Text, @"\bAddCheck\s*\(");
+    if (actual != expected)
+    {
+        errors.Add($"{m4Rel}: M4 自测实际 report.AddCheck 共 {actual} 处，与 control_clipvault.cs " +
+                   $"ExpectedChecks[\"m4\"]={expected} 不一致；发布期 pack-zip 校验会因此失败。" +
+                   "场景真实增删时同步修改 control_clipvault.cs 的期望值，误改自测则回退该编辑");
+    }
+    return errors;
+}
+
 static List<string> PeDllImports(string path)
 {
     var names = new List<string>();
@@ -1247,7 +1291,7 @@ static List<string> CheckEditorConfigFormat(string root)
         }
         string fix = expectsLf
             ? "另存为 UTF-8 无 BOM + LF（.editorconfig 的 scripts/**.cs、.agents/**.cs、.githooks/** 规则）"
-            : "另存为 UTF-8 无 BOM + CRLF（.editorconfig 默认规则），不要在 CRLF 文件上用 sed -i/perl -pi/重定向改写（会改坏内容）";
+            : "另存为 UTF-8 无 BOM + CRLF（.editorconfig 默认规则），不要在 CRLF 文件上用 sed -i/perl -pi/重定向改写（会改坏内容）；发布说明等 md 用 `dotnet run scripts/release-note.cs -- --fix-eol <文件>` 修复";
         errors.Add($"{rel}:{badLine}: {problem}；{fix}；C# 工程可先运行 dotnet format <csproj> whitespace 修复");
     }
     return errors;
