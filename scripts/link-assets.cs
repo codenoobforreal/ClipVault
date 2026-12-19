@@ -83,12 +83,12 @@ int linked = 0;
 int skipped = 0;
 int warnings = 0;
 
-(string Rel, string Kind)[] assets =
+(string Rel, string Kind, string Probe)[] assets =
 [
-    ("runtime/ffmpeg", "junction"),
-    ("runtime/libmpv/win-x64", "junction"),
+    ("runtime/ffmpeg", "junction", "ffmpeg.exe"),
+    ("runtime/libmpv/win-x64", "junction", "libmpv-2.dll"),
 ];
-foreach (var (rel, kind) in assets)
+foreach (var (rel, kind, probe) in assets)
 {
     string src = Path.Combine(sourceRoot, rel);
     string dst = Path.Combine(targetRoot, rel);
@@ -98,27 +98,28 @@ foreach (var (rel, kind) in assets)
         warnings++;
         continue;
     }
-    if (Directory.Exists(dst))
+    bool dstIsLink = IsReparsePoint(dst);
+    if (dstIsLink || Directory.Exists(dst))
     {
-        if (IsReparsePoint(dst))
+        if (dstIsLink)
         {
-            if (force)
+            if (File.Exists(Path.Combine(dst, probe)))
             {
-                try
+                if (force)
                 {
-                    Directory.Delete(dst, recursive: false);
+                    if (!TryDeleteLink(dst, rel, ref errors)) continue;
                 }
-                catch (Exception ex)
+                else
                 {
-                    Console.Error.WriteLine($"[link-assets] ERROR 无法移除旧链接 {dst}：{ex.Message}");
-                    errors++;
+                    Console.WriteLine($"[link-assets] 跳过已存在的链接：{rel}");
+                    skipped++;
                     continue;
                 }
             }
             else
             {
-                Console.WriteLine($"[link-assets] 跳过已存在的链接：{rel}");
-                skipped++;
+                if (!TryDeleteLink(dst, rel, ref errors)) continue;
+                if (CopyAsset(src, dst, rel, ref errors)) linked++;
                 continue;
             }
         }
@@ -138,6 +139,12 @@ foreach (var (rel, kind) in assets)
         {
             Console.Error.WriteLine($"[link-assets] ERROR 创建目录 junction 失败：{rel}：{FirstLine(res.StdErr, res.StdOut)}");
             errors++;
+            continue;
+        }
+        if (!File.Exists(Path.Combine(dst, probe)))
+        {
+            if (!TryDeleteLink(dst, rel, ref errors)) continue;
+            if (CopyAsset(src, dst, rel, ref errors)) linked++;
             continue;
         }
         Console.WriteLine($"[link-assets] LINK {kind} {rel} → {src}");
@@ -261,6 +268,50 @@ static bool IsReparsePoint(string path)
 {
     try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
     catch { return false; }
+}
+
+static bool TryDeleteLink(string dst, string rel, ref int errors)
+{
+    try
+    {
+        Directory.Delete(dst, recursive: false);
+        return true;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"[link-assets] ERROR 无法移除旧链接 {dst}（{rel}）：{ex.Message}");
+        errors++;
+        return false;
+    }
+}
+
+static bool CopyAsset(string src, string dst, string rel, ref int errors)
+{
+    try
+    {
+        CopyDirectory(src, dst);
+        Console.WriteLine($"[link-assets] COPY {rel}（junction 不可达，已回退复制）");
+        return true;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"[link-assets] ERROR 复制失败 {rel}：{ex.Message}");
+        errors++;
+        return false;
+    }
+}
+
+static void CopyDirectory(string src, string dst)
+{
+    Directory.CreateDirectory(dst);
+    foreach (string file in Directory.EnumerateFiles(src))
+    {
+        File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), overwrite: true);
+    }
+    foreach (string dir in Directory.EnumerateDirectories(src))
+    {
+        CopyDirectory(dir, Path.Combine(dst, Path.GetFileName(dir)));
+    }
 }
 
 static bool SamePath(string a, string b)
