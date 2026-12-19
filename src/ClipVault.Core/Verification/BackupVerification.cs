@@ -286,8 +286,9 @@ internal sealed class BackupVerification
             bool uiExportOk = exportPickerCalled && uiExport != null && uiExport.EntryCount == 2
                 && File.Exists(uiExportPath) && uiArchive.Library.Entries.Count == 2
                 && vm.StatusText.Contains("备份导出成功");
+            string exportStatusText = vm.StatusText;
             report.AddCheck("界面导出备份（保存路径入口 + 归档可读 + 状态栏提示）", uiExportOk,
-                $"选择器调用={exportPickerCalled}，条目={uiExport?.EntryCount}，状态栏={vm.StatusText}");
+                $"选择器调用={exportPickerCalled}，条目={uiExport?.EntryCount}，状态栏={exportStatusText}");
 
             // ---------- 界面合并导入 + 自动扫描重绑定 ----------
             var uiStore = new LibraryStore(Path.Combine(tempDir, "ui-store.db"));
@@ -317,8 +318,10 @@ internal sealed class BackupVerification
                 && uiEntB is { IsOnline: true }
                 && string.Equals(uiEntB.FilePath, Path.GetFullPath(bMoved), StringComparison.OrdinalIgnoreCase)
                 && vm.StatusText.Contains("备份导入完成（合并）") && vm.StatusText.Contains("重绑定 1 条");
+            int mergeEntriesCount = vm.Entries.Count;
+            string mergeStatusText = vm.StatusText;
             report.AddCheck("界面合并导入：文件选择入口 + 缺失提示 + 目标目录扫描自动重绑定 + 列表刷新", uiMergeOk,
-                $"文件选择器={importPathCalled}，目录选择器调用={folderCalls}，新增={outcomeMerge.Summary?.Created}，重定位={outcomeMerge.Relocation?.Relocated.Count}，列表={vm.Entries.Count}，状态栏={vm.StatusText}");
+                $"文件选择器={importPathCalled}，目录选择器调用={folderCalls}，新增={outcomeMerge.Summary?.Created}，重定位={outcomeMerge.Relocation?.Relocated.Count}，列表={mergeEntriesCount}，状态栏={mergeStatusText}");
 
             // ---------- 界面重建导入：对话框取消 ----------
             bool cancelImportPathCalled = false;
@@ -374,8 +377,9 @@ internal sealed class BackupVerification
                 && confirmDialogText.Contains("清空重建媒体库")
                 && vm.StatusText.Contains("备份导入完成（重建）") && vm.StatusText.Contains("已清空 2 条旧条目")
                 && vm.StatusText.Contains("重绑定 1 条");
+            string replaceStatusText = vm.StatusText;
             report.AddCheck("界面清空重建导入：确认对话框确认、清空旧库并自动重绑定", uiReplaceOk,
-                $"对话框=「{confirmDialogText}」，清空={outcomeReplace.Summary?.ReplacedCleared}，新增={outcomeReplace.Summary?.Created}，目录扫描次数={confirmFolderCalls}，重定位={outcomeReplace.Relocation?.Relocated.Count}；A={finalA?.StatusText}，B={finalB?.StatusText}；状态栏={vm.StatusText}");
+                $"对话框=「{confirmDialogText}」，清空={outcomeReplace.Summary?.ReplacedCleared}，新增={outcomeReplace.Summary?.Created}，目录扫描次数={confirmFolderCalls}，重定位={outcomeReplace.Relocation?.Relocated.Count}；A={finalA?.StatusText}，B={finalB?.StatusText}；状态栏={replaceStatusText}");
         }
         catch (Exception ex)
         {

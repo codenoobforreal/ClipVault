@@ -103,11 +103,12 @@
 //      legitimately changes, or revert the selftest edit. [both trees]
 //  41. Selftest evidence detail must be built from snapshot locals: the detail argument of
 //      report.AddCheck(name, passed, detail) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs
-//      must not read mutable window/VM/timeline/player members (_vm, _player, _source, _edit,
-//      _mediaInfo, _keyframeSession, Timeline, EditPanel, controls, player, vm...); copy the
-//      message/range/index/selection into locals at assertion/action time, then build the detail
-//      string from those locals (later actions or resets otherwise leave detail printing stale
-//      state). [both trees]
+//      and src/ClipVault.Core/Verification/*.cs must not read mutable window/VM/timeline/player
+//      members or live LibraryWorkspace/LibraryViewModel variables (_vm, _player, _source, _edit,
+//      _mediaInfo, _keyframeSession, Timeline, EditPanel, controls, player, vm, lvm, ws...); copy
+//      the message/range/index/selection/count into locals at assertion/action time, then build
+//      the detail string from those locals (later actions or resets otherwise leave detail
+//      printing stale state). [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
@@ -2152,7 +2153,8 @@ static List<string> CheckSelftestShellBoundary(string root, string? gitRef)
 static List<string> CheckSelftestEvidenceSnapshot(string root, string? gitRef)
 {
     var errors = new List<string>();
-    const string prefix = WinSrc + "/SelfTest/MainWindow.SelfTest";
+    const string winSelftestPrefix = WinSrc + "/SelfTest/MainWindow.SelfTest";
+    const string verificationPrefix = CoreSrc + "/Verification/";
     // 可变窗口/VM/时间轴/播放器成员：detail 只能读取事先快照好的局部变量，不能直接读这些活状态。
     var mutableRe = new Regex(
         @"\b(?:_vm|_player|_source|_edit|_mediaInfo|_keyframeSession|_waveReady|_waveFailed|_thumbLoadCount|" +
@@ -2163,7 +2165,18 @@ static List<string> CheckSelftestEvidenceSnapshot(string root, string? gitRef)
         @"MuteButton|ConfirmDialog|Root|LibraryView)\b");
     foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.cs"]))
     {
-        if (!rel.StartsWith(prefix, StringComparison.Ordinal) || !rel.EndsWith(".cs", StringComparison.Ordinal))
+        if (!rel.EndsWith(".cs", StringComparison.Ordinal))
+        {
+            continue;
+        }
+        bool winSelftest = rel.StartsWith(winSelftestPrefix, StringComparison.Ordinal);
+        bool coreVerification = rel.StartsWith(verificationPrefix, StringComparison.Ordinal);
+        if (!winSelftest && !coreVerification)
+        {
+            continue;
+        }
+        Regex? mutableModuleRe = winSelftest ? mutableRe : BuildVerificationMutableRe(text);
+        if (mutableModuleRe is null)
         {
             continue;
         }
@@ -2176,18 +2189,41 @@ static List<string> CheckSelftestEvidenceSnapshot(string root, string? gitRef)
             }
             string detail = text[args[2].Start..args[2].End];
             string code = MaskLiteralsAndComments(detail);
-            var hits = mutableRe.Matches(code).Select(m => m.Value).Distinct(StringComparer.Ordinal).ToList();
+            var hits = mutableModuleRe.Matches(code).Select(m => m.Value).Distinct(StringComparer.Ordinal).ToList();
             if (hits.Count == 0)
             {
                 continue;
             }
             int line = LineNumberAt(text, callIndex);
+            string snapshotHint = winSelftest
+                ? "在断言/动作发生的当下先把消息、区间、序号或选中态快照到局部变量，再用这些快照局部变量拼 detail"
+                : "在断言/动作发生的当下先把状态栏、条数、计数或详情快照到局部变量，再用这些快照局部变量拼 detail";
             errors.Add($"{rel}:{line}: report.AddCheck 的 detail 直接读取了可变成员 {string.Join("、", hits)}；" +
-                       "在断言/动作发生的当下先把消息、区间、序号或选中态快照到局部变量，再用这些快照局部变量拼 detail" +
+                       snapshotHint +
                        "（后续动作或重置会让直接读取的 detail 打印过期状态）；只改 detail 取值，不改断言");
         }
     }
     return errors;
+}
+
+// Core.Verification 的 detail 不能直接读取活的 LibraryWorkspace / LibraryViewModel 变量（vm、lvm、ws…）：
+// 按变量声明（new LibraryWorkspace / 取 .ViewModel）找出这些可变对象名，再匹配成员访问。
+static Regex? BuildVerificationMutableRe(string text)
+{
+    var names = new HashSet<string>(StringComparer.Ordinal);
+    foreach (Match m in Regex.Matches(text, @"\b(?:var|LibraryWorkspace)\s+(\w+)\s*=\s*new\s+LibraryWorkspace\b"))
+    {
+        names.Add(m.Groups[1].Value);
+    }
+    foreach (Match m in Regex.Matches(text, @"\b(?:var|LibraryViewModel)\s+(\w+)\s*=\s*[^;\n]*\.ViewModel\b"))
+    {
+        names.Add(m.Groups[1].Value);
+    }
+    if (names.Count == 0)
+    {
+        return null;
+    }
+    return new Regex(@"\b(?:" + string.Join("|", names.Select(Regex.Escape)) + @")\s*\.\s*\w+");
 }
 
 static List<(int Index, int OpenParen)> FindAddCheckCalls(string text)

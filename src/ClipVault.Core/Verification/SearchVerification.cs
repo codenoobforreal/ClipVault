@@ -229,6 +229,7 @@ internal sealed class SearchVerification
             bool applied = ws.ApplyFilter();
             bool uiFilterOk = applied && vm.Entries.Count == 1 && vm.Entries[0].Id == aId
                 && vm.CountText.Contains("匹配 1 条") && vm.StatusText.Contains("已应用筛选");
+            int uiFilteredCount = vm.Entries.Count;
 
             vm.FilterKeyword = "绝不存在的关键词zzz";
             vm.FilterActor = "";
@@ -253,19 +254,22 @@ internal sealed class SearchVerification
             ws.ResetFilter();
             bool resetOk = vm.Entries.Count == 4 && vm.FilterKeyword == "" && vm.FilterMinDuration == ""
                 && vm.SelectedResolution?.Key == "" && vm.StatusText.Contains("已重置筛选");
+            int uiResetCount = vm.Entries.Count;
             report.AddCheck("界面筛选栏：多条件应用/空结果提示/非法时长拒绝/重置", uiFilterOk && emptyOk && invalidOk && resetOk,
-                $"多条件应用={applied}（条数 {vm.Entries.Count} 前验证 ok={uiFilterOk}）；空结果={emptyOk}；非法时长拒绝={invalidOk}；重置={resetOk}，重置后条数={vm.Entries.Count}");
+                $"多条件应用={applied}（条数 {uiFilteredCount} 前验证 ok={uiFilterOk}）；空结果={emptyOk}；非法时长拒绝={invalidOk}；重置={resetOk}，重置后条数={uiResetCount}");
 
             // ---------- 15. 界面分页加载更多 ----------
             ws.PageSize = 2;
             ws.Reload();
             bool p1Ok = vm.Entries.Count == 2 && vm.HasMore && vm.CountText.Contains("匹配 4 条");
+            int page1Count = vm.Entries.Count;
             ws.LoadMore();
             bool pEndOk = vm.Entries.Count == 4 && !vm.HasMore && vm.Entries.Select(e => e.Id).Distinct().Count() == 4;
+            int loadedCount = vm.Entries.Count;
             ws.PageSize = 200;
             ws.ResetFilter();
             report.AddCheck("界面分页「加载更多」（PageSize=2 逐页追加 4 条）", p1Ok && pEndOk,
-                $"首页 2 条 HasMore=true={p1Ok}；加载后 {vm.Entries.Count} 条 HasMore=false={pEndOk}");
+                $"首页 {page1Count} 条 HasMore=true={p1Ok}；加载后 {loadedCount} 条 HasMore=false={pEndOk}");
 
             // ---------- 16. 文件追踪：移动/改名并标记丢失 ----------
             var relocInfo = SelfTestSupport.FakeMediaInfo(10, 640, 360, "h264", "High", "yuv420p", "aac", 48000, 1, 1_000_000);
@@ -350,8 +354,10 @@ internal sealed class SearchVerification
                 && vm.DetailMessage.Contains("已重定位")
                 && vm.StatusText.Contains("重定位完成")
                 && pickRes.MissingRemaining == 2; // D 与 R3 仍丢失（本次只定向 R2）
+            string pickStatus = vm.StatusText;
+            string pickDetail = vm.DetailMessage;
             report.AddCheck("界面重定位指定目录：选中丢失条目按指纹找回", pickOk,
-                $"选择器调用={pickerCalled}，重定位 {(pickRes?.Relocated.Count ?? 0)} 条：{r2After.FilePath}；状态={vm.StatusText}；详情={vm.DetailMessage}");
+                $"选择器调用={pickerCalled}，重定位 {(pickRes?.Relocated.Count ?? 0)} 条：{r2After.FilePath}；状态={pickStatus}；详情={pickDetail}");
 
             // ---------- 20. 界面「重定位目录…」：选中在线条目时重定位其余丢失条目 ----------
             ws.ReloadSelecting(aId);
@@ -371,16 +377,19 @@ internal sealed class SearchVerification
                 && pickAllRes.MissingRemaining == 1
                 && vm.SelectedEntry?.Id == r3Id
                 && vm.CountText.Contains("丢失 1");
+            string pickAllCountText = vm.CountText;
             report.AddCheck("界面重定位指定目录：多缺失条目全部扫描并更新界面", pickAllOk,
-                $"重定位 {(pickAllRes?.Relocated.Count ?? 0)} 条：{r3After.FilePath}；仍丢失 {pickAllRes?.MissingRemaining}（D 状态={dAfter.StatusText}）；界面计数={vm.CountText}");
+                $"重定位 {(pickAllRes?.Relocated.Count ?? 0)} 条：{r3After.FilePath}；仍丢失 {pickAllRes?.MissingRemaining}（D 状态={dAfter.StatusText}）；界面计数={pickAllCountText}");
 
             // ---------- 21. 界面按丢失状态筛选 ----------
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "missing");
             bool appliedMissing = ws.ApplyFilter();
             bool finalFilterOk = appliedMissing && vm.Entries.Count == 1 && vm.Entries[0].Id == dId
                 && vm.CountText.Contains("匹配 1 条") && vm.CountText.Contains("丢失 1");
+            int missingFilteredCount = vm.Entries.Count;
+            string missingCountText = vm.CountText;
             report.AddCheck("界面按丢失状态筛选（重定位后仅剩 D 丢失）", finalFilterOk,
-                $"应用={appliedMissing}，条目数={vm.Entries.Count}，计数={vm.CountText}");
+                $"应用={appliedMissing}，条目数={missingFilteredCount}，计数={missingCountText}");
             ws.ResetFilter();
         }
         catch (Exception ex)

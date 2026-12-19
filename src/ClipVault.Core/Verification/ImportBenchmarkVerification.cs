@@ -305,8 +305,10 @@ internal sealed class ImportBenchmarkVerification
                 && swReal.ElapsedMilliseconds <= 60_000;
             report.Metrics["real_batch_ingest_ms"] = swReal.ElapsedMilliseconds;
             report.Metrics["real_batch_ingest_rate_per_s"] = Math.Round(realRate, 1);
+            int realUiCount = lvm.Entries.Count;
+            string realUiStatusText = lvm.StatusText;
             report.AddCheck("真实视频界面批量入库（20 个视频，并行探测 + 批量事务）", realOk,
-                $"{realCount} 个真实小视频经界面入口入库耗时 {swReal.ElapsedMilliseconds} ms（{realRate:0.0} 条/秒），新建 {realRes.Count(r => r.Created)} 条；界面列表 {lvm.Entries.Count} 条；状态栏={lvm.StatusText}");
+                $"{realCount} 个真实小视频经界面入口入库耗时 {swReal.ElapsedMilliseconds} ms（{realRate:0.0} 条/秒），新建 {realRes.Count(r => r.Created)} 条；界面列表 {realUiCount} 条；状态栏={realUiStatusText}");
 
             // ---------- 9. 真实视频重复批量入库（去重） ----------
             var swRealRepeat = Stopwatch.StartNew();
@@ -319,8 +321,10 @@ internal sealed class ImportBenchmarkVerification
                 && lvm.StatusText.Contains($"已存在 {realCount} 条")
                 && swRealRepeat.ElapsedMilliseconds <= 60_000;
             report.Metrics["real_batch_repeat_ms"] = swRealRepeat.ElapsedMilliseconds;
+            int repeatUiCount = lvm.Entries.Count;
+            string repeatUiStatusText = lvm.StatusText;
             report.AddCheck("真实视频重复界面入库去重", realRepeatOk,
-                $"重复入库耗时 {swRealRepeat.ElapsedMilliseconds} ms，全部复用已有条目={realRepeat.All(r => !r.Created)}，界面列表保持 {lvm.Entries.Count} 条；状态栏={lvm.StatusText}");
+                $"重复入库耗时 {swRealRepeat.ElapsedMilliseconds} ms，全部复用已有条目={realRepeat.All(r => !r.Created)}，界面列表保持 {repeatUiCount} 条；状态栏={repeatUiStatusText}");
 
             // ---------- 10. 最终一致性与资源快照 ----------
             GC.Collect();
