@@ -251,5 +251,5 @@ public sealed partial class SettingsDialog : Window
 
     public static Task<AppConfig?> ShowAsync(nint ownerHwnd, AppConfig current, int cacheCount, Func<int> clearCache) =>
         DialogUtil.ShowModalAsync<SettingsDialog, AppConfig?>(ownerHwnd, () => new SettingsDialog(current, cacheCount, clearCache),
-            dlg => dlg._result, null, 760, 840, "settings dialog");
+            dlg => dlg._result, null, 760, 760, "settings dialog");
 }
