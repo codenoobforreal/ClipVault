@@ -88,8 +88,10 @@ public sealed class SystemMediaProcess : IMediaProcess, IMediaStreamProcess
         string exePath,
         IReadOnlyList<string> args,
         MediaProcessPriority priority,
+        double expectedDurationSeconds = 0,
+        Action<MediaProgress>? onProgress = null,
         CancellationToken ct = default)
-        => RunCoreAsync(exePath, args, 0, null, priority, ct);
+        => RunCoreAsync(exePath, args, expectedDurationSeconds, onProgress, priority, ct);
 
     private static async Task<MediaProcessResult> RunCoreAsync(
         string exePath,

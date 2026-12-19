@@ -12,6 +12,8 @@ public static class ThumbnailService
     public const int FrameWidth = 160;
     public const int FrameHeight = 90;
     public const string Suffix = "_strip.jpg";
+    /// <summary>放大视口区间条最多缓存 50 个视图，超出按最近使用 LRU 淘汰。</summary>
+    public const int MaxRangeStrips = 50;
     private const long MinUsableBytes = 500;
 
     public static string StripPath(string fingerprint)
@@ -24,6 +26,27 @@ public static class ThumbnailService
 
     private static string FormatRangeSeconds(double seconds)
         => Math.Max(0, seconds).ToString("000000.00", CultureInfo.InvariantCulture);
+
+    /// <summary>按最近使用淘汰超出 <see cref="MaxRangeStrips"/> 的视口区间条；只删缓存文件，不影响媒体库数据。</summary>
+    public static void PruneRangeStrips(string? directory = null)
+    {
+        try
+        {
+            string dir = directory ?? AppPaths.ThumbsDir;
+            if (!Directory.Exists(dir)) return;
+            var files = Directory.GetFiles(dir, "*_view_*_strip.jpg");
+            if (files.Length <= MaxRangeStrips) return;
+            foreach (string stale in files.OrderByDescending(File.GetLastAccessTimeUtc).Skip(MaxRangeStrips))
+            {
+                try { File.Delete(stale); }
+                catch { /* 单个缓存删除失败不影响其他条目 */ }
+            }
+        }
+        catch
+        {
+            // 缓存清理失败不影响缩略图使用
+        }
+    }
 
     /// <summary>按可视区间重抽高分辨率缩略图条（同样 10 帧拼接，覆盖区间内均匀采样），缓存复用。</summary>
     public static async Task<string> EnsureRangeStripAsync(
@@ -51,7 +74,12 @@ public static class ThumbnailService
         if (end <= start) throw new ArgumentException("视口区间无效", nameof(rangeEnd));
 
         var outPath = RangeStripPath(fingerprint, start, end);
-        if (IsUsableFile(outPath)) return outPath;
+        if (IsUsableFile(outPath))
+        {
+            File.SetLastAccessTimeUtc(outPath, DateTime.UtcNow);
+            PruneRangeStrips();
+            return outPath;
+        }
 
         var actualSource = PickSource(sourcePath, fingerprint);
         if (!File.Exists(actualSource))
@@ -90,6 +118,8 @@ public static class ThumbnailService
             throw new InvalidOperationException($"视口缩略图条生成失败：输出无效（ffmpeg 退出码 {res.ExitCode}）");
 
         temp.Commit();
+        File.SetLastAccessTimeUtc(outPath, DateTime.UtcNow);
+        PruneRangeStrips();
         return outPath;
     }
 
@@ -212,7 +242,7 @@ public static class ThumbnailService
     {
         if (process is null or SystemMediaProcess)
         {
-            return await SystemMediaProcess.RunPrioritizedAsync(ffmpegPath, args, MediaProcessPriority.BelowNormal, ct).ConfigureAwait(false);
+            return await SystemMediaProcess.RunPrioritizedAsync(ffmpegPath, args, MediaProcessPriority.BelowNormal, ct: ct).ConfigureAwait(false);
         }
         return await process.RunAsync(ffmpegPath, args, ct: ct).ConfigureAwait(false);
     }

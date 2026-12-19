@@ -24,6 +24,7 @@ public sealed partial class MainWindow
     private CancellationTokenSource? _thumbCts;
     private CancellationTokenSource? _stripRangeCts;
     private int _editGeneration;
+    private bool _editAwaitingVideo;
     private int _stripRequestVersion;
     private bool _syncingEdit;
     private bool _thumbReady;
@@ -79,7 +80,7 @@ public sealed partial class MainWindow
 
     private void ToggleEditMode()
     {
-        if (_edit.IsEditing)
+        if (_edit.IsEditing || _editAwaitingVideo)
         {
             ExitEditMode();
         }
@@ -109,6 +110,16 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>Ctrl+Z：剪辑台内撤销上一次删除（与 InfoBar 点击撤销同一入口）。</summary>
+    private void OnCtrlZ()
+    {
+        if (IsTextInputFocused() || !_edit.IsEditing || _vm.IsExporting)
+        {
+            return;
+        }
+        _edit.UndoDelete();
+    }
+
     private static bool PathEquals(string a, string b)
         => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -125,8 +136,26 @@ public sealed partial class MainWindow
         _ = e;
         if (!_vm.IsExporting)
         {
-            _edit.SetStartFromPlayhead();
+            _edit.SetStartForSelectedSegment();
         }
+    }
+
+    private void OnEditNewSegmentClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (!_vm.IsExporting)
+        {
+            _edit.StartNewSegmentFromPlayhead();
+        }
+    }
+
+    /// <summary>剪辑台内打开视频：加载完成后自动进入（或重入）剪辑会话。</summary>
+    private async void OnEditOpenVideoClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        await PickAndOpenAsync();
     }
 
     private void OnEditSetEndClick(object sender, RoutedEventArgs e)
@@ -494,10 +523,25 @@ public sealed partial class MainWindow
         }
         if (_player is not { IsInitialized: true } || _source.OriginalPath == null || !_vm.HasFile)
         {
-            _vm.ReportStatus("请先打开视频再进入剪辑台");
-            return Task.FromResult(false);
+            // 无视频也可进入剪辑台：显示空剪辑壳，视频从剪辑台内打开后再启动会话
+            ShowPlayerView();
+            EditPanel.Visibility = Visibility.Visible;
+            TimelineZoomBar.Visibility = Visibility.Visible;
+            Timeline.Height = 68;
+            Timeline.ResetZoom();
+            UpdateZoomUi();
+            Timeline.ShowKeyframes = true;
+            RepositionChild();
+            _editAwaitingVideo = true;
+            _vm.EditSourceText = "尚未打开视频 · 点击「打开视频…」或拖入视频";
+            _vm.Keyframes = Array.Empty<double>();
+            _vm.KeyframesReady = false;
+            _vm.ReportStatus("已进入剪辑台：请点击「打开视频…」或拖入视频");
+            return Task.FromResult(true);
         }
+        _editAwaitingVideo = false;
         ShowPlayerView();
+        Timeline.ShowKeyframes = true;
         _editGeneration++;
         int gen = _editGeneration;
         EditPanel.Visibility = Visibility.Visible;
@@ -617,8 +661,20 @@ public sealed partial class MainWindow
     /// <summary>退出剪辑台：停止关键帧解析并取消导出 / 缩略图 / 视口条任务，隐藏面板与缩放行并恢复普通播放时间轴。</summary>
     public void ExitEditMode()
     {
+        if (!_edit.IsEditing && !_editAwaitingVideo)
+        {
+            return;
+        }
+        _editAwaitingVideo = false;
+        Timeline.ShowKeyframes = false;
         if (!_edit.IsEditing)
         {
+            EditPanel.Visibility = Visibility.Collapsed;
+            TimelineZoomBar.Visibility = Visibility.Collapsed;
+            Timeline.Height = 40;
+            Timeline.ResetZoom();
+            UpdateZoomUi();
+            RepositionChild();
             return;
         }
         StopKeyframeSession();

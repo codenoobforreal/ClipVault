@@ -1,13 +1,13 @@
 # Export and import .mblib backups (M3)
 
-ClipVault exports the media library as a single `.mblib` zip containing `manifest.json` (format, schema version, app version, exported time, counts) and `library.json` (entries, people, categories, original file references and content fingerprints), without video files. Import can rebuild a library (clearing existing entries) or merge into it (dedupe by non-empty code or fingerprint, union metadata). Missing originals can be rebound by scanning a target directory by size + content fingerprint.
+ClipVault exports the media library as a single `.mblib` zip containing `manifest.json` (format, schema version, app version, exported time, counts) and `library.json` (entries, people, categories, original file references and content fingerprints), without video files or any local cache (proxies / thumbnails / keyframes); only portable data is exported and derived artifacts are regenerated from the source video after import. Import can rebuild a library (clearing existing entries) or merge into it (dedupe by non-empty code or fingerprint, union metadata). Missing originals can be rebound by scanning a target directory by size + content fingerprint.
 
 ## Sub-features
 
 - BACKUP-1 Export `.mblib` zip with manifest + library JSON, UTF-8, atomic temp→move, empty library supported.
 - BACKUP-2 Replace import rebuilds from archive: clears entries/links/people/categories/FTS, recreates entries with technical parameters, metadata, timestamps, file refs and fingerprints; original files are not deleted.
 - BACKUP-3 Merge import dedupes by non-empty code then fingerprint; unions actors/directors/categories keeping order; keeps existing non-empty title/code; fills empty code from backup; keeps unrelated entries.
-- BACKUP-4 Archive validation rejects missing manifest/library, unsupported schema version, invalid JSON and manifest/library count mismatch without touching the library.
+- BACKUP-4 Archive validation rejects missing manifest/library, unsupported schema version, invalid JSON, manifest/library count mismatch, duplicate non-empty codes and any extra file or entry path referencing a local cache (proxies / thumbs / data) without touching the library.
 - BACKUP-5 Imported entries are online if the referenced file exists at import time, otherwise missing (path/fingerprint preserved).
 - BACKUP-6 Import with optional relocate directory (or UI folder prompt when new entries are missing) scans target directory by size bucket + content fingerprint and rebinds moved/renamed originals.
 - BACKUP-7 UI: 「导出备份…」 save picker; 「导入备份 ▾」 menu with 「合并导入…」 and 「清空重建媒体库…」 (real confirmation dialog, cancel leaves library untouched); status bar summary and list refresh.

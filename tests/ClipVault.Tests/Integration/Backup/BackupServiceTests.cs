@@ -78,6 +78,37 @@ public sealed class BackupServiceTests
     }
 
     [TestMethod]
+    public void ReadArchiveRejectsCacheReferencesAndExtraFiles()
+    {
+        string manifest = """
+            {"format":"ClipVault.mblib","schemaVersion":1,"appVersion":"0.4.0","exportedAt":"2026-01-01T00:00:00Z","entryCount":1,"peopleCount":0,"categoryCount":0}
+            """;
+        string cacheRefLibrary = """
+            {"schemaVersion":1,"entries":[{"code":"CACHE-1","title":"缓存引用","filePath":"C:/clipvault/proxies/abc_480p.mp4","fingerprint":"abc","fileStatus":"online"}],"people":[],"categories":[]}
+            """;
+        string cacheRef = ArchivePath("cache-ref.mblib");
+        WriteZip(cacheRef, manifest, cacheRefLibrary);
+        AssertReadError(cacheRef, "本地缓存文件");
+
+        string duplicateLibrary = """
+            {"schemaVersion":1,"entries":[{"code":"DUP","title":"a"},{"code":"DUP","title":"b"}],"people":[],"categories":[]}
+            """;
+        string duplicate = ArchivePath("duplicate-code.mblib");
+        WriteZip(duplicate, manifest.Replace("\"entryCount\":1", "\"entryCount\":2", StringComparison.Ordinal), duplicateLibrary);
+        AssertReadError(duplicate, "编号重复");
+
+        string extra = ArchivePath("extra-file.mblib");
+        string emptyLibrary = """{"schemaVersion":1,"entries":[],"people":[],"categories":[]}""";
+        WriteZip(extra, manifest.Replace("\"entryCount\":1", "\"entryCount\":0", StringComparison.Ordinal), emptyLibrary);
+        using (var zip = System.IO.Compression.ZipFile.Open(extra, System.IO.Compression.ZipArchiveMode.Update))
+        {
+            using var writer = new StreamWriter(zip.CreateEntry("thumbs/abc_strip.jpg").Open(), new UTF8Encoding(false));
+            writer.Write("cache");
+        }
+        AssertReadError(extra, "数据以外的文件");
+    }
+
+    [TestMethod]
     public void MergeImportsByCodeAndFingerprintThenReplaceClearsOldLibrary()
     {
         string tempDir = TestPaths.NewDirectory("backup-merge");
@@ -102,6 +133,7 @@ public sealed class BackupServiceTests
         using (var zip = ZipFile.OpenRead(archive))
         {
             Assert.AreEqual(2, zip.Entries.Count);
+            Assert.AreEqual(2, zip.Entries.Count, "备份包只允许 manifest.json 与 library.json，不得夹带缓存文件");
             Assert.IsTrue(zip.Entries.Any(e => e.FullName == "manifest.json"));
             Assert.IsTrue(zip.Entries.Any(e => e.FullName == "library.json"));
         }

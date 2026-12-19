@@ -73,6 +73,35 @@ public sealed class ThumbnailServiceTests
     }
 
     [TestMethod]
+    public void PruneRangeStripsKeepsNewestFiftyByLastAccess()
+    {
+        string dir = TestPaths.NewDirectory("thumbslru");
+        try
+        {
+            string oldest = "";
+            string newest = "";
+            for (int i = 0; i < ThumbnailService.MaxRangeStrips + 5; i++)
+            {
+                string path = Path.Combine(dir, $"fp{i}_view_{i:000000.00}_{i + 1:000000.00}_strip.jpg");
+                File.WriteAllBytes(path, new byte[600]);
+                File.SetLastAccessTimeUtc(path, DateTime.UtcNow.AddMinutes(i - 60));
+                if (i == 0) oldest = path;
+                if (i == ThumbnailService.MaxRangeStrips + 4) newest = path;
+            }
+
+            ThumbnailService.PruneRangeStrips(dir);
+
+            Assert.AreEqual(ThumbnailService.MaxRangeStrips, Directory.GetFiles(dir, "*_view_*_strip.jpg").Length);
+            Assert.IsFalse(File.Exists(oldest), "最久未用条目应被淘汰");
+            Assert.IsTrue(File.Exists(newest), "最近使用条目应保留");
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
+
+    [TestMethod]
     public async Task ProgressiveStripExtractsFramesSequentiallyThenComposesAndCaches()
     {
         string dir = TestPaths.NewDirectory("thumbsprog");

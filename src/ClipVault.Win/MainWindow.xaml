@@ -89,6 +89,10 @@
                                     <TextBlock x:Name="EditKeyframeTextBlock" Foreground="{ThemeResource Text.Tertiary}"
                                                Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
                                 </StackPanel>
+                                <Button x:Name="EditOpenVideoButton" AutomationProperties.AutomationId="EditOpenVideoButton"
+                                        Content="打开视频…" Padding="10,4" HorizontalAlignment="Stretch"
+                                        ToolTipService.ToolTip="在剪辑台内打开视频（也可把视频拖入窗口），加载后自动进入剪辑"
+                                        Click="OnEditOpenVideoClick" />
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
 
                                 <!-- 片段列表 -->
@@ -229,7 +233,7 @@
                                     </Grid.ColumnDefinitions>
                                     <Button x:Name="SetStartButton" AutomationProperties.AutomationId="SetStartButton" Grid.Column="0" Padding="8,6"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="在播放头位置设置起点（吸附关键帧）。选中片段时调整其起点；未选中时开始新片段"
+                                            ToolTipService.ToolTip="按钮始终调整选中片段的起点（吸附关键帧，可向左扩展）。快捷键 I：片段内调整，片段外新建"
                                             Click="OnEditSetStartClick">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
@@ -242,7 +246,7 @@
                                     </Button>
                                     <Button x:Name="SetEndButton" AutomationProperties.AutomationId="SetEndButton" Grid.Column="1" Padding="8,6"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="在播放头位置设置终点（吸附关键帧或片尾）。选中片段时调整其终点；未选中时完成新片段"
+                                            ToolTipService.ToolTip="在播放头位置设置终点（吸附关键帧或片尾）。选中片段时调整其终点；已有待定起点时完成新片段"
                                             Click="OnEditSetEndClick">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
@@ -254,6 +258,12 @@
                                         </StackPanel>
                                     </Button>
                                 </Grid>
+                                <Button x:Name="NewSegmentButton" AutomationProperties.AutomationId="NewSegmentButton" Padding="8,6"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                        ToolTipService.ToolTip="取消选中并以播放头为起点开始新片段（等价于 Esc 后按 I）"
+                                        Click="OnEditNewSegmentClick">
+                                    <TextBlock Text="新片段（从播放头）" VerticalAlignment="Center" />
+                                </Button>
                                 <Button x:Name="SplitSegmentButton" AutomationProperties.AutomationId="SplitSegmentButton" Padding="8,6"
                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                         ToolTipService.ToolTip="把光标所在片段在播放头位置（吸附关键帧）一分为二：前半段保留原生成序号，后半段取新生成序号"
@@ -275,7 +285,7 @@
                                     </Grid.ColumnDefinitions>
                                     <Button x:Name="ClearSelectionButton" AutomationProperties.AutomationId="ClearSelectionButton" Grid.Column="0" Padding="6,4"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="取消选中并丢弃待定起点（Esc）；之后按 I/O 将新建片段"
+                                            ToolTipService.ToolTip="取消选中并丢弃待定起点（Esc）；之后在片段外按 I 新建片段"
                                             Click="OnEditClearSelectionClick">
                                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
@@ -309,14 +319,15 @@
                                 <InfoBar x:Name="EditInfoBar" AutomationProperties.AutomationId="EditInfoBar" IsOpen="False" IsClosable="False"
                                          Severity="Informational" Message="" HorizontalAlignment="Stretch">
                                     <InfoBar.ActionButton>
-                                        <Button x:Name="EditUndoButton" AutomationProperties.AutomationId="EditUndoButton" Content="撤销删除"
+                                        <Button x:Name="EditUndoButton" AutomationProperties.AutomationId="EditUndoButton" Content="撤销删除 (Ctrl+Z)"
+                                                ToolTipService.ToolTip="撤销上一次删除（Ctrl+Z）"
                                                 Padding="10,4" Visibility="Collapsed" Click="OnEditUndoDeleteClick" />
                                     </InfoBar.ActionButton>
                                 </InfoBar>
 
                                 <!-- 快捷键提示 -->
                                 <TextBlock Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                           Text="未选中：I / O 新建片段（可重叠）；选中：I / O 调整起止；S 在光标处分割。列表左侧数字为排列位置（导出顺序），卡片标题为生成序号；拖拽右侧手柄排序，或按开始时间重排。时间轴：Ctrl+滚轮 缩放，Shift+滚轮 平移。" />
+                                           Text="I：片段内调整起点，片段外新建（可重叠，Esc 后按 I 也可在重叠处新建）；O 设终点。按钮「设为起点/终点」始终调整选中片段。Ctrl+Z 撤销删除，S 在光标处分割。列表左侧数字为排列位置（导出顺序），卡片标题为生成序号；拖拽右侧手柄排序，或按开始时间重排。时间轴：Ctrl+滚轮 缩放，Shift+滚轮 平移。" />
 
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
 

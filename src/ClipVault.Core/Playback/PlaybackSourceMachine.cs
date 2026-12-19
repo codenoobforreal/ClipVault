@@ -298,14 +298,8 @@ public sealed class PlaybackSourceMachine
             Cts = new CancellationTokenSource(),
         };
 
-        var progress = new InlineProgress<ProxyProgress>(p =>
-        {
-            _host.PostToUi(() =>
-            {
-                if (_host.IsClosing || _proxyJob != job || job.Seq != _seq) return;
-                _host.SetProxyStatus($"正在生成 {job.RequestedHeight}p 代理 {p.Fraction * 100:0}%");
-            });
-        });
+        // 代理后台静默生成：不在每次进度事件上打扰 UI，只在开始/完成时给状态栏一行提示
+        IProgress<ProxyProgress>? progress = null;
 
         job.Sw.Restart();
         string source = job.SourcePath, fp = job.Fingerprint;
@@ -316,7 +310,7 @@ public sealed class PlaybackSourceMachine
 
         job.Task = Task.Run(() => proxyService.EnsureProxyAsync(source, fp, encodeHeight, duration, progress, ct));
         _proxyJob = job;
-        _host.SetProxyStatus($"正在生成 {requestedHeight}p 代理 0%");
+        _host.SetProxyStatus($"正在后台生成 {requestedHeight}p 代理（不影响播放）");
 
         _ = job.Task.ContinueWith(
             t => _host.PostToUi(() => OnProxyJobCompleted(job, t)),

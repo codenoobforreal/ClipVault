@@ -80,13 +80,15 @@ public sealed partial class MainWindow
             // 经与窗口快捷键相同的处理函数（RaiseWindowKey → RaiseWindowKey 的 I/O 分支）用播放头起止点添加片段
             async Task<bool> AddByKeysAsync(double startSeek, double endSeek)
             {
+                _edit.ClearSelection();
                 await SeekToAsync(startSeek);
                 RaiseWindowKey(VirtualKey.I);
                 if (_edit.PendingStart is not double) return false;
                 await SeekToAsync(endSeek);
                 int before = _vm.Segments.Count;
                 RaiseWindowKey(VirtualKey.O);
-                return _edit.PendingStart == null && _vm.SelectedSegment == null && _vm.Segments.Count == before + 1;
+                var added = _vm.Segments.Count == before + 1 ? _vm.Segments[before] : null;
+                return _edit.PendingStart == null && added != null && ReferenceEquals(_vm.SelectedSegment, added);
             }
 
             // ---------- 1. 进入剪辑台：默认整片片段并选中 ----------
@@ -95,7 +97,8 @@ public sealed partial class MainWindow
             bool kfReady = entered && await WaitUntilAsync(() => _vm.KeyframesReady, 8000, 20);
             bool panelOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 68
                            && TimelineZoomBar.Visibility == Visibility.Visible
-                           && _vm.EditButtonLabel == "退出剪辑" && kfReady && _keyframeSession is not null;
+                           && _vm.EditButtonLabel == "退出剪辑" && kfReady && _keyframeSession is not null
+                           && Timeline.ShowKeyframes;
             var kfs = _vm.Keyframes;
             bool kfOk = kfs.Count >= 6 && kfs[0] <= 0.01 && kfs.Any(k => Math.Abs(k - 2.0) < 0.01)
                         && kfs.Any(k => Math.Abs(k - 10.0) < 0.01);
@@ -116,6 +119,15 @@ public sealed partial class MainWindow
             bool timelineDefaultSelected = Timeline.Segments is { Count: > 0 } tlDefault && tlDefault[0].IsSelected;
             report.AddCheck("进入剪辑台：默认整片片段已选中、面板/关键帧列表/模式文案；打开阶段不启动缩略图", panelOk && kfOk && defaultsOk,
                 $"进入={entered}，关键帧就绪={kfReady}，会话已启动={_keyframeSession is not null}，打开阶段缩略图任务={thumbLoadsBeforeEdit}（进入后={_thumbLoadCount}），EditPanel.Visible={EditPanel.Visibility == Visibility.Visible}，ZoomBar.Visible={TimelineZoomBar.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，按钮={_vm.EditButtonLabel}；关键帧 {kfs.Count} 个 [{string.Join(", ", kfs.Select(k => k.ToString("0.000", CultureInfo.InvariantCulture)))}]；片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]，选中={(_vm.SelectedSegment == null ? "无" : _vm.SelectedSegment.SummaryText)}，文案=「{_vm.EditModeText}」，起止={_vm.EditStartText}/{_vm.EditEndText}，时间轴选中={timelineDefaultSelected}；{_vm.EditSourceText}");
+
+            // ---------- 1b. 剪辑台暂停时点击时间轴只 seek，不自动播放 ----------
+            _player?.SetPaused(true);
+            SimulateTimelineClick(3.5);
+            bool seekLanded = await WaitUntilAsync(
+                () => _player != null && Math.Abs(_player.Position - 3.5) < 0.25, 3000, 20);
+            bool pausedSeekOk = seekLanded && _player != null && _player.IsPaused;
+            report.AddCheck("剪辑台暂停时点击进度条只 seek 不恢复播放（播放页行为不变）", pausedSeekOk,
+                $"暂停={_player?.IsPaused}，落点={_player?.Position:0.000}s，期望=3.500s");
 
             // ---------- 2. 缩略图条预抽与缓存 ----------
             bool thumbLoaded = await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);
@@ -158,8 +170,8 @@ public sealed partial class MainWindow
                             && ReferenceEquals(_vm.SelectedSegment, defaultSeg)
                             && _vm.EditEndText == "6.000" && adjEndMsg.Contains("吸附");
 
-            // 起点不能晚于/等于终点：播放头吸附到 6.0 与终点相同 → 拒绝并保留起点 2.0
-            await SeekToAsync(7.0);
+            // 起点不能晚于/等于终点：播放头在片段终点边界 6.0（I 仍调整选中片段）→ 拒绝并保留起点 2.0
+            await SeekToAsync(6.0);
             RaiseWindowKey(VirtualKey.I);
             string badStartMsg = _vm.EditMessage;
             bool badStartOk = defaultSeg != null && Math.Abs(defaultSeg.StartSeconds - 2.0) < 0.002
@@ -217,14 +229,35 @@ public sealed partial class MainWindow
             bool commitOk = overlapSeg != null
                             && Math.Abs(overlapSeg.StartSeconds - 2.0) < 0.002 && Math.Abs(overlapSeg.EndSeconds - 10.0) < 0.002
                             && overlapSeg.Index == 2 && overlapSeg.GenerationIndex == 2
-                            && _edit.PendingStart == null && _vm.SelectedSegment == null
+                            && _edit.PendingStart == null && ReferenceEquals(_vm.SelectedSegment, overlapSeg)
                             && double.IsNaN(Timeline.DraftStart)
                             && _vm.Segments.Count == 2 && Timeline.Segments != null && Timeline.Segments!.Count == 2
                             && _vm.Segments[0].EndSeconds > overlapSeg.StartSeconds
                             && _vm.Segments[0].StartSeconds < overlapSeg.EndSeconds
                             && commitMsg.Contains("已添加第 2 个片段（位置 2）")
+                            && commitMsg.Contains("当前已选中")
                             && _vm.EditMessageSeverity == EditFeedbackSeverity.Success
                             && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Success;
+
+            // ---------- 4b. 新片段自动选中后：片段外按 I 直接新建（终点后 / 起点前）----------
+            bool afterEndOk = false, beforeStartOk = false;
+            if (overlapSeg != null && ReferenceEquals(_vm.SelectedSegment, overlapSeg))
+            {
+                await SeekToAsync(11.0);
+                RaiseWindowKey(VirtualKey.I);
+                afterEndOk = _edit.PendingStart is double afterPs && Math.Abs(afterPs - 10.0) < 0.002
+                             && _vm.SelectedSegment == null && double.IsNaN(Timeline.DraftStart) == false
+                             && _vm.EditMessage.Contains("新片段起点已设为");
+                RaiseWindowKey(VirtualKey.Escape);
+                await SeekToAsync(0.5);
+                RaiseWindowKey(VirtualKey.I);
+                beforeStartOk = _edit.PendingStart != null && _vm.SelectedSegment == null
+                                && _vm.EditMessage.Contains("新片段起点已设为");
+                RaiseWindowKey(VirtualKey.Escape);
+            }
+            report.AddCheck("片段外按 I 新建：选中片段终点后 / 起点前均进入待定起点而非误调旧片段",
+                afterEndOk && beforeStartOk,
+                $"终点后按 I={afterEndOk}（旧片段未被改={_vm.Segments.Count == 2}）；起点前按 I={beforeStartOk}；Esc 后已清空待定");
 
             // 待定起点后终点更早：拒绝并保留待定起点
             await SeekToAsync(6.0);
@@ -237,7 +270,7 @@ public sealed partial class MainWindow
                               && !double.IsNaN(Timeline.DraftStart) && Math.Abs(Timeline.DraftStart - 6.0) < 0.002;
             await SeekToAsync(8.0);
             RaiseWindowKey(VirtualKey.O);
-            bool thirdOk = _vm.Segments.Count == 3 && _edit.PendingStart == null && _vm.SelectedSegment == null
+            bool thirdOk = _vm.Segments.Count == 3 && _edit.PendingStart == null && ReferenceEquals(_vm.SelectedSegment, _vm.Segments[2])
                            && Math.Abs(_vm.Segments[2].StartSeconds - 6.0) < 0.002 && Math.Abs(_vm.Segments[2].EndSeconds - 8.0) < 0.002;
 
             // 连续两次 I：重设待定起点；Esc 取消待定起点
@@ -249,7 +282,7 @@ public sealed partial class MainWindow
             RaiseWindowKey(VirtualKey.Escape);
             bool cancelDraftOk = _edit.PendingStart == null && _vm.SelectedSegment == null && _vm.Segments.Count == 3
                                  && double.IsNaN(Timeline.DraftStart) && _vm.EditMessage.Contains("取消待定起点");
-            report.AddCheck("Esc 取消选中后 I/O 新建片段：O 无起点被拒、待定起点/终点更早被拒、重叠允许、提交后回到未选中",
+            report.AddCheck("Esc 取消选中后 I/O 新建片段：O 无起点被拒、待定起点/终点更早被拒、重叠允许、提交后自动选中新片段",
                 escSelectedOk && orphanEndOk && pendingOk && commitOk && earlyEndOk && thirdOk && redoPendingOk && cancelDraftOk,
                 $"Esc 取消选中={escSelectedOk}；无起点按 O→拒绝={orphanEndOk}「{orphanEndMsg}」；I 待定={pendingOk}（{pendingMsg}）；O 提交重叠片段 2={commitOk}（{commitMsg}，片段=[{string.Join(" | ", _vm.Segments.Select(s => s.SummaryText))}]）；终点早于起点→拒绝={earlyEndOk}「{earlyEndMsg}」；第三段={thirdOk}；重设待定={redoPendingOk}；Esc 取消待定={cancelDraftOk}");
 
@@ -270,7 +303,8 @@ public sealed partial class MainWindow
                          && EditInfoBar.IsOpen && EditInfoBar.Severity == InfoBarSeverity.Success
                          && delMsg.Contains("已删除第 2 个片段") && delMsg.Contains("可撤销")
                          && Timeline.Segments != null && Timeline.Segments!.Count == 2;
-            bool undoOk = _edit.UndoDelete();
+            RaiseWindowKey(VirtualKey.Z); // Ctrl+Z 走同一撤销入口
+            bool undoOk = _vm.EditMessage.Contains("已撤销删除") && !_vm.CanUndoDelete;
             bool undoCheck = undoOk && _vm.Segments.Count == 3
                              && _vm.Segments[0].Index == 1 && _vm.Segments[1].Index == 2 && _vm.Segments[2].Index == 3
                              && _vm.Segments[0].GenerationIndex == 1 && _vm.Segments[1].GenerationIndex == 2 && _vm.Segments[2].GenerationIndex == 3
@@ -308,7 +342,7 @@ public sealed partial class MainWindow
                            && _vm.EditMessage.Contains("没有可导出的片段");
             bool add1 = await AddByKeysAsync(2.0, 6.0);
             bool add2 = await AddByKeysAsync(8.0, sourceDuration - 0.3);
-            bool reAddOk = add1 && add2 && _vm.Segments.Count == 2 && _vm.SelectedSegment == null
+            bool reAddOk = add1 && add2 && _vm.Segments.Count == 2 && ReferenceEquals(_vm.SelectedSegment, _vm.Segments[1])
                            && _vm.Segments[0].Index == 1 && Math.Abs(_vm.Segments[0].StartSeconds - 2.0) < 0.002
                            && Math.Abs(_vm.Segments[0].EndSeconds - 6.0) < 0.002
                            && _vm.Segments[1].Index == 2 && Math.Abs(_vm.Segments[1].StartSeconds - 8.0) < 0.002
@@ -708,7 +742,7 @@ public sealed partial class MainWindow
                           && !Timeline.HasThumbnailStrip && Timeline.Segments == null
                           && _vm.Segments.Count == 0 && !_vm.HasSegments && _vm.EditButtonLabel == "剪辑"
                           && _vm.Keyframes.Count >= 6 && _vm.HasFile
-                          && _keyframeSession is null && !_vm.KeyframesReady;
+                          && _keyframeSession is null && !_vm.KeyframesReady && !Timeline.ShowKeyframes;
             report.AddCheck("退出剪辑台：面板与缩放行隐藏、时间轴恢复 1×/无片段、片段清空、关键帧保留", exitOk,
                 $"编辑中={_edit.IsEditing}，Panel.Visible={EditPanel.Visibility == Visibility.Visible}，ZoomBar.Visible={TimelineZoomBar.Visibility == Visibility.Visible}，Timeline.Height={Timeline.Height}，Zoom={Timeline.Zoom:0.0}，缩略图条={(!Timeline.HasThumbnailStrip ? "清空" : "残留")}，片段数={_vm.Segments.Count}，按钮={_vm.EditButtonLabel}，关键帧数={_vm.Keyframes.Count}，播放器仍有文件={_vm.HasFile}，关键帧会话已停={_keyframeSession is null}");
 
@@ -730,6 +764,22 @@ public sealed partial class MainWindow
             report.Metrics["system_fallback_launched"] = launchedPath ?? "";
             report.AddCheck("应用内播放失败自动用系统默认播放器兜底；缺失原片分支失败提示", fallbackOk,
                 $"自动兜底启动={launchedPath}，状态=「{fbStatus}」；缺失原片返回={missingOk}，启动={(missingLaunch ?? "无")}，状态=「{missingStatus}」");
+
+            // ---------- 17. 无视频也可进入剪辑台，剪辑内提供打开视频入口 ----------
+            bool hadFile = _vm.HasFile;
+            _vm.HasFile = false;
+            bool emptyEnter = await EnterEditModeAsync();
+            bool emptyShellOk = emptyEnter && _editAwaitingVideo && EditPanel.Visibility == Visibility.Visible
+                                && EditOpenVideoButton.Visibility == Visibility.Visible && !_edit.IsEditing
+                                && _vm.EditSourceText.Contains("尚未打开视频");
+            bool waitingForVideo = _editAwaitingVideo;
+            bool panelVisible = EditPanel.Visibility == Visibility.Visible;
+            bool openButtonVisible = EditOpenVideoButton.Visibility == Visibility.Visible;
+            bool sessionNotStarted = !_edit.IsEditing;
+            ExitEditMode();
+            _vm.HasFile = hadFile;
+            report.AddCheck("无视频可直接进入剪辑台并提供「打开视频…」入口", emptyShellOk,
+                $"进入={emptyEnter}，等待视频={waitingForVideo}，面板可见={panelVisible}，入口可见={openButtonVisible}，会话未启动={sessionNotStarted}");
         }
         catch (Exception ex)
         {

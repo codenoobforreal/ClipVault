@@ -51,7 +51,7 @@ public sealed class EditWorkspaceTests
 
     private static void AddSegment(EditWorkspace ws, FakeUi ui, double start, double end)
     {
-        if (ws.PendingStart != null) ws.ClearSelection();
+        ws.ClearSelection();
         ui.PlayheadSeconds = start;
         Assert.IsNotNull(ws.SetStartFromPlayhead(), $"设置起点 {start} 失败：{ws.Plan.SegmentCount}");
         ui.PlayheadSeconds = end;
@@ -101,8 +101,8 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(6.0, seg.EndSeconds, 1e-9);
         Assert.AreEqual("6.000", vm.EditEndText);
 
-        // 起点吸附到 6.0 与终点相同 → 拒绝并保留原值
-        ui.PlayheadSeconds = 7.0;
+        // 起点吸附到 6.0 与终点相同（播放头在片段终点边界，I 仍调整）→ 拒绝并保留原值
+        ui.PlayheadSeconds = 6.0;
         Assert.IsNull(ws.SetStartFromPlayhead());
         Assert.AreEqual(2.0, seg.StartSeconds, 1e-9);
         StringAssert.Contains(vm.EditMessage, "不能晚于或等于");
@@ -124,6 +124,44 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual("12.000", vm.EditEndText);
         Assert.AreSame(seg, vm.SelectedSegment);
         Assert.IsTrue(ui.Segments![0].IsSelected);
+    }
+
+    [TestMethod]
+    public void OutsideIStartsNewSegmentAndButtonForcesSelectedAdjustment()
+    {
+        var ws = NewWorkspace(out var vm, out var ui);
+        var seg = vm.Segments[0];
+        ui.PlayheadSeconds = 2.5;
+        Assert.AreEqual(2.0, ws.SetStartFromPlayhead()!.Value, 1e-9);
+        ui.PlayheadSeconds = 5.6;
+        Assert.AreEqual(6.0, ws.SetEndFromPlayhead()!.Value, 1e-9);
+
+        // 选中片段 [2,6]：终点后按 I → 新建待定起点，不误调旧片段
+        ui.PlayheadSeconds = 8.0;
+        Assert.AreEqual(8.0, ws.SetStartFromPlayhead()!.Value, 1e-9);
+        Assert.AreEqual(8.0, ws.PendingStart!.Value, 1e-9);
+        Assert.AreEqual(2.0, seg.StartSeconds, 1e-9);
+        Assert.AreEqual(6.0, seg.EndSeconds, 1e-9);
+        Assert.IsNull(vm.SelectedSegment);
+        Assert.AreEqual(1, vm.Segments.Count);
+        StringAssert.Contains(vm.EditMessage, "新片段起点已设为");
+        Assert.IsTrue(ws.ClearSelection());
+
+        // 起点前按 I → 同样新建
+        ui.PlayheadSeconds = 0.5;
+        Assert.AreEqual(0.0, ws.SetStartFromPlayhead()!.Value, 1e-9);
+        Assert.AreEqual(0.0, ws.PendingStart!.Value, 1e-9);
+        Assert.IsNull(vm.SelectedSegment);
+        Assert.AreEqual(1, vm.Segments.Count);
+        Assert.IsTrue(ws.ClearSelection());
+
+        // 按钮「设为起点」强制调整选中片段，可把起点扩到片段之外
+        ws.SelectSegment(seg);
+        ui.PlayheadSeconds = 0.5;
+        Assert.AreEqual(0.0, ws.SetStartForSelectedSegment()!.Value, 1e-9);
+        Assert.AreEqual(0.0, seg.StartSeconds, 1e-9);
+        Assert.AreSame(seg, vm.SelectedSegment);
+        Assert.IsNull(ws.PendingStart);
     }
 
     [TestMethod]
@@ -155,7 +193,7 @@ public sealed class EditWorkspaceTests
         StringAssert.Contains(vm.EditModeText, "待定起点");
         Assert.AreEqual(2.0, ui.DraftStart!.Value, 1e-9);
 
-        // O 提交：追加 [2,10]，与默认 [0,12] 重叠，提交后回到未选中
+        // O 提交：追加 [2,10]，与默认 [0,12] 重叠，提交后自动选中新片段
         ui.PlayheadSeconds = 9.4;
         Assert.AreEqual(10.0, ws.SetEndFromPlayhead()!.Value, 1e-9);
         Assert.AreEqual(2, vm.Segments.Count);
@@ -166,14 +204,16 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(10.0, added.EndSeconds, 1e-9);
         Assert.IsTrue(added.StartSeconds < vm.Segments[0].EndSeconds && vm.Segments[0].StartSeconds < added.EndSeconds);
         Assert.IsNull(ws.PendingStart);
-        Assert.IsNull(vm.SelectedSegment);
+        Assert.AreSame(added, vm.SelectedSegment);
         Assert.IsNull(ui.DraftStart);
         StringAssert.Contains(vm.EditMessage, "已添加第 2 个片段（位置 2）");
+        StringAssert.Contains(vm.EditMessage, "当前已选中");
         Assert.AreEqual(EditFeedbackSeverity.Success, vm.EditMessageSeverity);
         Assert.AreEqual(2, ui.Segments!.Count);
-        Assert.IsFalse(ui.Segments.Any(s => s.IsSelected));
+        Assert.IsTrue(ui.Segments.Any(s => s.IsSelected));
 
-        // 终点早于待定起点 → 拒绝并保留待定起点
+        // 终点早于待定起点 → 拒绝并保留待定起点（先 Esc 取消新片段选中）
+        Assert.IsTrue(ws.ClearSelection());
         ui.PlayheadSeconds = 6.0;
         Assert.AreEqual(6.0, ws.SetStartFromPlayhead()!.Value, 1e-9);
         ui.PlayheadSeconds = 4.0;
@@ -189,9 +229,9 @@ public sealed class EditWorkspaceTests
         Assert.AreEqual(3, vm.Segments.Count);
         Assert.AreEqual(6.0, vm.Segments[2].StartSeconds, 1e-9);
         Assert.AreEqual(8.0, vm.Segments[2].EndSeconds, 1e-9);
-        Assert.IsNull(vm.SelectedSegment);
+        Assert.AreSame(vm.Segments[2], vm.SelectedSegment);
 
-        // 连续两次 I 重设待定起点；Esc 取消待定起点
+        // 连续两次 I 重设待定起点（播放头在片段外，自动新建）；Esc 取消待定起点
         ui.PlayheadSeconds = 4.0;
         Assert.AreEqual(4.0, ws.SetStartFromPlayhead()!.Value, 1e-9);
         ui.PlayheadSeconds = 10.0;
@@ -215,7 +255,9 @@ public sealed class EditWorkspaceTests
         AddSegment(ws, ui, 8.0, 10.0);
         Assert.AreEqual(3, vm.Segments.Count);
 
-        // 未选中时删除被拒绝
+        // 新建片段后自动选中；退出选中后删除被拒绝
+        Assert.AreSame(vm.Segments[2], vm.SelectedSegment);
+        Assert.IsTrue(ws.ClearSelection());
         Assert.IsNull(vm.SelectedSegment);
         Assert.IsFalse(ws.RemoveSelectedSegment());
         StringAssert.Contains(vm.EditMessage, "请先选中");

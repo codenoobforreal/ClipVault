@@ -56,6 +56,7 @@ public sealed partial class TimelineCanvas : UserControl
     private double _position;
     private double _draftStart = double.NaN;
     private IReadOnlyList<double> _keyframes = Array.Empty<double>();
+    private bool _showKeyframes;
     private IReadOnlyList<SegmentRange>? _segments;
     private CanvasBitmap? _strip;
     private CanvasBitmap?[]? _stripFrames;
@@ -172,6 +173,18 @@ public sealed partial class TimelineCanvas : UserControl
         set
         {
             _keyframes = value ?? Array.Empty<double>();
+            Invalidate();
+        }
+    }
+
+    /// <summary>关键帧刻度只在剪辑台显示；播放视图即使有缓存列表也不绘制。</summary>
+    public bool ShowKeyframes
+    {
+        get => _showKeyframes;
+        set
+        {
+            if (_showKeyframes == value) return;
+            _showKeyframes = value;
             Invalidate();
         }
     }
@@ -429,8 +442,13 @@ public sealed partial class TimelineCanvas : UserControl
 
         var strip = _strip;
         var partialFrames = strip == null ? _stripFrames : null;
-        bool hasFullStrip = strip != null && h >= 44;
-        bool hasPartialStrip = partialFrames != null && _stripFramesReady > 0 && h >= 44;
+        // 放大后整片条与视口不再对应：不拉伸旧缩略图，等区间条就绪再显示
+        const double StripRangeTolerance = 0.08;
+        bool stripRangeMatches = !_viewport.IsZoomed
+            || (Math.Abs(_stripStart - _viewport.ViewStart) <= StripRangeTolerance
+                && Math.Abs(_stripEnd - _viewport.ViewEnd) <= StripRangeTolerance);
+        bool hasFullStrip = strip != null && h >= 44 && stripRangeMatches;
+        bool hasPartialStrip = partialFrames != null && _stripFramesReady > 0 && h >= 44 && stripRangeMatches;
         bool hasStrip = hasFullStrip || hasPartialStrip;
         float stripX = (float)PadX;
         float stripY = 2f;
@@ -487,8 +505,11 @@ public sealed partial class TimelineCanvas : UserControl
 
             DrawDraftMarker(ds, stripX, stripY, stripW, stripH);
 
-            // 关键帧刻度（叠在缩略图条底部）：只画可视范围并按像素间距抽稀
-            DrawKeyframeTicks(ds, stripY + stripH - 6f, stripY + stripH, stripX + stripW, _stripKeyframeColor, 1f);
+            // 关键帧刻度（仅剪辑台，叠在缩略图条底部）：只画可视范围并按像素间距抽稀
+            if (_showKeyframes)
+            {
+                DrawKeyframeTicks(ds, stripY + stripH - 6f, stripY + stripH, stripX + stripW, _stripKeyframeColor, 1f);
+            }
         }
 
         float trackRadius = trackH / 2;
@@ -503,7 +524,10 @@ public sealed partial class TimelineCanvas : UserControl
         if (!hasStrip)
         {
             DrawDraftMarker(ds, stripX, cy - 10f, stripW, 20f);
-            DrawKeyframeTicks(ds, cy - 11f, cy + 9f, stripX + stripW, _keyframeColor, 1.2f);
+            if (_showKeyframes)
+            {
+                DrawKeyframeTicks(ds, cy - 11f, cy + 9f, stripX + stripW, _keyframeColor, 1.2f);
+            }
         }
 
         // 播放头：在视口外时不画旋钮/贯穿线，避免暗示边缘位置；进度填充只画到播放头（视口内）

@@ -105,6 +105,7 @@ public sealed partial class MainWindow : Window, IDisposable
         AddAccelerator(Windows.System.VirtualKey.E,
             Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, OnCtrlShiftE);
         AddAccelerator(Windows.System.VirtualKey.E, Windows.System.VirtualKeyModifiers.Control, OnCtrlE);
+        AddAccelerator(Windows.System.VirtualKey.Z, Windows.System.VirtualKeyModifiers.Control, OnCtrlZ);
         AddPlayerAccelerator(Windows.System.VirtualKey.Space, TogglePlayPause);
         AddPlayerAccelerator(Windows.System.VirtualKey.Left, () => HandleRelativeSeek(-AppServices.Config.SeekStepSeconds));
         AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => HandleRelativeSeek(AppServices.Config.SeekStepSeconds));
@@ -427,6 +428,7 @@ public sealed partial class MainWindow : Window, IDisposable
         Timeline.Duration = _vm.DurationSeconds;
         Timeline.Position = _vm.PositionSeconds;
         Timeline.Keyframes = _vm.Keyframes;
+        Timeline.ShowKeyframes = _edit.IsEditing || _editAwaitingVideo;
         SyncEditState();
         SyncVolumeUi();
     }
@@ -661,6 +663,20 @@ public sealed partial class MainWindow : Window, IDisposable
         if (await EnsureMpvAsync())
         {
             await OpenFileAsync(path);
+            if (_editAwaitingVideo && _vm.HasFile)
+            {
+                // 从剪辑台空状态打开的视频：加载完成后自动进入剪辑会话
+                bool loaded = await WaitUntilAsync(
+                    () => _player is not null && PathEquals(_player.CurrentPath, Path.GetFullPath(path)), 15000, 30);
+                if (loaded)
+                {
+                    _ = await EnterEditModeAsync();
+                }
+                else
+                {
+                    _vm.ReportStatus("视频已打开但加载未完成，请稍后点击「剪辑」进入剪辑台");
+                }
+            }
         }
         else
         {
@@ -1433,11 +1449,11 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             return;
         }
-        // 单击任意位置：精确 seek 并开始播放（原本暂停或已到片尾则恢复播放）
+        // 单击任意位置：精确 seek；播放页恢复播放，剪辑台保持暂停（暂停点进度条只 seek）
         MarkSeekedAwayFromEnd(seconds);
         RequestKeyframeWindow(seconds);
         _player.SeekExact(seconds);
-        if (_player.IsPaused || _player.EofReached)
+        if (!_edit.IsEditing && (_player.IsPaused || _player.EofReached))
         {
             _player.SetPaused(false);
             ApplyPlaybackUi(false, _source.Duration > 0 && seconds >= _source.Duration - 0.02);

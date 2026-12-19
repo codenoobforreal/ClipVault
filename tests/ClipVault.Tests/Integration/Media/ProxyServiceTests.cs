@@ -11,6 +11,43 @@ public sealed class ProxyServiceTests
     private static readonly double[] ProgressSteps = [0.2, 0.5, 0.9];
 
     [TestMethod]
+    public void ProxyCachePrunesExpiredAndKeepsNewestByLastAccess()
+    {
+        string dir = TestPaths.NewDirectory("proxycache");
+        try
+        {
+            string stale = Path.Combine(dir, "old_480p.mp4");
+            File.WriteAllBytes(stale, new byte[2048]);
+            File.SetLastAccessTimeUtc(stale, DateTime.UtcNow.AddDays(-ProxyService.ProxyTtlDays - 1));
+            string kept = Path.Combine(dir, "new_720p.mp4");
+            File.WriteAllBytes(kept, new byte[2048]);
+            File.SetLastAccessTimeUtc(kept, DateTime.UtcNow);
+            ProxyService.PruneCache(dir);
+            Assert.IsFalse(File.Exists(stale), "超过 7 天未用的代理应淘汰");
+            Assert.IsTrue(File.Exists(kept), "最近使用的代理应保留");
+
+            string oldest = "";
+            string newest = "";
+            for (int i = 0; i < ProxyService.MaxCachedProxies + 5; i++)
+            {
+                string path = Path.Combine(dir, $"fp{i}_480p.mp4");
+                File.WriteAllBytes(path, new byte[2048]);
+                File.SetLastAccessTimeUtc(path, DateTime.UtcNow.AddMinutes(i - 300));
+                if (i == 0) oldest = path;
+                if (i == ProxyService.MaxCachedProxies + 4) newest = path;
+            }
+            ProxyService.PruneCache(dir);
+            Assert.IsTrue(File.Exists(newest));
+            Assert.IsFalse(File.Exists(oldest));
+            Assert.IsTrue(Directory.GetFiles(dir, "*_*p.mp4").Length <= ProxyService.MaxCachedProxies);
+        }
+        finally
+        {
+            TestPaths.TryDeleteDirectory(dir);
+        }
+    }
+
+    [TestMethod]
     public async Task ProxyServiceFakeAdapterGeneratesCommitsCachesAndCleansFailures()
     {
         string dir = TestPaths.NewDirectory("proxy");

@@ -228,6 +228,9 @@ public sealed partial class MainWindow
             case VirtualKey.Delete:
                 if (_edit.IsEditing && !_vm.IsExporting) _edit.RemoveSelectedSegment();
                 break;
+            case VirtualKey.Z:
+                OnCtrlZ();
+                break;
         }
     }
 

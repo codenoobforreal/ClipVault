@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -44,6 +45,41 @@ public static class BackupService
             }
             var ver = asm.GetName().Version;
             return ver == null ? "0.1.0" : $"{ver.Major}.{ver.Minor}.{ver.Build}";
+        }
+    }
+
+    /// <summary>
+    /// 可移植性断言：备份只携带媒体库数据（元数据/编号/指纹/原片路径），不得夹带或引用 proxies/thumbs/data 缓存。
+    /// 导出前与导入时都执行，避免把本机派生缓存的引用带进另一台机器的库。
+    /// </summary>
+    private static void EnsurePortable(BackupLibrary library)
+    {
+        // 只禁止派生缓存目录；data/ 仍可放原片（自测夹具与用户自定义位置都可能落在 data 下）
+        string[] cacheRoots = [AppPaths.ProxiesDir, AppPaths.ThumbsDir];
+        var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in library.Entries)
+        {
+            if (!string.IsNullOrWhiteSpace(e.Code) && !codes.Add(e.Code))
+                throw new InvalidDataException($"备份包条目编号重复：{e.Code}");
+
+            string fp = e.Fingerprint ?? "";
+            if (fp.Contains(Path.DirectorySeparatorChar) || fp.Contains('/') || fp.Contains('\\'))
+                throw new InvalidDataException($"备份包条目指纹不是内容标识而是路径：{fp}");
+
+            string path = e.FilePath ?? "";
+            if (path.Length == 0) continue; // 无原片占位条目：只有元数据，可安全移植
+            string full;
+            try { full = Path.GetFullPath(path); }
+            catch (Exception ex) { throw new InvalidDataException($"备份包条目原片路径无效：{path}（{ex.Message}）"); }
+            string name = Path.GetFileName(full);
+            bool inCacheRoot = cacheRoots.Any(root =>
+                full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase));
+            bool looksLikeCache = name.EndsWith("_strip.jpg", StringComparison.OrdinalIgnoreCase)
+                                  || name.Contains("_view_", StringComparison.OrdinalIgnoreCase)
+                                  || Regex.IsMatch(name, @"_\d+p\.mp4$", RegexOptions.IgnoreCase);
+            if (inCacheRoot || looksLikeCache)
+                throw new InvalidDataException($"备份包条目引用了本地缓存文件，无法移植：{path}");
         }
     }
 
@@ -106,6 +142,15 @@ public static class BackupService
             });
         }
 
+        var library = new BackupLibrary
+        {
+            SchemaVersion = BackupManifest.SupportedSchemaVersion,
+            Entries = libEntries,
+            People = people,
+            Categories = categories,
+        };
+        EnsurePortable(library);
+
         var manifest = new BackupManifest
         {
             Format = "ClipVault.mblib",
@@ -115,13 +160,6 @@ public static class BackupService
             EntryCount = libEntries.Count,
             PeopleCount = people.Count,
             CategoryCount = categories.Count,
-        };
-        var library = new BackupLibrary
-        {
-            SchemaVersion = BackupManifest.SupportedSchemaVersion,
-            Entries = libEntries,
-            People = people,
-            Categories = categories,
         };
 
         var dir = Path.GetDirectoryName(outputPath);
@@ -188,6 +226,14 @@ public static class BackupService
 
         using (zip)
         {
+            var extra = zip.Entries
+                .Where(e => !string.Equals(e.FullName, ManifestEntryName, StringComparison.Ordinal)
+                            && !string.Equals(e.FullName, LibraryEntryName, StringComparison.Ordinal))
+                .Select(e => e.FullName)
+                .ToList();
+            if (extra.Count > 0)
+                throw new InvalidDataException("备份包包含数据以外的文件，可能夹带本地缓存，拒绝导入：" + string.Join("、", extra));
+
             var manifest = ReadJsonEntry(zip, ManifestEntryName, JsonContext.BackupManifest)
                 ?? throw new InvalidDataException("备份包缺少 manifest.json 或内容为空");
             if (manifest.SchemaVersion <= 0)
@@ -213,6 +259,10 @@ public static class BackupService
             if (manifest.EntryCount != library.Entries.Count)
                 throw new InvalidDataException(
                     $"备份包清单不一致：manifest 记录 {manifest.EntryCount} 条，library.json 含 {library.Entries.Count} 条");
+            if (manifest.PeopleCount != library.People.Count || manifest.CategoryCount != library.Categories.Count)
+                throw new InvalidDataException(
+                    $"备份包清单不一致：manifest 记录人员 {manifest.PeopleCount} / 类别 {manifest.CategoryCount}，library.json 含 {library.People.Count} / {library.Categories.Count}");
+            EnsurePortable(library);
             return new BackupArchive { Manifest = manifest, Library = library };
         }
     }

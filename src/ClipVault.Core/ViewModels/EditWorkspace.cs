@@ -162,8 +162,9 @@ public sealed class EditWorkspace
     // ---------------------------------------------------------------- 起止点（I / O）与选中
 
     /// <summary>
-    /// 「设为起点」：选中片段时把该片段起点吸附到当前播放头；未选中时设置新片段的待定起点。
+    /// 「设为起点」（I）：播放头在选中片段内（含边界）→ 调整该片段起点；在片段外或无选中 → 取消选中并进入新片段待定起点。
     /// 起点必须早于终点（严格小于），非法改点被拒绝并保留原值。
+    /// 界面「设为起点」按钮走 <see cref="SetStartForSelectedSegment"/>，始终调整选中片段。
     /// </summary>
     public double? SetStartFromPlayhead()
     {
@@ -173,35 +174,75 @@ public sealed class EditWorkspace
             _vm.ReportEditFeedback("未取得关键帧列表，无法吸附起点", severity: EditFeedbackSeverity.Error);
             return null;
         }
-        string snapNote = SnapNote(snap, raw);
         var selected = _vm.SelectedSegment;
-        if (selected != null)
+        if (selected != null && raw >= selected.StartSeconds - 0.0005 && raw <= selected.EndSeconds + 0.0005)
         {
-            int idx = IndexOf(selected);
-            if (idx < 0) return null;
-            if (snap.Time >= selected.EndSeconds - 0.0005)
-            {
-                _vm.ReportEditFeedback(
-                    $"无法调整{SegmentLabel(selected)}起点：起点 {FormatEditSeconds(snap.Time)}s 不能晚于或等于终点 {FormatEditSeconds(selected.EndSeconds)}s，已保留原起点",
-                    severity: EditFeedbackSeverity.Warning);
-                return null;
-            }
-            if (!_plan.TryUpdateSegment(idx, snap.Time, selected.EndSeconds, out string error))
-            {
-                _vm.ReportEditFeedback($"无法调整{SegmentLabel(selected)}起点：{error}", severity: EditFeedbackSeverity.Warning);
-                return null;
-            }
-            InvalidateUndo();
-            if (ReferenceEquals(selected, _defaultSegment)) _defaultTouched = true;
-            SyncSegments(idx);
-            _vm.ReportEditFeedback($"{SegmentLabel(selected)}起点已设为 {FormatEditSeconds(snap.Time)}s{snapNote}", transient: true, severity: EditFeedbackSeverity.Success);
-            return snap.Time;
+            return ApplyStart(selected, snap, raw);
         }
+        return BeginNewSegment(snap, raw);
+    }
 
+    /// <summary>界面按钮「设为起点」：强制调整选中片段起点，播放头在片段外也可向左扩展。</summary>
+    public double? SetStartForSelectedSegment()
+    {
+        var selected = _vm.SelectedSegment;
+        if (selected == null)
+        {
+            _vm.ReportEditFeedback("请先点选片段，再用「设为起点」调整", severity: EditFeedbackSeverity.Warning);
+            return null;
+        }
+        if (!TryGetPlayhead(out double raw)) return null;
+        if (_plan.SnapStart(raw) is not SnapResult snap)
+        {
+            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附起点", severity: EditFeedbackSeverity.Error);
+            return null;
+        }
+        return ApplyStart(selected, snap, raw);
+    }
+
+    /// <summary>「新片段」按钮：取消选中并以播放头为待定起点，随后按 O 提交。</summary>
+    public double? StartNewSegmentFromPlayhead()
+    {
+        if (!TryGetPlayhead(out double raw)) return null;
+        if (_plan.SnapStart(raw) is not SnapResult snap)
+        {
+            _vm.ReportEditFeedback("未取得关键帧列表，无法吸附起点", severity: EditFeedbackSeverity.Error);
+            return null;
+        }
+        return BeginNewSegment(snap, raw);
+    }
+
+    private double? ApplyStart(ClipSegment selected, SnapResult snap, double raw)
+    {
+        int idx = IndexOf(selected);
+        if (idx < 0) return null;
+        if (snap.Time >= selected.EndSeconds - 0.0005)
+        {
+            _vm.ReportEditFeedback(
+                $"无法调整{SegmentLabel(selected)}起点：起点 {FormatEditSeconds(snap.Time)}s 不能晚于或等于终点 {FormatEditSeconds(selected.EndSeconds)}s，已保留原起点",
+                severity: EditFeedbackSeverity.Warning);
+            return null;
+        }
+        if (!_plan.TryUpdateSegment(idx, snap.Time, selected.EndSeconds, out string error))
+        {
+            _vm.ReportEditFeedback($"无法调整{SegmentLabel(selected)}起点：{error}", severity: EditFeedbackSeverity.Warning);
+            return null;
+        }
+        InvalidateUndo();
+        if (ReferenceEquals(selected, _defaultSegment)) _defaultTouched = true;
+        SyncSegments(idx);
+        _vm.ReportEditFeedback($"{SegmentLabel(selected)}起点已设为 {FormatEditSeconds(snap.Time)}s{SnapNote(snap, raw)}", transient: true, severity: EditFeedbackSeverity.Success);
+        return snap.Time;
+    }
+
+    private double? BeginNewSegment(SnapResult snap, double raw)
+    {
         _pendingStart = snap.Time;
         InvalidateUndo();
         SyncSegments(null);
-        _vm.ReportEditFeedback($"新片段起点已设为 {FormatEditSeconds(snap.Time)}s{snapNote}；在播放头按 O 设终点完成添加（Esc 取消）", severity: EditFeedbackSeverity.Info);
+        _vm.ReportEditFeedback(
+            $"新片段起点已设为 {FormatEditSeconds(snap.Time)}s{SnapNote(snap, raw)}；在播放头按 O 设终点完成添加（Esc 取消）",
+            severity: EditFeedbackSeverity.Info);
         return snap.Time;
     }
 
@@ -263,9 +304,10 @@ public sealed class EditWorkspace
         }
         _pendingStart = null;
         InvalidateUndo();
-        SyncSegments(null);
+        int addedIndex = IndexOf(seg!);
+        SyncSegments(addedIndex >= 0 ? addedIndex : null);
         _vm.ReportEditFeedback(
-            $"已添加{SegmentLabel(seg!)}：{seg!.TimeRangeText}（{seg.DurationSeconds:0.00}s）{eofNote}；当前未选中，按 I 可继续新建，点击片段可调整",
+            $"已添加{SegmentLabel(seg!)}：{seg!.TimeRangeText}（{seg.DurationSeconds:0.00}s）{eofNote}；当前已选中，按 I/O 调整，Esc 后按 I 新建下一段",
             transient: true, severity: EditFeedbackSeverity.Success);
         return snap.Time;
     }
