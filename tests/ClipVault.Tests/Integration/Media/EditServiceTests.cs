@@ -29,7 +29,7 @@ public sealed class EditServiceTests
         });
         var segments = new[] { new ClipSegment { SourcePath = source, StartSeconds = 2, EndSeconds = 6, Index = 1 } };
         var result = await EditService.ExportSegmentsAsync(
-            ffmpeg, ffprobe, segments, editOut, new InlineProgress<EditProgress>(progress.Add), fake, CancellationToken.None);
+            ffmpeg, ffprobe, segments, editOut, new InlineProgress<EditProgress>(progress.Add), fake, ct: CancellationToken.None);
         Assert.AreEqual(2, fake.Calls.Count);
         Assert.AreEqual(ffmpeg, fake.Calls[0].ExePath);
         CollectionAssert.Contains(fake.Calls[0].Args, "-ss");

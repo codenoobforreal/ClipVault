@@ -13,12 +13,14 @@ public static class EditService
 
     public static async Task<MergeResult> ExportSegmentsAsync(
         string ffmpegPath, string ffprobePath, IReadOnlyList<ClipSegment> segments, string outputPath,
-        IProgress<EditProgress>? progress = null, IMediaProcess? process = null, CancellationToken ct = default)
+        IProgress<EditProgress>? progress = null, IMediaProcess? process = null, ExportOptions? options = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(ffmpegPath) || !File.Exists(ffmpegPath)) throw new InvalidOperationException("未找到 ffmpeg.exe，无法导出");
         if (string.IsNullOrEmpty(ffprobePath) || !File.Exists(ffprobePath)) throw new InvalidOperationException("未找到 ffprobe.exe，无法探测片段参数");
         if (segments == null || segments.Count == 0) throw new InvalidOperationException("没有可导出的片段，请先添加至少一个片段");
         if (string.IsNullOrWhiteSpace(outputPath)) throw new InvalidOperationException("未指定输出文件路径");
+        var opts = (options ?? new ExportOptions()).Clone().Normalize();
 
         var runner = process ?? SystemMediaProcess.Instance;
         var segs = segments.Select((s, i) => new ClipSegment
@@ -49,7 +51,8 @@ public static class EditService
             {
                 var seg = segs[0];
                 await CutToFileAsync(runner, ffmpegPath, seg.SourcePath, seg.StartSeconds, seg.EndSeconds, outputTemp.TempPath,
-                    seg.DurationSeconds, f => progress?.Report(Progress(Math.Clamp(f, 0, 1), seg.DurationSeconds * f, "裁剪", 1, 1)), ct).ConfigureAwait(false);
+                    seg.DurationSeconds, opts, intermediate: false,
+                    f => progress?.Report(Progress(Math.Clamp(f, 0, 1), seg.DurationSeconds * f, "裁剪", 1, 1)), ct).ConfigureAwait(false);
                 outputTemp.Commit();
                 var tech = await ClipProbe.ProbeAsync(ffprobePath, outputPath, runner, ct).ConfigureAwait(false);
                 totalSw.Stop();
@@ -89,10 +92,10 @@ public static class EditService
             {
                 ct.ThrowIfCancellationRequested();
                 var seg = segs[i];
-                string segOut = Path.Combine(workDir, $"seg_{i:000}.mp4");
+                string segOut = Path.Combine(workDir, $"seg_{i:000}{opts.Extension}");
                 int idx = i;
                 double baseDur = doneDuration, segDur = seg.DurationSeconds;
-                await CutToFileAsync(runner, ffmpegPath, seg.SourcePath, seg.StartSeconds, seg.EndSeconds, segOut, segDur,
+                await CutToFileAsync(runner, ffmpegPath, seg.SourcePath, seg.StartSeconds, seg.EndSeconds, segOut, segDur, opts, intermediate: true,
                     f => progress?.Report(Progress(Math.Clamp((baseDur + f * segDur) / totalDuration * CutPhaseFraction, 0, CutPhaseFraction),
                         baseDur + f * segDur, "裁剪", idx + 1, segs.Count)), ct).ConfigureAwait(false);
                 cutPaths.Add(segOut);
@@ -123,9 +126,10 @@ public static class EditService
             var args = new List<string> {
                 "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
                 "-f", "concat", "-safe", "0", "-i", listPath,
-                "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
-                "-progress", "pipe:1", "-nostats", outputTemp.TempPath,
+                "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero",
             };
+            AppendContainerArgs(args, opts, fastStart: true);
+            args.AddRange(["-progress", "pipe:1", "-nostats", outputTemp.TempPath]);
             await RunFfmpegAsync(runner, ffmpegPath, args, totalDuration,
                 f => progress?.Report(Progress(CutPhaseFraction + Math.Clamp(f, 0, 1) * (1 - CutPhaseFraction),
                     totalDuration * f, "无损合并", segs.Count, segs.Count)), ct).ConfigureAwait(false);
@@ -172,15 +176,21 @@ public static class EditService
         => new() { Fraction = fraction, OutSeconds = outSeconds, Phase = phase, SegmentIndex = index, SegmentCount = count };
 
     private static async Task CutToFileAsync(IMediaProcess process, string ffmpegPath, string source, double start, double end, string outputPath,
-        double expectedDuration, Action<double> onFraction, CancellationToken ct)
+        double expectedDuration, ExportOptions opts, bool intermediate, Action<double> onFraction, CancellationToken ct)
     {
         MediaFiles.TryDelete(outputPath);
         var args = new List<string> {
             "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
             "-ss", FormatSeconds(start), "-to", FormatSeconds(end), "-i", source,
-            "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
-            "-progress", "pipe:1", "-nostats", outputPath,
+            "-map", "0:v",
         };
+        if (opts.KeepAudio)
+            args.AddRange(["-map", "0:a?"]);
+        if (opts.KeepSubtitles)
+            args.AddRange(["-map", "0:s?"]);
+        args.AddRange(["-c", "copy", "-avoid_negative_ts", "make_zero"]);
+        AppendContainerArgs(args, opts, fastStart: !intermediate);
+        args.AddRange(["-progress", "pipe:1", "-nostats", outputPath]);
         try
         {
             await RunFfmpegAsync(process, ffmpegPath, args, expectedDuration, onFraction, ct).ConfigureAwait(false);
@@ -195,6 +205,17 @@ public static class EditService
             MediaFiles.TryDelete(outputPath);
             throw new InvalidOperationException($"裁剪未生成有效文件：{ClipSegment.FormatSeconds(start)} → {ClipSegment.FormatSeconds(end)}");
         }
+    }
+
+    /// <summary>按导出选项追加容器/快速启动/元数据/章节参数；纯 stream copy，不加入任何编码参数。</summary>
+    private static void AppendContainerArgs(List<string> args, ExportOptions opts, bool fastStart)
+    {
+        if (fastStart && opts.FastStart && opts.Container is "mp4" or "mov")
+            args.AddRange(["-movflags", "+faststart"]);
+        args.AddRange(opts.KeepMetadata ? ["-map_metadata", "0"] : ["-map_metadata", "-1"]);
+        if (opts.Container is "mp4" or "mov" or "mkv")
+            args.AddRange(opts.KeepChapters ? ["-map_chapters", "0"] : ["-map_chapters", "-1"]);
+        args.AddRange(["-f", opts.MuxerName]);
     }
 
     private static async Task RunFfmpegAsync(IMediaProcess process, string ffmpegPath, List<string> args, double expectedDurationSeconds,

@@ -97,7 +97,7 @@ public sealed partial class MainWindow
             var kfs = _vm.Keyframes;
             var defaultSeg = _vm.Segments.Count == 1 ? _vm.Segments[0] : null;
             bool entryOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible
-                && Timeline.Height == 96 && TimelineZoomBar.Visibility == Visibility.Visible && _vm.EditButtonLabel == "退出剪辑"
+                && Timeline.Height == 110 && TimelineZoomBar.Visibility == Visibility.Visible && _vm.EditButtonLabel == "退出剪辑"
                 && kfReady && _keyframeSession is not null && Timeline.ShowKeyframes && Timeline.ShowThumbnails && Timeline.ShowWaveform
                 && ThumbToggle.IsChecked == true && WaveToggle.IsChecked == true
                 && !EditUndoButton.IsEnabled && !EditRedoButton.IsEnabled
@@ -201,7 +201,7 @@ public sealed partial class MainWindow
             int waveLoadsBeforeReopen = _waveLoadCount;
             SetEditDisplayFlags(true, true, persist: true);
             bool reopened = await WaitUntilAsync(() => Timeline.HasThumbnailStrip && _waveReady, 15000, 40);
-            bool togglesOnOk = Timeline.ShowThumbnails && Timeline.ShowWaveform && Timeline.Height == 96 && reopened
+            bool togglesOnOk = Timeline.ShowThumbnails && Timeline.ShowWaveform && Timeline.Height == 110 && reopened
                 && ThumbToggle.IsChecked == true && WaveToggle.IsChecked == true
                 && _thumbLoadCount == thumbLoadsBeforeReopen + 1 && _waveLoadCount == waveLoadsBeforeReopen + 1
                 && _vm.EditKeyframeText.Contains("缩略图条") && _vm.EditKeyframeText.Contains("声波图已生成");
@@ -482,7 +482,7 @@ public sealed partial class MainWindow
                 100);
             long proxyMs = swProxy.ElapsedMilliseconds;
             if (proxyReady) await Task.Delay(300); // 固定等待：代理切换后的编辑态与时间轴重绘落定再取样
-            bool editKept = _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 96
+            bool editKept = _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 110
                 && TimelineZoomBar.Visibility == Visibility.Visible && Timeline.HasThumbnailStrip && _vm.Segments.Count == 2;
             var (proxyBadge, proxySourceLabel) = (_vm.PlaybackBadge, _source.CurrentSourceLabel);
             bool proxyBadgeOk = proxyReady && proxySourceLabel.Contains("720p 代理") && (proxyBadge.Contains("720p 代理") || proxyBadge.Contains("代理"));
@@ -512,7 +512,7 @@ public sealed partial class MainWindow
                     4000,
                     50);
             }
-            bool sourceKept = sourceBack && _edit.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 96
+            bool sourceKept = sourceBack && _edit.IsEditing && EditPanel.Visibility == Visibility.Visible && Timeline.Height == 110
                 && Timeline.HasThumbnailStrip && _vm.Segments.Count == 2 && _player != null && _player.VideoWidth >= 3840;
             var (finalSourceLabel, finalVideoWidth, finalVideoHeight, finalHwdec) = (
                 _source.CurrentSourceLabel,
@@ -852,7 +852,7 @@ public sealed partial class MainWindow
             var (dropSegCount, dropHeight) = (_vm.Segments.Count, Timeline.Height);
             bool dropOk = dropSession && dropKf && dropThumb && dropWave && dropDefault != null && dropDefault.GenerationIndex == 1
                 && dropDefault.Index == 1 && ReferenceEquals(_vm.SelectedSegment, dropDefault) && dropProgress.Contains("关键帧")
-                && dropProgress.Contains("缩略图条") && dropProgress.Contains("声波图") && dropHeight == 96 && EditPanel.Visibility == Visibility.Visible;
+                && dropProgress.Contains("缩略图条") && dropProgress.Contains("声波图") && dropHeight == 110 && EditPanel.Visibility == Visibility.Visible;
             ExitEditMode();
             _vm.HasFile = hadFile;
             report.AddCheck(

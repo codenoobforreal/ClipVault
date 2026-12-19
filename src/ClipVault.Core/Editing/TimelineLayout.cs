@@ -25,6 +25,10 @@ public sealed record TimelineLayoutInput
     public double DraftStart { get; init; } = double.NaN;
     public bool ShowThumbnails { get; init; } = true;
     public bool ShowWaveform { get; init; }
+    /// <summary>目标声波带高度（DIP）；0 表示沿用旧版自动高度（测试与旧调用兼容）。</summary>
+    public double WaveformHeight { get; init; }
+    /// <summary>是否生成低透明度关键帧密度带（不再把关键帧画成贯穿进度条的长线）。</summary>
+    public bool ShowKeyframeDensity { get; init; }
 }
 
 public readonly record struct TimelineSegmentBox
@@ -97,6 +101,8 @@ public sealed class TimelineLayoutResult
     public bool HasOverlap { get; init; }
     public IReadOnlyList<TimelineSegmentBox> Segments { get; init; } = Array.Empty<TimelineSegmentBox>();
     public IReadOnlyList<float> KeyframeTicks { get; init; } = Array.Empty<float>();
+    /// <summary>关键帧密度带：每桶归一化强度（0..1），桶宽 <see cref="TimelineLayout.KeyframeDensityBucketWidth"/>，从时间轴左内边距起算。</summary>
+    public IReadOnlyList<float> KeyframeDensity { get; init; } = Array.Empty<float>();
     public double? DraftMarkerX { get; init; }
 
     public double SecondsToX(double seconds) => _padX + (_span > 0 ? (seconds - _viewStart) / _span : 0) * _usableWidth;
@@ -129,7 +135,7 @@ public sealed class TimelineLayoutResult
 
 public static class TimelineLayout
 {
-    public const double PadX = 12, HitPadding = 2, MinKeyframeTickSpacingPx = 3, StripRangeToleranceSeconds = 0.08;
+    public const double PadX = 12, HitPadding = 2, MinKeyframeTickSpacingPx = 3, StripRangeToleranceSeconds = 0.08, KeyframeDensityBucketWidth = 4;
     private const double StripTop = 2, StripBottomMargin = 24, MaxStripHeight = 44, WaveformGap = 2,
         CompactWaveformHeight = 22, MinWaveformHeight = 18, TrackHeight = 6;
     private const double NoStripSegmentBandHeight = 18, NoStripDraftBandHeight = 20, MinBoxWidth = 0.5,
@@ -164,13 +170,25 @@ public static class TimelineLayout
         bool showStrip = showFullStrip || showPartialStrip;
 
         double availableBand = height - StripBottomMargin, stripHeight = 0, waveformHeight = 0;
+        double requestedWave = input.WaveformHeight > 0 ? input.WaveformHeight : 0;
         if (showStrip)
         {
             bool both = input.ShowWaveform && availableBand >= MaxStripHeight + WaveformGap + MinWaveformHeight;
             stripHeight = both ? MaxStripHeight : Math.Min(MaxStripHeight, availableBand);
-            if (both) waveformHeight = Math.Min(CompactWaveformHeight, availableBand - MaxStripHeight - WaveformGap);
+            if (both)
+            {
+                double cap = availableBand - MaxStripHeight - WaveformGap;
+                waveformHeight = requestedWave > 0
+                    ? Math.Min(Math.Max(MinWaveformHeight, requestedWave), cap)
+                    : Math.Min(CompactWaveformHeight, cap);
+            }
         }
-        else if (input.ShowWaveform && availableBand >= MinWaveformHeight) waveformHeight = Math.Min(MaxStripHeight, availableBand);
+        else if (input.ShowWaveform && availableBand >= MinWaveformHeight)
+        {
+            waveformHeight = requestedWave > 0
+                ? Math.Min(Math.Max(MinWaveformHeight, requestedWave), availableBand)
+                : Math.Min(MaxStripHeight, availableBand);
+        }
         bool showWaveform = waveformHeight > 0;
 
         double stripX = PadX, stripY = StripTop, stripWidth = width - PadX * 2;
@@ -182,6 +200,7 @@ public static class TimelineLayout
         double segmentAreaX = 0, segmentAreaY = 0, segmentAreaWidth = 0, segmentAreaHeight = 0, draftAreaY = 0, draftAreaHeight = 0;
         IReadOnlyList<TimelineSegmentBox> boxes = Array.Empty<TimelineSegmentBox>();
         IReadOnlyList<float> ticks = Array.Empty<float>();
+        IReadOnlyList<float> density = Array.Empty<float>();
         bool overlap = false;
         double? draftMarkerX = null;
         if (hasDuration)
@@ -193,6 +212,8 @@ public static class TimelineLayout
                 viewStart, span, PadX, usableWidth, out overlap);
             ticks = BuildKeyframeTicks(input.Keyframes, input.ShowKeyframes, duration, viewStart, viewEnd, span, PadX, usableWidth,
                 stripX + stripWidth);
+            if (input.ShowKeyframes && input.ShowKeyframeDensity)
+                density = BuildKeyframeDensity(input.Keyframes, duration, viewStart, viewEnd, span, PadX, usableWidth);
             if (!double.IsNaN(input.DraftStart) && input.DraftStart >= viewStart - HitTolerance && input.DraftStart <= viewEnd + HitTolerance)
                 draftMarkerX = Math.Clamp(SecondsToX(input.DraftStart, viewStart, span, PadX, usableWidth),
                     segmentAreaX, segmentAreaX + segmentAreaWidth);
@@ -236,6 +257,7 @@ public static class TimelineLayout
             HasOverlap = overlap,
             Segments = boxes,
             KeyframeTicks = ticks,
+            KeyframeDensity = density,
             DraftMarkerX = draftMarkerX,
         };
     }
@@ -319,6 +341,31 @@ public static class TimelineLayout
             ticks.Add(x);
         }
         return ticks;
+    }
+
+    private static IReadOnlyList<float> BuildKeyframeDensity(IReadOnlyList<double>? keyframes, double duration, double viewStart, double viewEnd,
+        double span, double padX, double usableWidth)
+    {
+        if (keyframes is null || keyframes.Count == 0 || usableWidth <= 0 || span <= 0) return new List<float>();
+        int bucketCount = Math.Clamp((int)Math.Ceiling(usableWidth / KeyframeDensityBucketWidth), 1, 4096);
+        var counts = new int[bucketCount];
+        int maxCount = 0;
+        double vStart = viewStart - KeyframeViewMarginSeconds, vEnd = viewEnd + KeyframeViewMarginSeconds;
+        for (int i = LowerBound(keyframes, vStart); i < keyframes.Count; i++)
+        {
+            double kf = keyframes[i];
+            if (kf > vEnd) break;
+            if (kf < 0 || kf > duration) continue;
+            double x = SecondsToX(kf, viewStart, span, padX, usableWidth);
+            int bucket = Math.Clamp((int)((x - padX) / usableWidth * bucketCount), 0, bucketCount - 1);
+            counts[bucket]++;
+            if (counts[bucket] > maxCount) maxCount = counts[bucket];
+        }
+        if (maxCount == 0) return new List<float>();
+        var density = new float[bucketCount];
+        for (int i = 0; i < bucketCount; i++)
+            density[i] = counts[i] == 0 ? 0f : (float)counts[i] / maxCount;
+        return density;
     }
 
     private static int LowerBound(IReadOnlyList<double> sorted, double value)

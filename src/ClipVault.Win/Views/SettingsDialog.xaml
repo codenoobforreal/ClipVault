@@ -1,89 +1,174 @@
 <Window x:Class="ClipVault.Win.Views.SettingsDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="ClipVault · 设置">
-    <Grid Background="{ThemeResource Bg.Panel}" Padding="24,20">
+    <Grid x:Name="DialogRoot" Background="{ThemeResource Bg.Panel}" Padding="24,20" RowDefinitions="*,Auto">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="Enter" Invoked="OnEnterKey" />
             <KeyboardAccelerator Key="Escape" Invoked="OnEscapeKey" />
         </Grid.KeyboardAccelerators>
-        <StackPanel Spacing="12">
-            <TextBlock Text="应用设置" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-            <TextBlock Text="保存后写入 config.json：关键帧解析、缓存、快进步长与剪辑台缩略图/声波开关立即生效；默认预览画质与工具路径下次启动生效。越界数值会自动收敛到允许范围。"
-                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" />
-            <TextBlock Text="播放" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
-            <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="默认预览画质（下次启动生效）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
-                               Margin="0,0,0,4" />
-                    <ComboBox x:Name="DefaultQualityBox" AutomationProperties.AutomationId="DefaultQualityBox" HorizontalAlignment="Stretch">
-                        <ComboBoxItem Content="原始（原片 · 硬解）" Tag="source" />
-                        <ComboBoxItem Content="代理 1080p" Tag="1080p" />
-                        <ComboBoxItem Content="代理 720p" Tag="720p" />
-                        <ComboBoxItem Content="代理 480p" Tag="480p" />
-                    </ComboBox>
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="10" Margin="0,0,12,0">
+                <TextBlock Text="应用设置" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                <TextBlock Text="只保留会真实改变 ClipVault 行为的选项；保存后写入 config.json。标注「下次启动生效」的项需重启应用，其余立即生效。数值越界会自动收敛到允许范围。"
+                           Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" />
+
+                <TextBlock Text="界面与提示" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="主题" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                        <ComboBox x:Name="ThemeBox" AutomationProperties.AutomationId="ThemeBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="暗色" Tag="dark" />
+                            <ComboBoxItem Content="亮色" Tag="light" />
+                            <ComboBoxItem Content="跟随系统" Tag="system" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="视频预览缩放" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                        <ComboBox x:Name="VideoScalingBox" AutomationProperties.AutomationId="VideoScalingBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="适应窗口" Tag="fit" />
+                            <ComboBoxItem Content="填充窗口（裁剪边缘）" Tag="fill" />
+                            <ComboBoxItem Content="原始尺寸" Tag="original" />
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+                <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="时间码显示" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                        <ComboBox x:Name="TimecodeBox" AutomationProperties.AutomationId="TimecodeBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="时间（MM:ss.ff）" Tag="seconds" />
+                            <ComboBoxItem Content="帧数（如 120f）" Tag="frames" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Bottom">
+                        <CheckBox x:Name="ConfirmOnCloseCheck" AutomationProperties.AutomationId="ConfirmOnCloseCheck" Content="关闭应用前确认（有未导出片段或正在导出时）" />
+                        <CheckBox x:Name="AskOpenCheck" AutomationProperties.AutomationId="AskOpenCheck" Content="已有视频时打开新文件先询问（有未导出片段时）" />
+                    </StackPanel>
+                </Grid>
+                <CheckBox x:Name="ShowExportDialogCheck" AutomationProperties.AutomationId="ShowExportDialogCheck" Content="导出前显示导出选项对话框（导出设置本身在导出对话框内调整）" />
+
+                <TextBlock Text="播放与剪辑台" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="默认预览画质（下次启动生效）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <ComboBox x:Name="DefaultQualityBox" AutomationProperties.AutomationId="DefaultQualityBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="原始（原片 · 硬解）" Tag="source" />
+                            <ComboBoxItem Content="代理 1080p" Tag="1080p" />
+                            <ComboBoxItem Content="代理 720p" Tag="720p" />
+                            <ComboBoxItem Content="代理 480p" Tag="480p" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock x:Name="SeekStepLabel" Text="←/→ 快进步长（秒）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <TextBox x:Name="SeekStepBox" AutomationProperties.AutomationId="SeekStepBox" Height="30" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock x:Name="WaveformHeightLabel" Text="声波轨道高度（DIP）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <TextBox x:Name="WaveformHeightBox" AutomationProperties.AutomationId="WaveformHeightBox" Height="30" />
+                    </StackPanel>
+                </Grid>
+                <CheckBox x:Name="ShowThumbnailsCheck" AutomationProperties.AutomationId="ShowThumbnailsCheck" Content="剪辑台默认显示缩略图条" />
+                <CheckBox x:Name="ShowWaveformCheck" AutomationProperties.AutomationId="ShowWaveformCheck" Content="剪辑台默认显示声波图" />
+                <CheckBox x:Name="ShowKeyframeDensityCheck" AutomationProperties.AutomationId="ShowKeyframeDensityCheck" Content="时间轴显示关键帧密度带（低透明度聚合，不在进度条上画贯穿线）" />
+                <CheckBox x:Name="HardwareDecodeCheck" AutomationProperties.AutomationId="HardwareDecodeCheck" Content="启用硬件解码（关闭后强制软解，用于 HEVC 等播放异常排障）" />
+
+                <TextBlock Text="关键帧解析与缓存" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="KeyframeWindowLabel" Text="播放头附近优先解析半径（±秒）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <TextBox x:Name="KeyframeWindowBox" AutomationProperties.AutomationId="KeyframeWindowBox" Height="30" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock x:Name="KeyframeThreadsLabel" Text="解析线程数" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <TextBox x:Name="KeyframeThreadsBox" AutomationProperties.AutomationId="KeyframeThreadsBox" Height="30" />
+                    </StackPanel>
+                </Grid>
+                <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="KeyframeCacheCapacityLabel" Text="条数上限" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <TextBox x:Name="KeyframeCacheCapacityBox" AutomationProperties.AutomationId="KeyframeCacheCapacityBox" Height="30" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock x:Name="KeyframeCacheTtlLabel" Text="保留天数" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <TextBox x:Name="KeyframeCacheTtlBox" AutomationProperties.AutomationId="KeyframeCacheTtlBox" Height="30" />
+                    </StackPanel>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Button x:Name="ClearCacheButton" AutomationProperties.AutomationId="ClearCacheButton" Content="清理关键帧缓存" Padding="12,6" Click="OnClearCacheClick" />
+                    <TextBlock x:Name="CacheCountTextBlock" Foreground="{ThemeResource Text.Muted}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                 </StackPanel>
-                <StackPanel Grid.Column="1">
-                    <TextBlock x:Name="SeekStepLabel" Text="←/→ 快进步长（秒）" Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="SeekStepBox" AutomationProperties.AutomationId="SeekStepBox" Height="30" />
+
+                <TextBlock Text="键鼠与时间轴" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <Grid ColumnSpacing="10" ColumnDefinitions="*,*,*,*">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="不选中片段修饰键" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <ComboBox x:Name="SegmentModifierBox" AutomationProperties.AutomationId="SegmentModifierBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="Ctrl" Tag="ctrl" />
+                            <ComboBoxItem Content="Alt" Tag="alt" />
+                            <ComboBoxItem Content="Shift" Tag="shift" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="滚轮缩放" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <ComboBox x:Name="WheelZoomModifierBox" AutomationProperties.AutomationId="WheelZoomModifierBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="Ctrl" Tag="ctrl" />
+                            <ComboBoxItem Content="Alt" Tag="alt" />
+                            <ComboBoxItem Content="Shift" Tag="shift" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="滚轮逐帧" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <ComboBox x:Name="WheelFrameModifierBox" AutomationProperties.AutomationId="WheelFrameModifierBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="Ctrl" Tag="ctrl" />
+                            <ComboBoxItem Content="Alt" Tag="alt" />
+                            <ComboBoxItem Content="Shift" Tag="shift" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3">
+                        <TextBlock Text="滚轮逐关键帧" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <ComboBox x:Name="WheelKeyframeModifierBox" AutomationProperties.AutomationId="WheelKeyframeModifierBox" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="Ctrl" Tag="ctrl" />
+                            <ComboBoxItem Content="Alt" Tag="alt" />
+                            <ComboBoxItem Content="Shift" Tag="shift" />
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+                <Grid ColumnSpacing="12" ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="WheelSensitivityLabel" Text="时间轴滚轮灵敏度" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                        <TextBox x:Name="WheelSensitivityBox" AutomationProperties.AutomationId="WheelSensitivityBox" Height="30" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Bottom" Spacing="4">
+                        <CheckBox x:Name="WheelInvertCheck" AutomationProperties.AutomationId="WheelInvertCheck" Content="反转时间轴滚轮方向" />
+                        <Button x:Name="ShortcutsButton" AutomationProperties.AutomationId="ShortcutsButton" Content="快捷键与鼠标操作一览…" Padding="12,6" Click="OnShortcutsClick" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="工具路径（留空使用 runtime/ 或 PATH；下次启动生效）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <StackPanel>
+                    <TextBlock Text="ffmpeg.exe" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="FfmpegPathBox" AutomationProperties.AutomationId="FfmpegPathBox" Height="30" PlaceholderText="例如 C:/tools/ffmpeg.exe" />
                 </StackPanel>
-            </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="16">
-                <CheckBox x:Name="ShowThumbnailsCheck" AutomationProperties.AutomationId="ShowThumbnailsCheck" Content="剪辑台显示缩略图条" />
-                <CheckBox x:Name="ShowWaveformCheck" AutomationProperties.AutomationId="ShowWaveformCheck" Content="剪辑台显示声波图" />
-            </StackPanel>
-            <TextBlock Text="关键帧解析（仅进入剪辑台后运行）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}"
-                       Margin="0,4,0,0" />
-            <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
-                <StackPanel Grid.Column="0">
-                    <TextBlock x:Name="KeyframeWindowLabel" Text="播放头附近优先解析半径（±秒）" Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="KeyframeWindowBox" AutomationProperties.AutomationId="KeyframeWindowBox" Height="30" />
+                <StackPanel>
+                    <TextBlock Text="ffprobe.exe" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="FfprobePathBox" AutomationProperties.AutomationId="FfprobePathBox" Height="30" PlaceholderText="例如 C:/tools/ffprobe.exe" />
                 </StackPanel>
-                <StackPanel Grid.Column="1">
-                    <TextBlock x:Name="KeyframeThreadsLabel" Text="解析线程数" Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="KeyframeThreadsBox" AutomationProperties.AutomationId="KeyframeThreadsBox" Height="30" />
+                <StackPanel>
+                    <TextBlock Text="libmpv-2.dll" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="LibmpvPathBox" AutomationProperties.AutomationId="LibmpvPathBox" Height="30" PlaceholderText="例如 C:/tools/libmpv-2.dll" />
                 </StackPanel>
-            </Grid>
-            <TextBlock Text="关键帧缓存" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
-            <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
-                <StackPanel Grid.Column="0">
-                    <TextBlock x:Name="KeyframeCacheCapacityLabel" Text="条数上限" Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="KeyframeCacheCapacityBox" AutomationProperties.AutomationId="KeyframeCacheCapacityBox" Height="30" />
+
+                <TextBlock Text="设置文件（导出 / 导入）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button x:Name="ExportSettingsButton" AutomationProperties.AutomationId="ExportSettingsButton" Content="导出设置…" Padding="12,6" Click="OnExportSettingsClick" />
+                    <Button x:Name="ImportSettingsButton" AutomationProperties.AutomationId="ImportSettingsButton" Content="导入设置…" Padding="12,6" Click="OnImportSettingsClick" />
+                    <TextBlock x:Name="FileStatusTextBlock" Foreground="{ThemeResource Text.Muted}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
                 </StackPanel>
-                <StackPanel Grid.Column="1">
-                    <TextBlock x:Name="KeyframeCacheTtlLabel" Text="保留天数（按最近使用滚动过期）" Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                    <TextBox x:Name="KeyframeCacheTtlBox" AutomationProperties.AutomationId="KeyframeCacheTtlBox" Height="30" />
-                </StackPanel>
-            </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                <Button x:Name="ClearCacheButton" AutomationProperties.AutomationId="ClearCacheButton" Content="清理关键帧缓存" Padding="12,4"
-                        Click="OnClearCacheClick" />
-                <TextBlock x:Name="CacheCountTextBlock" Foreground="{ThemeResource Text.Muted}" Style="{StaticResource CaptionTextBlockStyle}"
-                           VerticalAlignment="Center" />
+                <TextBlock x:Name="ErrorTextBlock" Foreground="{ThemeResource Status.Danger}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
+                           Visibility="Collapsed" />
             </StackPanel>
-            <TextBlock Text="工具路径（留空使用 runtime/ 或 PATH；下次启动生效）" Style="{StaticResource BodyStrongTextBlockStyle}"
-                       Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
-            <StackPanel>
-                <TextBlock Text="ffmpeg.exe" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                <TextBox x:Name="FfmpegPathBox" AutomationProperties.AutomationId="FfmpegPathBox" Height="30" PlaceholderText="例如 C:\tools\ffmpeg.exe" />
-            </StackPanel>
-            <StackPanel>
-                <TextBlock Text="ffprobe.exe" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                <TextBox x:Name="FfprobePathBox" AutomationProperties.AutomationId="FfprobePathBox" Height="30" PlaceholderText="例如 C:\tools\ffprobe.exe" />
-            </StackPanel>
-            <StackPanel>
-                <TextBlock Text="libmpv-2.dll" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" Margin="0,0,0,4" />
-                <TextBox x:Name="LibmpvPathBox" AutomationProperties.AutomationId="LibmpvPathBox" Height="30" PlaceholderText="例如 C:\tools\libmpv-2.dll" />
-            </StackPanel>
-            <TextBlock x:Name="ErrorTextBlock" Foreground="{ThemeResource Status.Danger}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                       Visibility="Collapsed" />
-            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,4,0,0">
-                <Button x:Name="SaveButton" AutomationProperties.AutomationId="SaveButton" Content="保存" Padding="16,8" Click="OnSaveClick" />
-                <Button x:Name="CancelButton" AutomationProperties.AutomationId="CancelButton" Content="取消" Padding="16,8" Click="OnCancelClick" />
-            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="CancelButton" AutomationProperties.AutomationId="CancelButton" Content="取消" Padding="16,8" Click="OnCancelClick" />
+            <Button x:Name="SaveButton" AutomationProperties.AutomationId="SaveButton" Content="保存" Padding="18,8" Style="{StaticResource AccentButtonStyle}" Click="OnSaveClick" />
         </StackPanel>
     </Grid>
 </Window>

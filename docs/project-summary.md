@@ -104,7 +104,7 @@ ClipVault/
 
 M0 已验证以下风险，结果见 `docs/m0-report.md`：libmpv `wid` 子窗口嵌入（M0 在 Avalonia `NativeControlHost` 验证；WinUI 3 壳改用 Win32 STATIC 子 HWND，Phase 1 复验通过）、尺寸、焦点与清单问题；4K H.264 和 HEVC Main10 硬解播放、点击时间轴 seek、拖拽关键帧预览和松手精确 seek；代理档位按需生成、切换时保持位置和暂停状态、失败回退原片；绿色目录独立运行和 `CLIPVAULT_ROOT` 隔离数据根目录。
 
-仍待处理：混合 DPI 多屏和 125%、150% 缩放未验证（需真机）；macOS 适配（VideoToolbox 硬解、`NSView` 嵌入、签名与公证，暂缓）；跨机迁移与真实上千大文件 FFprobe 批量导入未实测（需真机/真实素材）。已完成：libmpv 固定为 zhongfly/mpv-winbuild LGPL 构建（mpv commit `9880c3f7a5`），FFmpeg 固定为 7.1-full_build-shared（GPLv3）；绿色目录随包附带 `THIRD-PARTY-NOTICES.txt` 与 `licenses/GPL-3.0.txt`、`licenses/LGPL-2.1.txt`（见仓库根 `THIRD-PARTY-NOTICES.md`）。
+仍待处理：系统/应用内通知开关（设置项，暂不实现，保留待办）；混合 DPI 多屏和 125%、150% 缩放未验证（需真机）；macOS 适配（VideoToolbox 硬解、`NSView` 嵌入、签名与公证，暂缓）；跨机迁移与真实上千大文件 FFprobe 批量导入未实测（需真机/真实素材）。已完成：libmpv 固定为 zhongfly/mpv-winbuild LGPL 构建（mpv commit `9880c3f7a5`），FFmpeg 固定为 7.1-full_build-shared（GPLv3）；绿色目录随包附带 `THIRD-PARTY-NOTICES.txt` 与 `licenses/GPL-3.0.txt`、`licenses/LGPL-2.1.txt`（见仓库根 `THIRD-PARTY-NOTICES.md`）。
 
 ## 10. 参考资料
 

@@ -1,0 +1,24 @@
+<Window x:Class="ClipVault.Win.Views.ShortcutsDialog" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="ClipVault · 快捷键与鼠标操作">
+    <Grid x:Name="DialogRoot" Background="{ThemeResource Bg.Panel}" Padding="24,20" RowDefinitions="*,Auto">
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="8" Margin="0,0,12,0">
+                <TextBlock Text="快捷键与鼠标操作一览" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                <TextBlock Text="内容按当前实际绑定生成（只读）；鼠标修饰键可在设置中分别调整。"
+                           Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" />
+                <TextBlock Text="播放与导航" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <TextBlock x:Name="PlaybackTextBlock" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                <TextBlock Text="剪辑台" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <TextBlock x:Name="EditTextBlock" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                <TextBlock Text="时间轴鼠标" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <TextBlock x:Name="MouseTextBlock" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                <TextBlock Text="片段列表" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <TextBlock x:Name="ListTextBlock" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                <TextBlock Text="对话框" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <TextBlock x:Name="DialogKeysTextBlock" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+            </StackPanel>
+        </ScrollViewer>
+        <Button x:Name="CloseButton" AutomationProperties.AutomationId="ShortcutsCloseButton" Grid.Row="1" Content="关闭" Padding="18,8"
+                HorizontalAlignment="Right" Margin="0,12,0,0" Click="OnCloseClick" />
+    </Grid>
+</Window>

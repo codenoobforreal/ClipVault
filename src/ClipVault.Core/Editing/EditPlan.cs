@@ -13,6 +13,7 @@ public sealed class EditPlan
     public IReadOnlyList<double> Keyframes { get; private set; } = Array.Empty<double>();
     public IReadOnlyList<ClipSegment> Segments => _segments;
     public int SegmentCount => _segments.Count;
+    public int GenerationHighWater => _generationHighWater;
     public bool HasSegments => _segments.Count > 0;
     public double TotalDurationSeconds => _segments.Sum(s => s.DurationSeconds);
 
@@ -161,6 +162,36 @@ public sealed class EditPlan
         ObserveGeneration(segment.GenerationIndex);
         Renumber();
     }
+    /// <summary>从项目文件恢复片段：信任已保存的起止/顺序/生成序号，仅校验有限值、顺序范围与时长上界；序号高水位不低于最大生成序号。</summary>
+    public bool TryRestoreSessionSegments(IReadOnlyList<EditProjectSegment> restored, int generationHighWater)
+    {
+        if (OriginalPath == null || restored.Count > EditProjectStore.MaxProjectSegments)
+            return false;
+        var staged = new List<ClipSegment>(restored.Count);
+        int maxGeneration = 0;
+        foreach (var item in restored)
+        {
+            if (!double.IsFinite(item.StartSeconds) || !double.IsFinite(item.EndSeconds) || item.StartSeconds < 0
+                || item.EndSeconds <= item.StartSeconds || item.GenerationIndex <= 0)
+                return false;
+            if (Duration > 0 && item.EndSeconds > Duration + 0.01)
+                return false;
+            staged.Add(new ClipSegment
+            {
+                SourcePath = OriginalPath,
+                StartSeconds = item.StartSeconds,
+                EndSeconds = Duration > 0 ? Math.Min(item.EndSeconds, Duration) : item.EndSeconds,
+                GenerationIndex = item.GenerationIndex,
+                Index = staged.Count + 1,
+            });
+            maxGeneration = Math.Max(maxGeneration, item.GenerationIndex);
+        }
+        _segments.Clear();
+        _generationHighWater = Math.Max(Math.Max(0, generationHighWater), maxGeneration);
+        _segments.AddRange(staged);
+        return _segments.Count > 0;
+    }
+
     public bool TryAddPlannedSegment(ClipSegment segment, out string error)
     {
         if (!TryNextGeneration(out int generation, out error)) return false;
@@ -201,9 +232,13 @@ public sealed class EditPlan
     }
 
     public async Task<MergeResult> ExportAsync(string ffmpegPath, string ffprobePath, string outputPath,
-        IProgress<EditProgress>? progress = null, IMediaProcess? process = null, CancellationToken ct = default)
+        IProgress<EditProgress>? progress = null, IMediaProcess? process = null, ExportOptions? options = null, CancellationToken ct = default)
     {
         EnsureExportable();
-        return await EditService.ExportSegmentsAsync(ffmpegPath, ffprobePath, Snapshot(), outputPath, progress, process, ct).ConfigureAwait(false);
+        var opts = (options ?? new ExportOptions()).Clone().Normalize();
+        var effective = ExportPlanner.BuildEffectiveSegments(Snapshot(), Duration, opts.CutMode);
+        if (effective.Count == 0)
+            throw new InvalidOperationException(opts.CutMode == "remove" ? "剔除选中片段后没有剩余内容可导出" : "没有可导出的片段，请先添加至少一个片段");
+        return await EditService.ExportSegmentsAsync(ffmpegPath, ffprobePath, effective, outputPath, progress, process, opts, ct).ConfigureAwait(false);
     }
 }

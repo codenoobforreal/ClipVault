@@ -1,7 +1,9 @@
+using ClipVault.Config;
 using ClipVault.Editing;
 using ClipVault.Library;
 using ClipVault.Media;
 using ClipVault.ViewModels;
+using ClipVault.Win.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -80,7 +82,7 @@ public sealed partial class MainWindow
     private void OnCtrlShiftE()
     {
         if (PlayerRoot.Visibility == Visibility.Visible && _vm.IsEditing && _vm.KeyframesReady && !_vm.IsExporting)
-            Observe(_edit.ExportWithPickerAsync(), "export");
+            Observe(RunExportInteractiveAsync(), "export");
     }
 
     private void OnCtrlZ() => RunEditShortcut(() => _edit.Undo());
@@ -375,7 +377,11 @@ public sealed partial class MainWindow
         if (Timeline is null || (!_edit.IsEditing && !_editAwaitingVideo))
             return;
         int bands = (_showThumbnails ? 1 : 0) + (_showWaveform ? 1 : 0);
-        Timeline.Height = bands == 2 ? 96 : bands == 1 ? 68 : 48;
+        double wave = Math.Clamp(AppServices.Config.WaveformHeight, AppConfig.MinWaveformHeight, AppConfig.MaxWaveformHeight);
+        // 声波带最小高度由配置保证：两带同开时总高度 = 顶距 2 + 缩略图 44 + 间隔 2 + 声波 + 底部轨道区 24。
+        double both = 44 + 2 + wave + 24;
+        double single = bands == 1 ? (_showThumbnails ? 68 : Math.Max(68, wave + 2 + 24)) : 48;
+        Timeline.Height = bands == 2 ? both : single;
     }
 
     private void ResetThumbState() => (_thumbReady, _thumbFailed, _thumbFramesReady) = (false, false, 0);
@@ -449,7 +455,139 @@ public sealed partial class MainWindow
             _edit.ClearSegments();
     }
 
-    private void OnEditExportClick(object sender, RoutedEventArgs e) => Observe(_edit.ExportWithPickerAsync(), "export");
+    private void OnEditExportClick(object sender, RoutedEventArgs e) => Observe(RunExportInteractiveAsync(), "export");
+
+    /// <summary>交互式导出：按设置决定是否先弹无损导出选项对话框；文件夹模式直达输出目录并按覆盖策略处理。</summary>
+    private async Task RunExportInteractiveAsync()
+    {
+        if (_mainHwnd == IntPtr.Zero)
+            return;
+        var cfg = AppServices.Config;
+        var options = ExportOptions.FromConfig(cfg);
+        if (!_vm.HasSegments)
+        {
+            await _edit.ExportWithPickerAsync(options);
+            return;
+        }
+        if (cfg.ShowExportDialog)
+        {
+            var result = await Views.ExportOptionsDialog.ShowAsync(_mainHwnd, options);
+            if (result is null)
+                return;
+            options = result.Options.Clone().Normalize();
+            options.ApplyToConfig(cfg);
+            if (result.SkipDialogFuture)
+                cfg.ShowExportDialog = false;
+            cfg.Normalize();
+            cfg.TrySave(AppPaths.ConfigPath);
+        }
+        string? outputPath = await ResolveExportOutputPathAsync(options);
+        if (string.IsNullOrEmpty(outputPath))
+            return;
+        var exported = await _edit.ExportToPathAsync(outputPath, options: options);
+        if (exported != null && options.RevealAfter)
+            await RevealExportAsync(exported.OutputPath);
+    }
+
+    private async Task<string?> ResolveExportOutputPathAsync(ExportOptions options)
+    {
+        string source = _source.OriginalPath ?? _edit.Plan.OriginalPath ?? "";
+        double duration = _edit.Plan.Duration > 0 ? _edit.Plan.Duration : _source.Duration;
+        int effective = ExportPlanner.BuildEffectiveSegments(_edit.Plan.Segments, duration, options.CutMode).Count;
+        string baseName = ExportNaming.SuggestBaseName(options.FileNameTemplate, source, options.CutMode, effective, DateTime.Now);
+        string suggested = baseName + options.Extension;
+        string? directory = string.IsNullOrWhiteSpace(options.OutputDirectory)
+            ? Path.GetDirectoryName(source)
+            : options.OutputDirectory;
+        if (string.IsNullOrWhiteSpace(directory))
+            return null;
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, suggested);
+        if (!File.Exists(path))
+            return path;
+        if (options.Overwrite == "overwrite")
+            return path;
+        if (options.Overwrite == "rename")
+            return UniqueExportPath(path);
+        bool overwrite = await ConfirmDialog.ShowAsync(_mainHwnd, $"输出文件已存在：\n{path}\n是否覆盖？", "覆盖");
+        return overwrite ? path : null;
+    }
+
+    private static string UniqueExportPath(string path)
+    {
+        string dir = Path.GetDirectoryName(path) ?? "";
+        string stem = Path.GetFileNameWithoutExtension(path);
+        string ext = Path.GetExtension(path);
+        for (int i = 1; i < 10000; i++)
+        {
+            string candidate = Path.Combine(dir, $"{stem}_{i}{ext}");
+            if (!File.Exists(candidate))
+                return candidate;
+        }
+        return path;
+    }
+
+    private static async Task RevealExportAsync(string outputPath)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(outputPath);
+            if (string.IsNullOrEmpty(dir))
+                return;
+            var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(dir);
+            await Windows.System.Launcher.LaunchFolderAsync(folder);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("reveal export failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>响应式三档：紧凑 &lt;1100（收起次要说明，面板收窄）、标准 1100–1599、宽屏 ≥1600（展开说明与更多片段高度）。</summary>
+    private void ApplyResponsiveLayout()
+    {
+        if (Root is null || EditPanel is null)
+            return;
+        double width = Root.ActualWidth > 0 ? Root.ActualWidth : 1200;
+        bool compact = width < 1100, wide = width >= 1600;
+        EditPanel.Width = compact ? 296 : wide ? 384 : 336;
+        if (SegmentList is not null)
+            SegmentList.MaxHeight = compact ? 180 : wide ? 380 : 280;
+        if (EditShortcutHintTextBlock is not null)
+            EditShortcutHintTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+        if (EditHeaderSubtitleTextBlock is not null)
+            EditHeaderSubtitleTextBlock.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (EditSourceTextBlock is not null)
+            EditSourceTextBlock.MaxLines = compact ? 1 : 2;
+        if (ToolbarQualityLabel is not null)
+            ToolbarQualityLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (TimelineGestureHintTextBlock is not null)
+            TimelineGestureHintTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+        if (MediaInfoTextBlock is not null)
+            MediaInfoTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+        RepositionChild();
+        _dispatcher.TryEnqueue(RepositionChild);
+    }
+
+    private void OnExportOptionsClick(object sender, RoutedEventArgs e) => Observe(ShowExportOptionsOnlyAsync(), "export options");
+
+    private async Task ShowExportOptionsOnlyAsync()
+    {
+        if (_mainHwnd == IntPtr.Zero)
+            return;
+        var cfg = AppServices.Config;
+        var result = await Views.ExportOptionsDialog.ShowAsync(_mainHwnd, ExportOptions.FromConfig(cfg));
+        if (result is null)
+            return;
+        result.Options.ApplyToConfig(cfg);
+        if (result.SkipDialogFuture)
+            cfg.ShowExportDialog = false;
+        cfg.Normalize();
+        cfg.TrySave(AppPaths.ConfigPath);
+        _vm.ReportStatus(result.SkipDialogFuture
+            ? "导出默认设置已保存；以后不再显示导出对话框（可在设置中重新开启）"
+            : "导出默认设置已保存（每次导出仍会弹出导出选项对话框）");
+    }
     private void OnEditCancelExportClick(object sender, RoutedEventArgs e) => _edit.CancelExport();
     private void OnEditSystemPlayerClick(object sender, RoutedEventArgs e) => OpenCurrentInSystemPlayer();
 
@@ -458,6 +596,8 @@ public sealed partial class MainWindow
         if (_closing)
             return Task.FromResult(false);
         SyncDisplayFlagsFromConfig();
+        SyncTimelineInteractionSettings();
+        ApplyResponsiveLayout();
         if (_player is not { IsInitialized: true } || _source.OriginalPath == null || !_vm.HasFile)
         {
             // 无视频也可进入剪辑台：显示空剪辑壳，视频从剪辑台内打开后再启动会话
@@ -1026,17 +1166,18 @@ public sealed partial class MainWindow
         public EditWorkspaceUi(MainWindow window) => _w = window;
         public double? PlayheadSeconds => _w._player?.Position;
 
-        public async Task<string?> PickExportPathAsync(string suggestedFileName)
+        public async Task<string?> PickExportPathAsync(string suggestedFileName, string extension)
         {
             if (_w.EditExportPathOverride is not null)
                 return await _w.EditExportPathOverride();
             if (_w._mainHwnd == IntPtr.Zero)
                 return null;
+            string ext = string.IsNullOrWhiteSpace(extension) ? ".mp4" : extension;
             var picker = new Windows.Storage.Pickers.FileSavePicker();
             WinRT.Interop.InitializeWithWindow.Initialize(picker, _w._mainHwnd);
             picker.SuggestedFileName = Path.GetFileNameWithoutExtension(suggestedFileName);
-            picker.DefaultFileExtension = ".mp4";
-            picker.FileTypeChoices.Add("MP4 视频", [".mp4"]);
+            picker.DefaultFileExtension = ext;
+            picker.FileTypeChoices.Add($"{ext.TrimStart('.').ToUpperInvariant()} 视频", [ext]);
             return (await picker.PickSaveFileAsync())?.Path is { Length: > 0 } path ? path : null;
         }
 

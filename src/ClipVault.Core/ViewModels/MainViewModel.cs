@@ -45,6 +45,8 @@ public sealed class MainViewModel : ObservableObject
     private string _editModeText = "";
     private double _positionSeconds;
     private double _durationSeconds;
+    private string _timecodeDisplay = "seconds";
+    private double _frameRate;
     private double _exportProgress;
     private double _volumePercent = 100;
     private IReadOnlyList<double> _keyframes = Array.Empty<double>();
@@ -332,6 +334,26 @@ public sealed class MainViewModel : ObservableObject
     }
     public void NotifySegmentsChanged() => OnPropertyChanged(nameof(HasSegments));
 
+    /// <summary>时间码显示：seconds（默认，保持 MM:ss.ff）/ frames（按视频帧率显示帧号）。</summary>
+    public string TimecodeDisplay
+    {
+        get => _timecodeDisplay;
+        set
+        {
+            string normalized = value == "frames" ? "frames" : "seconds";
+            if (Set(ref _timecodeDisplay, normalized)) UpdateTimeText();
+        }
+    }
+    public double FrameRate
+    {
+        get => _frameRate;
+        set
+        {
+            double normalized = double.IsFinite(value) && value > 0 ? value : 0;
+            if (Set(ref _frameRate, normalized)) UpdateTimeText();
+        }
+    }
+
     public void SetPosition(double seconds)
     {
         if (double.IsNaN(seconds) || seconds < 0) return;
@@ -346,7 +368,24 @@ public sealed class MainViewModel : ObservableObject
         (Keyframes, KeyframesReady, PlaybackBadge, MediaInfoText, ProxyStatusText) = (Array.Empty<double>(), false, "", "", "");
     }
 
-    private void UpdateTimeText() => TimeText = $"{FormatTime(_positionSeconds)} / {(_durationSeconds > 0 ? FormatTime(_durationSeconds) : "--:--")}";
+    private void UpdateTimeText()
+    {
+        if (_timecodeDisplay == "frames" && _frameRate > 0)
+        {
+            string frame = FormatFrames(_positionSeconds, _frameRate);
+            string total = _durationSeconds > 0 ? FormatFrames(_durationSeconds, _frameRate) : "--";
+            TimeText = $"{frame} / {total}";
+            return;
+        }
+        TimeText = $"{FormatTime(_positionSeconds)} / {(_durationSeconds > 0 ? FormatTime(_durationSeconds) : "--:--")}";
+    }
+
+    public static string FormatFrames(double seconds, double fps)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0) seconds = 0;
+        long frames = (long)Math.Round(seconds * fps);
+        return $"{frames}f";
+    }
 
     public static string FormatTime(double seconds)
     {

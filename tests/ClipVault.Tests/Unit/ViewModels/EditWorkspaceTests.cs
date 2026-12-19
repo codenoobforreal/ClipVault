@@ -21,7 +21,7 @@ public sealed class EditWorkspaceTests
         public double? PlayheadSeconds { get; set; }
         public IReadOnlyList<SegmentRange>? Segments { get; private set; }
         public double? DraftStart { get; private set; }
-        public Task<string?> PickExportPathAsync(string suggestedFileName) => Task.FromResult<string?>(null);
+        public Task<string?> PickExportPathAsync(string suggestedFileName, string extension) => Task.FromResult<string?>(null);
 
         public void UpdateTimelineSegments(IReadOnlyList<SegmentRange>? segments, double? draftStart)
         {

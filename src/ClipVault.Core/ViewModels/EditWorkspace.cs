@@ -7,7 +7,7 @@ namespace ClipVault.ViewModels;
 public interface IEditWorkspaceUi
 {
     double? PlayheadSeconds { get; }
-    Task<string?> PickExportPathAsync(string suggestedFileName);
+    Task<string?> PickExportPathAsync(string suggestedFileName, string extension);
     void UpdateTimelineSegments(IReadOnlyList<SegmentRange>? segments, double? draftStart);
 }
 
@@ -20,7 +20,9 @@ public sealed class EditWorkspace
     private readonly string _ffmpegPath, _ffprobePath;
     private readonly EditPlan _plan = new();
     private readonly List<HistoryEntry> _undo = new(), _redo = new();
-    private bool _editing, _defaultTouched, _syncingSegments;
+    private readonly bool _persistProject;
+    private bool _editing, _defaultTouched, _syncingSegments, _hasUnexportedChanges;
+    private int _projectSaveGen;
     private CancellationTokenSource? _exportCts;
     private double? _pendingStart;
     private ClipSegment? _defaultSegment;
@@ -29,10 +31,12 @@ public sealed class EditWorkspace
         IReadOnlyList<ClipSegment> Segments, int? SelectedGeneration, double? PendingStart, int? DefaultGeneration, bool DefaultTouched);
     private sealed record HistoryEntry(string Description, SegmentSnapshot State);
 
-    public EditWorkspace(MainViewModel vm, IEditWorkspaceUi ui, string ffmpegPath, string ffprobePath)
-        => (_vm, _ui, _ffmpegPath, _ffprobePath) = (vm, ui, ffmpegPath ?? "", ffprobePath ?? "");
+    public EditWorkspace(MainViewModel vm, IEditWorkspaceUi ui, string ffmpegPath, string ffprobePath, bool persistProject = false)
+        => (_vm, _ui, _ffmpegPath, _ffprobePath, _persistProject) = (vm, ui, ffmpegPath ?? "", ffprobePath ?? "", persistProject);
 
     public bool IsEditing => _editing;
+    /// <summary>自上次成功导出以来是否有未导出的片段变更（用于关闭确认与新文件询问）。</summary>
+    public bool HasUnexportedChanges => _hasUnexportedChanges;
     public EditPlan Plan => _plan;
     public MergeResult? LastMergeResult { get; private set; }
     /// <summary>未选中片段时已按 I 设下、尚未按 O 敲定终点的待定起点。</summary>
@@ -79,13 +83,33 @@ public sealed class EditWorkspace
     {
         _plan.Begin(originalPath, duration);
         _plan.SetKeyframes(keyframes);
-        (_editing, _pendingStart, _defaultTouched) = (true, null, false);
+        (_editing, _pendingStart, _defaultTouched, _hasUnexportedChanges) = (true, null, false, false);
+        _projectSaveGen++;
         _undo.Clear();
         _redo.Clear();
         UpdateHistoryUi();
         (_vm.IsEditing, _vm.EditButtonLabel) = (true, "退出剪辑");
         ResetExportUi();
         LastMergeResult = null;
+        bool restored = false;
+        string loadWarning = "";
+        if (_persistProject)
+        {
+            var load = EditProjectStore.Load(originalPath);
+            if (load.Status == ProjectLoadStatus.Loaded && load.Project is { Segments.Count: > 0 } project)
+                restored = _plan.TryRestoreSessionSegments(project.Segments, project.GenerationHighWater);
+            if (restored)
+            {
+                _defaultSegment = null;
+                _defaultTouched = true;
+                _hasUnexportedChanges = true;
+                SyncSegments(null);
+                Feedback($"已从项目文件恢复 {_plan.SegmentCount} 个片段（来源：{Path.GetFileName(originalPath)}）", EditFeedbackSeverity.Info);
+                return;
+            }
+            if (load.Status is ProjectLoadStatus.Mismatch or ProjectLoadStatus.UnsupportedVersion or ProjectLoadStatus.Invalid)
+                loadWarning = load.Message;
+        }
         var kfs = _plan.Keyframes;
         double start = kfs.Count > 0 ? Math.Max(0, kfs[0]) : 0;
         double end = duration > 0 ? duration : kfs.Count > 0 ? kfs[^1] : 0;
@@ -102,7 +126,9 @@ public sealed class EditWorkspace
             else selectIndex = 0;
         }
         SyncSegments(selectIndex);
-        if (_defaultSegment != null)
+        if (loadWarning.Length > 0)
+            Feedback(_defaultSegment != null ? loadWarning + "；已回退为默认整片片段" : loadWarning, EditFeedbackSeverity.Warning);
+        else if (_defaultSegment != null)
             Feedback("已默认选中整片片段（第 1 个片段）：按 I / O 只调整该片段起止；按 Esc 取消选中后可用 I / O 新建片段。", EditFeedbackSeverity.Info);
     }
 
@@ -124,6 +150,7 @@ public sealed class EditWorkspace
     {
         if (!_editing) return;
         CancelExport();
+        FlushProjectSave();
         (_editing, _pendingStart, _defaultSegment, _defaultTouched) = (false, null, null, false);
         _plan.End();
         _undo.Clear();
@@ -278,7 +305,61 @@ public sealed class EditWorkspace
         _undo.Add(new HistoryEntry(description, before));
         if (_undo.Count > MaxUndoSteps) _undo.RemoveAt(0);
         _redo.Clear();
+        _hasUnexportedChanges = true;
         UpdateHistoryUi();
+        ScheduleProjectSave();
+    }
+
+    /// <summary>项目自动保存：片段每次变更后防抖 800ms 写盘（后台线程），空片段删除项目文件。</summary>
+    private void ScheduleProjectSave()
+    {
+        if (!_persistProject || !_editing || _plan.OriginalPath == null)
+            return;
+        string path = _plan.OriginalPath;
+        var project = BuildProjectState(path);
+        int gen = ++_projectSaveGen;
+        _ = SaveProjectAfterAsync(path, project, gen);
+    }
+
+    private async Task SaveProjectAfterAsync(string path, EditProject project, int generation)
+    {
+        try
+        {
+            await Task.Delay(800).ConfigureAwait(false);
+        }
+        catch
+        {
+            return;
+        }
+        if (generation != _projectSaveGen)
+            return;
+        PersistProject(path, project);
+    }
+
+    private void FlushProjectSave()
+    {
+        if (!_persistProject || _plan.OriginalPath == null || !_hasUnexportedChanges)
+            return;
+        _projectSaveGen++;
+        PersistProject(_plan.OriginalPath, BuildProjectState(_plan.OriginalPath));
+    }
+
+    private EditProject BuildProjectState(string path)
+        => EditProjectStore.BuildState(path, _plan.Snapshot(), _plan.GenerationHighWater);
+
+    private static void PersistProject(string path, EditProject project)
+    {
+        try
+        {
+            if (project.Segments.Count == 0)
+                EditProjectStore.Delete(path);
+            else
+                EditProjectStore.Save(path, project);
+        }
+        catch
+        {
+            /* 项目保存失败不打断剪辑操作 */
+        }
     }
     private void UpdateHistoryUi()
     {
@@ -302,7 +383,9 @@ public sealed class EditWorkspace
         to.Add(new HistoryEntry(entry.Description, CaptureSnapshot()));
         if (to.Count > MaxUndoSteps) to.RemoveAt(0);
         RestoreSnapshot(entry.State);
+        _hasUnexportedChanges = true;
         UpdateHistoryUi();
+        ScheduleProjectSave();
         Feedback($"{done}：{entry.Description}", EditFeedbackSeverity.Success, transient: true);
         return true;
     }
@@ -498,21 +581,24 @@ public sealed class EditWorkspace
         }
     }
 
-    public async Task<MergeResult?> ExportWithPickerAsync()
+    public async Task<MergeResult?> ExportWithPickerAsync(ExportOptions? options = null)
     {
         if (!_editing || !EnsureExportReady()) return null;
+        var opts = (options ?? new ExportOptions()).Clone().Normalize();
         string? path;
         string stem = _plan.OriginalPath != null ? Path.GetFileNameWithoutExtension(_plan.OriginalPath) : "ClipVault";
-        string suggestedFileName = $"{stem}{(_plan.SegmentCount == 1 ? "_cut" : "_merged")}_{DateTime.Now:yyyyMMdd-HHmmss}.mp4";
+        int segmentCount = ExportPlanner.BuildEffectiveSegments(_plan.Segments, _plan.Duration, opts.CutMode).Count;
+        string baseName = ExportNaming.SuggestBaseName(opts.FileNameTemplate, stem, opts.CutMode, segmentCount, DateTime.Now);
+        string suggestedFileName = baseName + opts.Extension;
         try
         {
-            path = await _ui.PickExportPathAsync(suggestedFileName);
+            path = await _ui.PickExportPathAsync(suggestedFileName, opts.Extension);
         }
         catch (Exception ex)
         {
             return Fail<MergeResult>("选择输出文件失败：" + ex.Message, EditFeedbackSeverity.Error);
         }
-        return string.IsNullOrWhiteSpace(path) ? null : await ExportToPathAsync(path!);
+        return string.IsNullOrWhiteSpace(path) ? null : await ExportToPathAsync(path!, options: opts);
     }
 
     private bool EnsureExportReady()
@@ -522,11 +608,14 @@ public sealed class EditWorkspace
         return true;
     }
 
-    public async Task<MergeResult?> ExportToPathAsync(string outputPath, IMediaProcess? process = null)
+    public async Task<MergeResult?> ExportToPathAsync(string outputPath, IMediaProcess? process = null, ExportOptions? options = null)
     {
         if (!_editing || _plan.OriginalPath == null) return Fail<MergeResult>("请先进入剪辑台并添加片段");
         if (!EnsureExportReady()) return null;
         if (string.IsNullOrWhiteSpace(outputPath)) return Fail<MergeResult>("输出路径为空");
+        var opts = (options ?? new ExportOptions()).Clone().Normalize();
+        if (ExportPlanner.BuildEffectiveSegments(_plan.Segments, _plan.Duration, opts.CutMode).Count == 0)
+            return Fail<MergeResult>(opts.CutMode == "remove" ? "剔除选中片段后没有剩余内容可导出" : "没有可导出的片段");
         var cts = new CancellationTokenSource();
         (_exportCts, LastMergeResult) = (cts, null);
         (_vm.IsExporting, _vm.ExportProgress, _vm.ExportProgressText) = (true, 0, "准备导出…");
@@ -543,8 +632,9 @@ public sealed class EditWorkspace
         });
         try
         {
-            var result = await _plan.ExportAsync(_ffmpegPath, _ffprobePath, outputPath, progress, process, cts.Token);
+            var result = await _plan.ExportAsync(_ffmpegPath, _ffprobePath, outputPath, progress, process, opts, cts.Token);
             LastMergeResult = result;
+            _hasUnexportedChanges = false;
             _vm.ExportProgress = 1;
             string modeLabel = result.Mode == "single-cut" ? "无损裁剪" : "无损合并";
             _vm.ReportExportFeedback($"{modeLabel}完成：{result.SegmentCount} 段 · {result.DurationSeconds:0.00}s · "

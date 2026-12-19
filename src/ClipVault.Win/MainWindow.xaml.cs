@@ -59,7 +59,8 @@ public sealed partial class MainWindow : Window, IDisposable
     private ProxyService _proxyService;
     private readonly PlaybackSourceMachine _source;
     private string? _startupFile;
-    private bool _startEdit, _suppressQualityEvents, _closing, _systemFallbackAttempted;
+    private bool _startEdit, _suppressQualityEvents, _closing, _systemFallbackAttempted, _allowClose, _confirmCloseShowing;
+    private bool _isSelfTestRun;
     private IntPtr _mainHwnd, _mpvHwnd;
     private MpvPlayer? _player;
     private KeyframeSession? _keyframeSession;
@@ -71,18 +72,22 @@ public sealed partial class MainWindow : Window, IDisposable
     public MainWindow()
     {
         InitializeComponent();
+        _isSelfTestRun = Array.Exists(Program.RawArgs, a => a.StartsWith("--selftest", StringComparison.Ordinal)
+            || string.Equals(a, "--phase1-validate", StringComparison.Ordinal));
+        ThemeUtil.Apply(Root, AppServices.Config.ThemeMode);
         _tools = AppServices.Tools;
         _intake = new LibraryIntake(AppServices.Library, _tools.FfprobePath);
         _proxyService = new ProxyService(_tools.FfmpegPath);
         _source = new PlaybackSourceMachine(new PlaybackSourceHost(this), () => _proxyService, _tools.FfmpegPath);
         _dispatcher = DispatcherQueue.GetForCurrentThread();
-        _edit = new EditWorkspace(_vm, new EditWorkspaceUi(this), _tools.FfmpegPath, _tools.FfprobePath);
+        _edit = new EditWorkspace(_vm, new EditWorkspaceUi(this), _tools.FfmpegPath, _tools.FfprobePath, persistProject: !_isSelfTestRun);
         SegmentList.ItemsSource = _vm.Segments;
         Timeline.ScrubStarted += HandleTimelineScrubStarted;
         Timeline.ScrubPreview += HandleTimelineScrubPreview;
         Timeline.ScrubCompleted += HandleTimelineScrubCompleted;
         Timeline.ZoomChanged += HandleTimelineZoomChanged;
         Timeline.SegmentClicked += HandleTimelineSegmentClicked;
+        Timeline.SeekRequested += HandleTimelineWheelSeek;
         var savedConfig = AppServices.Config;
         _vm.VolumePercent = savedConfig.VolumePercent;
         _vm.IsMuted = savedConfig.Muted;
@@ -131,6 +136,8 @@ public sealed partial class MainWindow : Window, IDisposable
         AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => HandleRelativeSeek(AppServices.Config.SeekStepSeconds));
         Root.PreviewKeyDown += OnRootPreviewKeyDown;
         Root.Loaded += OnRootLoaded;
+        Root.SizeChanged += (_, _) => ApplyResponsiveLayout();
+        AppWindow.Closing += OnAppWindowClosing;
         foreach (FrameworkElement element in new FrameworkElement[] { Root, Toolbar, TimelineHost, EditPanel, PlaybackBar, StatusBarHost })
             element.SizeChanged += (_, _) => RepositionChild();
         AppWindow.Changed += (_, _) =>
@@ -496,6 +503,8 @@ public sealed partial class MainWindow : Window, IDisposable
             _vm.ReportStatus("不支持的文件类型：" + Path.GetFileName(path));
             return;
         }
+        if (!await ConfirmOpenNewFileAsync())
+            return;
         if (_edit.IsEditing)
             ExitEditMode();
         _systemFallbackAttempted = false;
@@ -555,6 +564,8 @@ public sealed partial class MainWindow : Window, IDisposable
         double duration = info?.Duration ?? 0;
         _source.SetOpenedMedia(path, fp, duration, info?.Video?.Height ?? 0);
         _vm.ResetForNewFile(duration);
+        _vm.TimecodeDisplay = AppServices.Config.TimecodeDisplay;
+        _vm.FrameRate = info?.Video?.Fps ?? 0;
         _vm.MediaInfoText = MediaProbe.BuildSummary(info);
         _vm.ReportStatus($"正在加载：{Path.GetFileName(path)}");
         UpdatePlaybackBadge();
@@ -598,28 +609,127 @@ public sealed partial class MainWindow : Window, IDisposable
     private void ApplySettings(AppConfig updated)
     {
         var cfg = AppServices.Config;
-        cfg.FfmpegPath = updated.FfmpegPath;
-        cfg.FfprobePath = updated.FfprobePath;
-        cfg.LibmpvPath = updated.LibmpvPath;
-        cfg.DefaultQuality = updated.DefaultQuality;
-        cfg.KeyframeWindowSeconds = updated.KeyframeWindowSeconds;
-        cfg.KeyframeThreads = updated.KeyframeThreads;
-        cfg.KeyframeCacheCapacity = updated.KeyframeCacheCapacity;
-        cfg.KeyframeCacheTtlDays = updated.KeyframeCacheTtlDays;
-        cfg.SeekStepSeconds = updated.SeekStepSeconds;
-        cfg.ShowThumbnails = updated.ShowThumbnails;
-        cfg.ShowWaveform = updated.ShowWaveform;
+        cfg.CopyFrom(updated);
         cfg.Normalize();
         bool saved = cfg.TrySave(AppPaths.ConfigPath);
         AppServices.Keyframes.ApplySettings(cfg.KeyframeCacheCapacity, cfg.KeyframeCacheTtlDays);
+        ApplyThemeFromConfig();
+        SyncTimelineInteractionSettings();
         ApplyEditDisplayFromConfig();
+        UpdateEditTimelineHeight();
+        ApplyResponsiveLayout();
+        _vm.TimecodeDisplay = cfg.TimecodeDisplay;
+        _vm.FrameRate = _mediaInfo?.Video?.Fps ?? _vm.FrameRate;
+        _player?.SetPreviewScaling(cfg.VideoScaling);
+        _player?.SetHardwareDecode(cfg.HardwareDecode);
         _vm.ReportStatus(saved
-            ? "设置已保存（关键帧/缓存/快进步长/剪辑台缩略图与声波开关立即生效；默认画质与工具路径下次启动生效）"
+            ? "设置已保存（界面主题/时间轴/键鼠/剪辑台显示/导出默认值立即生效；默认画质与工具路径下次启动生效）"
             : "设置已应用，但写入 config.json 失败（只读介质？）");
         DiagLog.Write(
             $"settings saved={saved}: window={cfg.KeyframeWindowSeconds}s threads={cfg.KeyframeThreads} " +
             $"cache={cfg.KeyframeCacheCapacity}/{cfg.KeyframeCacheTtlDays}d seek={cfg.SeekStepSeconds}s quality={cfg.DefaultQuality} " +
-            $"thumbnails={cfg.ShowThumbnails} waveform={cfg.ShowWaveform}");
+            $"thumbnails={cfg.ShowThumbnails} waveform={cfg.ShowWaveform} waveHeight={cfg.WaveformHeight} theme={cfg.ThemeMode} " +
+            $"timecode={cfg.TimecodeDisplay} hwdec={cfg.HardwareDecode} scaling={cfg.VideoScaling}");
+    }
+
+    private void ApplyThemeFromConfig() => ThemeUtil.Apply(Root, AppServices.Config.ThemeMode);
+
+    private void SyncTimelineInteractionSettings()
+    {
+        if (Timeline is null)
+            return;
+        var cfg = AppServices.Config;
+        Timeline.WaveformHeight = cfg.WaveformHeight;
+        Timeline.ShowKeyframeDensity = cfg.ShowKeyframeDensity;
+        Timeline.WheelSensitivity = cfg.WheelSensitivity;
+        Timeline.WheelInvert = cfg.WheelInvert;
+        Timeline.WheelZoomModifier = cfg.WheelZoomModifierKey;
+        Timeline.WheelFrameModifier = cfg.WheelFrameModifierKey;
+        Timeline.WheelKeyframeModifier = cfg.WheelKeyframeModifierKey;
+        Timeline.SegmentSelectModifier = cfg.SegmentModifierKey;
+        double fps = _mediaInfo?.Video?.Fps ?? 0;
+        Timeline.FrameDurationSeconds = fps > 0 ? 1.0 / fps : 1.0 / 25.0;
+        if (TimelineGestureHintTextBlock is not null)
+        {
+            TimelineGestureHintTextBlock.Text = $"{ModifierLabel(cfg.WheelZoomModifierKey)}+滚轮 缩放 · " +
+                $"{ModifierLabel(cfg.WheelFrameModifierKey)}+滚轮 逐帧 · {ModifierLabel(cfg.WheelKeyframeModifierKey)}+滚轮 逐关键帧";
+        }
+    }
+
+    internal static string ModifierLabel(string key) => key switch
+    {
+        "alt" => "Alt",
+        "shift" => "Shift",
+        _ => "Ctrl",
+    };
+
+    private void HandleTimelineWheelSeek(double target)
+    {
+        if (_player is null || !_vm.HasFile)
+            return;
+        double duration = _source.Duration > 0 ? _source.Duration : _vm.DurationSeconds;
+        target = Math.Clamp(target, 0, duration > 0 ? duration : target);
+        MarkSeekedAwayFromEnd(target);
+        RequestKeyframeWindow(target);
+        _player.SeekExact(target);
+        _vm.SetPosition(target);
+    }
+
+    /// <summary>L30：已有文件打开时再打开新文件，若当前剪辑有未导出片段则询问；自测不弹窗。</summary>
+    private async Task<bool> ConfirmOpenNewFileAsync()
+    {
+        if (_isSelfTestRun || !_edit.IsEditing || !_edit.HasUnexportedChanges || !AppServices.Config.AskOnOpenNewFile
+            || Root.XamlRoot is null)
+            return true;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = "打开新文件？",
+            Content = $"当前剪辑有 {_vm.Segments.Count} 个未导出的片段。继续将关闭当前剪辑（剪辑进度已自动保存到项目文件，可稍后重新打开原视频恢复）。",
+            PrimaryButtonText = "继续打开",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    /// <summary>L29：关闭应用前确认（有未导出片段或正在导出；可在设置中关闭）；自测直接放行。</summary>
+    private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (_allowClose || _closing || _isSelfTestRun)
+            return;
+        bool exporting = _vm.IsExporting;
+        bool dirty = _edit.IsEditing && _edit.HasUnexportedChanges;
+        if (!AppServices.Config.ConfirmOnClose || (!exporting && !dirty))
+            return;
+        args.Cancel = true;
+        if (_confirmCloseShowing)
+            return;
+        _confirmCloseShowing = true;
+        _dispatcher.TryEnqueue(() => _ = ConfirmCloseAsync(exporting, dirty));
+    }
+
+    private async Task ConfirmCloseAsync(bool exporting, bool dirty)
+    {
+        try
+        {
+            string message = exporting
+                ? "正在导出，确定要退出 ClipVault 吗？未完成的导出将被取消。"
+                : $"有 {_vm.Segments.Count} 个未导出的片段，确定退出 ClipVault 吗？剪辑进度已自动保存，可稍后重新打开原视频恢复。";
+            bool confirmed = await ConfirmDialog.ShowAsync(_mainHwnd, message, "退出");
+            if (!confirmed)
+                return;
+            _allowClose = true;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("close confirm failed: " + ex.Message);
+        }
+        finally
+        {
+            _confirmCloseShowing = false;
+        }
     }
 
     private void RequestKeyframeWindow(double seconds) => _keyframeSession?.RequestWindow(seconds);
@@ -849,9 +959,11 @@ public sealed partial class MainWindow : Window, IDisposable
             if (child == IntPtr.Zero)
                 return false;
             _mpvHwnd = child;
-            var player = new MpvPlayer();
+            var player = new MpvPlayer { HardwareDecodeEnabled = AppServices.Config.HardwareDecode };
             WirePlayerEvents(player);
             player.Initialize(child);
+            player.SetHardwareDecode(AppServices.Config.HardwareDecode);
+            player.SetPreviewScaling(AppServices.Config.VideoScaling);
             player.SetVolume((int)Math.Round(_vm.VolumePercent));
             player.SetMute(_vm.IsMuted);
             _player = player;

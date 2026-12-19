@@ -1,3 +1,4 @@
+using ClipVault.Config;
 using ClipVault.Editing;
 using ClipVault.Media;
 using System.Numerics;
@@ -29,7 +30,7 @@ public sealed partial class TimelineCanvas : UserControl
     };
     private readonly TimelineViewport _viewport = new();
     private Color _trackColor, _hoverTrackColor, _progressColor, _keyframeColor, _knobColor, _knobRingColor;
-    private Color _segmentSelectedOutlineColor, _stripBackColor, _stripKeyframeColor, _playheadColor, _draftColor;
+    private Color _segmentSelectedOutlineColor, _stripBackColor, _playheadColor, _draftColor;
     private Color _labelColor, _waveformColor, _waveformLabelColor;
     private Color[] _segmentColors = Array.Empty<Color>();
     private float _cornerRadius = 4f;
@@ -40,6 +41,10 @@ public sealed partial class TimelineCanvas : UserControl
     private WaveformData? _waveform;
     private string _waveformPlaceholder = "";
     private bool _showKeyframes, _showThumbnails = true, _showWaveform, _dragging, _hover;
+    private bool _showKeyframeDensity = true, _wheelInvert;
+    private double _waveformHeight, _frameDurationSeconds = 1.0 / 25.0;
+    private int _wheelSensitivity = 50;
+    private string _wheelZoomModifier = "ctrl", _wheelFrameModifier = "alt", _wheelKeyframeModifier = "shift", _segmentSelectModifier = "ctrl";
     private CanvasBitmap? _strip;
     private CanvasBitmap?[]? _stripFrames;
     private int _stripFramesReady, _stripVersion;
@@ -73,8 +78,8 @@ public sealed partial class TimelineCanvas : UserControl
         Color C(string key) => ColorOf(tokens, key);
         (_trackColor, _hoverTrackColor, _progressColor, _keyframeColor, _knobColor, _knobRingColor) =
             (C("TrackBrush"), C("Track.Hover"), C("AccentBrush"), C("Accent.Muted"), C("Playhead"), C("Accent.Light"));
-        (_segmentSelectedOutlineColor, _stripBackColor, _stripKeyframeColor, _playheadColor, _draftColor) =
-            (C("Timeline.SegmentSelectedOutline"), C("Bg.Deep"), C("Timeline.StripKeyframe"), C("Timeline.Playhead"), C("Accent.Light"));
+        (_segmentSelectedOutlineColor, _stripBackColor, _playheadColor, _draftColor) =
+            (C("Timeline.SegmentSelectedOutline"), C("Bg.Deep"), C("Timeline.Playhead"), C("Accent.Light"));
         (_labelColor, _waveformColor, _waveformLabelColor) = (C("Text.Primary"), C("Timeline.Waveform"), C("Text.Tertiary"));
         _segmentColors = [.. Enumerable.Range(1, SegmentPalette.ColorCount).Select(i => C($"Timeline.SegmentColor.{i}"))];
         _cornerRadius = tokens.TryGetValue("ControlCornerRadius", out object? corner) && corner is CornerRadius cr && cr.TopLeft > 0
@@ -82,18 +87,53 @@ public sealed partial class TimelineCanvas : UserControl
         Invalidate();
     }
 
-    private static ResourceDictionary ResolveTokenDictionary()
+    private ResourceDictionary ResolveTokenDictionary()
     {
+        string themeKey = ActualTheme == ElementTheme.Light ? "Light" : "Default";
         try
         {
-            if (Application.Current?.Resources is { } app && app.TryGetValue("TrackBrush", out object? probe) && probe is SolidColorBrush)
-                return app;
+            if (Application.Current?.Resources is { } app && PickThemeDictionary(app, themeKey) is { } themed)
+                return themed;
         }
         catch
         {
             /* 应用资源尚未就绪时走独立字典回退 */
         }
-        return new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Tokens.xaml") };
+        try
+        {
+            var fallback = new ResourceDictionary { Source = new Uri("ms-appx:///Theme/Tokens.xaml") };
+            if (PickThemeDictionary(fallback, themeKey) is { } themed)
+                return themed;
+            return fallback;
+        }
+        catch
+        {
+            return new ResourceDictionary();
+        }
+    }
+
+    private static ResourceDictionary? PickThemeDictionary(ResourceDictionary dictionary, string themeKey)
+    {
+        try
+        {
+            if (dictionary.ThemeDictionaries.TryGetValue(themeKey, out object? themed) && themed is ResourceDictionary themedDictionary
+                && themedDictionary.ContainsKey("TrackBrush"))
+                return themedDictionary;
+        }
+        catch
+        {
+            /* 主题字典结构异常时回退直接查找 */
+        }
+        try
+        {
+            if (dictionary.ContainsKey("TrackBrush"))
+                return dictionary;
+        }
+        catch
+        {
+            /* 字典尚未就绪 */
+        }
+        return null;
     }
 
     private bool SetField<T>(ref T field, T value, bool force = false)
@@ -131,6 +171,15 @@ public sealed partial class TimelineCanvas : UserControl
 
     public bool ShowThumbnails { get => _showThumbnails; set => SetField(ref _showThumbnails, value); }
     public bool ShowWaveform { get => _showWaveform; set => SetField(ref _showWaveform, value); }
+    public bool ShowKeyframeDensity { get => _showKeyframeDensity; set => SetField(ref _showKeyframeDensity, value); }
+    public double WaveformHeight { get => _waveformHeight; set => SetField(ref _waveformHeight, value); }
+    public double FrameDurationSeconds { get => _frameDurationSeconds; set => SetField(ref _frameDurationSeconds, value > 0 && double.IsFinite(value) ? value : 1.0 / 25.0); }
+    public int WheelSensitivity { get => _wheelSensitivity; set => SetField(ref _wheelSensitivity, Math.Clamp(value, AppConfig.MinWheelSensitivity, AppConfig.MaxWheelSensitivity)); }
+    public bool WheelInvert { get => _wheelInvert; set => SetField(ref _wheelInvert, value); }
+    public string WheelZoomModifier { get => _wheelZoomModifier; set => SetField(ref _wheelZoomModifier, value ?? ""); }
+    public string WheelFrameModifier { get => _wheelFrameModifier; set => SetField(ref _wheelFrameModifier, value ?? ""); }
+    public string WheelKeyframeModifier { get => _wheelKeyframeModifier; set => SetField(ref _wheelKeyframeModifier, value ?? ""); }
+    public string SegmentSelectModifier { get => _segmentSelectModifier; set => SetField(ref _segmentSelectModifier, value ?? ""); }
     public WaveformData? Waveform { get => _waveform; set => SetField(ref _waveform, value, true); }
     public string WaveformPlaceholder { get => _waveformPlaceholder; set => SetField(ref _waveformPlaceholder, value ?? ""); }
 
@@ -157,6 +206,7 @@ public sealed partial class TimelineCanvas : UserControl
     public event Action<double>? ScrubStarted;
     public event Action<double>? ScrubPreview;
     public event Action<double>? ScrubCompleted;
+    public event Action<double>? SeekRequested;
     public event Action? ZoomChanged;
     public event Action<int>? SegmentClicked;
 
@@ -279,6 +329,8 @@ public sealed partial class TimelineCanvas : UserControl
             DraftStart = _draftStart,
             ShowThumbnails = _showThumbnails,
             ShowWaveform = _showWaveform,
+            WaveformHeight = _waveformHeight,
+            ShowKeyframeDensity = _showKeyframeDensity,
         });
 
     private double XToSeconds(double x) => ComputeLayout().XToSeconds(x);
@@ -333,10 +385,6 @@ public sealed partial class TimelineCanvas : UserControl
         {
             DrawSegments(ds, layout);
             DrawDraftMarker(ds, layout);
-            if (_showKeyframes)
-                DrawKeyframeTicks(ds, layout,
-                    (float)(layout.SegmentAreaY + layout.SegmentAreaHeight) - 6f,
-                    (float)(layout.SegmentAreaY + layout.SegmentAreaHeight), _stripKeyframeColor, 1f);
         }
         ds.FillRoundedRectangle(trackX, cy - trackH / 2, trackW, trackH, trackRadius, trackRadius,
             _hover || _dragging ? _hoverTrackColor : _trackColor);
@@ -344,9 +392,9 @@ public sealed partial class TimelineCanvas : UserControl
         {
             DrawSegments(ds, layout);
             DrawDraftMarker(ds, layout);
-            if (_showKeyframes)
-                DrawKeyframeTicks(ds, layout, cy - 11f, cy + 9f, _keyframeColor, 1.2f);
         }
+        if (_showKeyframes)
+            DrawKeyframeDensity(ds, layout, cy, trackH);
 
         // 播放头：在视口外时不画旋钮/贯穿线，避免暗示边缘位置；进度填充只画到播放头（视口内）
         double sec = _dragging ? _dragSeconds : Math.Clamp(_position, 0, _duration);
@@ -387,11 +435,35 @@ public sealed partial class TimelineCanvas : UserControl
         }
     }
 
-    private static void DrawKeyframeTicks(CanvasDrawingSession ds, TimelineLayoutResult layout,
-        float top, float bottom, Color color, float strokeWidth)
+    /// <summary>关键帧不再画成贯穿进度条的长线：改为进度条上方的低透明度密度带（按桶聚合），仅在播放头附近画吸附提示点。</summary>
+    private void DrawKeyframeDensity(CanvasDrawingSession ds, TimelineLayoutResult layout, float cy, float trackH)
     {
-        foreach (float x in layout.KeyframeTicks)
-            ds.DrawLine(x, top, x, bottom, color, strokeWidth);
+        float bandBottom = cy - trackH / 2 - 4f;
+        float bandTop = bandBottom - 4f;
+        if (_showKeyframeDensity && layout.KeyframeDensity.Count > 0)
+        {
+            for (int i = 0; i < layout.KeyframeDensity.Count; i++)
+            {
+                float intensity = layout.KeyframeDensity[i];
+                if (intensity <= 0f) continue;
+                float x = (float)layout.PadX + i * (float)TimelineLayout.KeyframeDensityBucketWidth;
+                float w = Math.Min((float)TimelineLayout.KeyframeDensityBucketWidth, (float)layout.PadX + (float)layout.UsableWidth - x);
+                if (w <= 0.2f) continue;
+                byte alpha = (byte)Math.Clamp(36 + 110 * intensity, 0, 255);
+                Color barColor = Color.FromArgb(alpha, _keyframeColor.R, _keyframeColor.G, _keyframeColor.B);
+                float h = 1.5f + intensity * 2.5f;
+                ds.FillRoundedRectangle(x, bandBottom - h, Math.Max(1f, w - 0.6f), h, 0.8f, 0.8f, barColor);
+            }
+        }
+        double current = _dragging ? _dragSeconds : Math.Clamp(_position, 0, _duration);
+        float currentX = (float)layout.SecondsToX(current);
+        const float snapWindowPx = 18f;
+        foreach (double kf in _keyframes)
+        {
+            float kx = (float)layout.SecondsToX(kf);
+            if (Math.Abs(kx - currentX) > snapWindowPx) continue;
+            ds.FillCircle(kx, bandTop - 2f, 2.2f, _segmentSelectedOutlineColor);
+        }
     }
 
     private void DrawSegments(CanvasDrawingSession ds, TimelineLayoutResult layout)
@@ -499,22 +571,69 @@ public sealed partial class TimelineCanvas : UserControl
         e.Handled = true;
     }
 
+    /// <summary>滚动策略（默认键位）：滚轮=平移时间轴，Ctrl+滚轮=缩放，Alt+滚轮=逐帧，Shift+滚轮=逐关键帧；灵敏度与反向可配置。</summary>
     private void OnPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         if (_duration <= 0) return;
         var pt = e.GetCurrentPoint(this);
         int delta = pt.Properties.MouseWheelDelta;
         if (delta == 0) return;
-        if (IsKeyDown(VirtualKey.Control))
-            ZoomBy(delta > 0 ? WheelZoomFactor : 1.0 / WheelZoomFactor, XToSeconds(pt.Position.X));
-        else if (IsKeyDown(VirtualKey.Shift) && _viewport.IsZoomed)
-            PanBy(-delta / 120.0 * _viewport.Span * 0.15);
-        else return;
+        int steps = delta / 120;
+        if (steps == 0) steps = delta > 0 ? 1 : -1;
+        if (_wheelInvert) steps = -steps;
+        double sensitivity = Math.Clamp(_wheelSensitivity, AppConfig.MinWheelSensitivity, AppConfig.MaxWheelSensitivity) / (double)AppConfig.DefaultWheelSensitivity;
+        double current = _dragging ? _dragSeconds : Math.Clamp(_position, 0, _duration);
+        if (ModifierDown(_wheelZoomModifier))
+        {
+            ZoomBy(Math.Pow(WheelZoomFactor, steps * sensitivity), XToSeconds(pt.Position.X));
+        }
+        else if (ModifierDown(_wheelFrameModifier))
+        {
+            double step = _frameDurationSeconds > 0 ? _frameDurationSeconds : 1.0 / 25.0;
+            SeekRequested?.Invoke(Math.Clamp(current + steps * step, 0, _duration));
+        }
+        else if (ModifierDown(_wheelKeyframeModifier))
+        {
+            double target = StepKeyframe(current, steps);
+            if (!double.IsNaN(target))
+                SeekRequested?.Invoke(target);
+        }
+        else
+        {
+            if (!_viewport.IsZoomed)
+                return;
+            PanBy(-steps * sensitivity * _viewport.Span * 0.08);
+        }
         e.Handled = true;
     }
 
+    private static double StepKeyframe(IReadOnlyList<double> keyframes, double current, int direction)
+    {
+        if (direction > 0)
+        {
+            foreach (double k in keyframes)
+                if (k > current + 1e-4) return k;
+        }
+        else
+        {
+            for (int i = keyframes.Count - 1; i >= 0; i--)
+                if (keyframes[i] < current - 1e-4) return keyframes[i];
+        }
+        return double.NaN;
+    }
+
+    private double StepKeyframe(double current, int direction) => StepKeyframe(_keyframes, current, direction);
+
     private static bool IsKeyDown(VirtualKey key) =>
         (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
+
+    private static bool ModifierDown(string? modifier) => (modifier ?? "").Trim().ToLowerInvariant() switch
+    {
+        "ctrl" => IsKeyDown(VirtualKey.Control),
+        "alt" => IsKeyDown(VirtualKey.Menu),
+        "shift" => IsKeyDown(VirtualKey.Shift),
+        _ => false,
+    };
 
     private int HitTestSegment(Point p) => ComputeLayout().HitSegment(p.X, p.Y);
 
@@ -524,9 +643,9 @@ public sealed partial class TimelineCanvas : UserControl
         var pt = e.GetCurrentPoint(this);
         if (!pt.Properties.IsLeftButtonPressed) return;
 
-        // 点中片段色块先选中（随后照常 seek/播放）；点其他位置只 seek，不清选中
+        // 点中片段色块先选中（随后照常 seek/播放）；按住片段操作修饰键时只 seek、不改变选中
         int hit = HitTestSegment(pt.Position);
-        if (hit >= 0) SegmentClicked?.Invoke(hit);
+        if (hit >= 0 && !ModifierDown(_segmentSelectModifier)) SegmentClicked?.Invoke(hit);
 
         double sec = XToSeconds(pt.Position.X);
         (_dragging, _activePointerId, _dragSeconds, _lastPreviewSeconds, _lastPreviewTick) =

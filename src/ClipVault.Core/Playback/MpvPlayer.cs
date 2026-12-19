@@ -46,6 +46,9 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     public int Volume { get; private set; } = 100; // 监听音量 0–100，仅影响应用内播放，不改变导出音轨
     public bool IsMuted { get; private set; } // 监听静音开关
 
+    /// <summary>Initialize 前设置：false 时初始 hwdec=no（强制软件解码）；默认 auto-safe。</summary>
+    public bool HardwareDecodeEnabled { get; set; } = true;
+
     public void Initialize(IntPtr wid)
     {
         if (_ctx != IntPtr.Zero) throw new InvalidOperationException("MpvPlayer 已初始化");
@@ -62,7 +65,7 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
             ("config", "no"),
             ("load-scripts", "no"),
             ("vo", "gpu"),
-            ("hwdec", "auto-safe"),
+            ("hwdec", HardwareDecodeEnabled ? "auto-safe" : "no"),
             ("keep-open", "yes"),
             ("keep-open-pause", "yes"),
             ("idle", "yes"),
@@ -122,6 +125,30 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
         IsMuted = muted;
         SetPropertyString("mute", muted ? "yes" : "no", "mute");
     }
+
+    /// <summary>视频预览缩放：fit 适应窗口 / fill 填充裁剪（panscan）/ original 原始尺寸（不放大）。</summary>
+    public void SetPreviewScaling(string mode)
+    {
+        switch (mode)
+        {
+            case "fill":
+                SetPropertyString("video-unscaled", "no", "video-unscaled");
+                SetPropertyString("panscan", "1", "panscan");
+                break;
+            case "original":
+                SetPropertyString("panscan", "0", "panscan");
+                SetPropertyString("video-unscaled", "yes", "video-unscaled");
+                break;
+            default:
+                SetPropertyString("panscan", "0", "panscan");
+                SetPropertyString("video-unscaled", "no", "video-unscaled");
+                break;
+        }
+    }
+
+    /// <summary>硬件解码开关：开启 auto-safe（libmpv 自动选择硬解），关闭 no（强制软件解码，排障用）。</summary>
+    public void SetHardwareDecode(bool enabled)
+        => SetPropertyString("hwdec", enabled ? "auto-safe" : "no", "hwdec");
 
     private void SetPropertyString(string name, string value, string what)
     {
