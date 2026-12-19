@@ -102,7 +102,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    dist/ClipVault/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-packaged.json
    ```
 
-7. 生成用户视角 zip 包（随发布流程执行，供普通用户走完整"下载 → 解压 → 运行"链路）。发布说明用 `dotnet run scripts/release-note.cs -- <X.Y.Z>` 创建骨架（CRLF + UTF-8 无 BOM，被 hook 提示行尾错误时用 `dotnet run scripts/release-note.cs -- --fix-eol <文件>` 修复，不要用 sed/perl 改写 md）；填写后随版本号提交。先给发布提交打 tag，再运行 `scripts/pack-zip.cs`：它复用 `pack.cs` 的绿色目录，压缩为 `dist/ClipVault-v<tag>.zip`（如 `ClipVault-v0.1.3.zip`），zip 内顶层是 `ClipVault/` 目录，解压即用。版本取当前 HEAD 上的 tag，严格等于发布 tag；HEAD 没打 tag 会报错要求先打 tag。csproj 的 `<Version>` 已漂移，不作版本依据。仅当对应 zip 不存在或失效时才重新构建压缩，否则秒级跳过；每次成功后清理旧包，`dist/` 下始终只有一个 zip。反馈问题时报 zip 文件名里的 tag 即可对上发布历史与说明。
+7. 生成用户视角 zip 包（随发布流程执行，供普通用户走完整"下载 → 解压 → 运行"链路）。发布说明用 `scripts/release-note.cs` 创建/修行尾（参数见脚本 `--help`）；填写后随版本号提交。先给发布提交打 tag，再运行 `scripts/pack-zip.cs`：它复用 `pack.cs` 的绿色目录，压缩为 `dist/ClipVault-v<tag>.zip`（如 `ClipVault-v0.1.3.zip`），zip 内顶层是 `ClipVault/` 目录，解压即用。版本取当前 HEAD 上的 tag，严格等于发布 tag；HEAD 没打 tag 会报错要求先打 tag。csproj 的 `<Version>` 已漂移，不作版本依据。仅当对应 zip 不存在或失效时才重新构建压缩，否则秒级跳过；每次成功后清理旧包，`dist/` 下始终只有一个 zip。反馈问题时报 zip 文件名里的 tag 即可对上发布历史与说明。
 
    ```bash
    git tag -a vX.Y.Z -m "vX.Y.Z"

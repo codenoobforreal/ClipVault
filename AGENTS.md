@@ -14,7 +14,7 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 
 - 进度报告：先给证据（gate/selftest 的 PASS/FAIL、检查数或 `.artifacts` 路径），再列已完成、未完成、下一步。
 - 质量关口与发布在本地完成；远端只作存档，连不上不阻塞。
-- 开发在 linked worktree，主工作树保持 `main` 且干净；合并前 gate 全绿；本地直接合并进 `main`，无 PR/审批/远端 required check。
+- 合并前 gate 全绿；本地直接合并进 `main`，无 PR/审批/远端 required check。
 - 备份：`git push origin main`；远端只认 `main` 一个长期分支。
 - force push、历史改写、清理工作树/分支需操作者批准；改写前先导出仓库外 bundle：`git bundle create ../clipvault-backups/<日期>-<tip>.bundle --all`。
 - 删除 `.artifacts` 归档证据前先确认；只清理 `bin/`、`obj/`、发布产物等可重建目录。
@@ -23,4 +23,4 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 
 ## 本地版本发布
 
-本地完成，不依赖 GitHub Release：gate `--full` 全绿 → 用 `scripts/release-note.cs` 创建发布说明 `docs/releases/vX.Y.Z.md`，填写后提交 → 打 tag → `pack` → `pack-zip` → push main/tag → `dist/` 只留最新 zip，保留 `.artifacts` 取证。自测增删检查项时同步 `control_clipvault.cs` 的期望值（规则 40）。
+本地完成，不依赖 GitHub Release：gate `--full` 全绿 → 用 `scripts/release-note.cs` 创建发布说明 `docs/releases/vX.Y.Z.md`，填写后提交 → 打 tag → `pack` → `pack-zip` → push main/tag → `dist/` 只留最新 zip，保留 `.artifacts` 取证。
