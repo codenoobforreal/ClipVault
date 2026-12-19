@@ -220,8 +220,15 @@ internal sealed class BackupVerification
             }
             string MissingErr(string path)
             {
-                try { BackupService.Import(new LibraryStore(Path.Combine(tempDir, "validate.db")), path); return ""; }
-                catch (Exception ex) { return ex.Message; }
+                try
+                {
+                    BackupService.Import(new LibraryStore(Path.Combine(tempDir, "validate.db")), path);
+                    return "";
+                }
+                catch (Exception ex)
+                {
+                    return ex.Message;
+                }
             }
             string v1 = Path.Combine(backupDir, "missing-library.mblib");
             WriteZip(v1, validManifest, null);

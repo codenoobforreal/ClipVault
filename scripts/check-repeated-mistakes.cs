@@ -43,6 +43,7 @@
 //  40. M4 selftest report.AddCheck count must equal control_clipvault.cs ExpectedChecks["m4"]; release-time zip verification fails on drift — sync the expected value when the scenario legitimately changes, or revert the selftest edit. [both trees]
 //  41. Selftest evidence detail must be built from snapshot locals: the detail argument of report.AddCheck(name, passed, detail) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs and src/ClipVault.Core/Verification/*.cs must not read mutable window/VM/timeline/player members or live LibraryWorkspace/LibraryViewModel variables (_vm, _player, _source, _edit, _mediaInfo, _keyframeSession, Timeline, EditPanel, controls, player, vm, lvm, ws...); copy the message/range/index/selection/count into locals at assertion/action time, then build the detail string from those locals (later actions or resets otherwise leave detail printing stale state). [both trees]
 //  42. Markdown docs and release notes must not contain mechanical identifier corruption from a bad find/replace inserting r before n (e.g. dotnet/run/Windows/WinUI/InfoBar/config.json/licenses/Version/runtime/agent/EndToEnd corrupted that way; v0.4.0 and v0.5.0 shipped corrupted strings); fix the spelling to the real command/type/path. [both trees]
+//  43. C# files keep one statement per line: no semicolon-packed multiple statements or one-line multi-statement blocks to game line-count metrics; split declarations, assignments and calls into separate lines (allowed: `for (...)` headers, auto/expression property accessors, a single-statement `if (...) call();` one-liner). [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
@@ -71,7 +72,7 @@ const string VideoFormatsFile = CoreSrc + "/Media/VideoFormats.cs";
 const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 const int CommitCount = 20;
-const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, and doc-identifier-corruption rules intact";
+const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, doc-identifier-corruption, and single-statement-lines rules intact";
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 string? gitRef = null, commitMsgPath = null;
@@ -177,6 +178,7 @@ try
         CheckExpectedChecksSync(root, gitRef),
         CheckSelftestEvidenceSnapshot(root, gitRef),
         CheckMarkdownIdentifierCorruption(root, gitRef),
+        CheckSingleStatementLines(root, gitRef),
     })
     {
         errors.AddRange(list);
@@ -1375,6 +1377,88 @@ static string DocCorruptionFix(string token)
     };
 }
 
+// --------------------------------------------------------------------------- rule 43
+
+static List<string> CheckSingleStatementLines(string root, string? gitRef) => Collect(e =>
+{
+    var propertyLineRe = new Regex(
+        @"^\s*(?:\[[^\]]*\]\s*)*(?:public|private|protected|internal)\b.*\{\s*(?:get|set|init)\b.*\}\s*(?:=\s*.+;\s*)?(?://.*)?$",
+        RegexOptions.CultureInvariant);
+    foreach (var (rel, text) in ListedTextFiles(root, gitRef, ".cs", ["src/", "tests/", "scripts/", ".agents/"]))
+    {
+        string normalized = text.Replace("\r\n", "\n");
+        string[] lines = normalized.Split('\n');
+        int[] semicolons = new int[lines.Length];
+        int line = 0;
+        int i = 0;
+        while (i < normalized.Length)
+        {
+            char ch = normalized[i];
+            if (ch == '\n')
+            {
+                line++;
+                i++;
+                continue;
+            }
+            int skipped = SkipLiteralOrComment(normalized, i, normalized.Length);
+            if (skipped > i)
+            {
+                line += CountNewlines(normalized, i, skipped);
+                i = skipped;
+                continue;
+            }
+            if (IsWordAt(normalized, i, "for"))
+            {
+                int p = i + 3;
+                while (p < normalized.Length && char.IsWhiteSpace(normalized[p])) p++;
+                if (p < normalized.Length && normalized[p] == '(')
+                {
+                    int depth = 0;
+                    int k = p;
+                    while (k < normalized.Length)
+                    {
+                        int insideSkip = SkipLiteralOrComment(normalized, k, normalized.Length);
+                        if (insideSkip > k)
+                        {
+                            line += CountNewlines(normalized, k, insideSkip);
+                            k = insideSkip;
+                            continue;
+                        }
+                        char inner = normalized[k];
+                        if (inner == '(')
+                        {
+                            depth++;
+                        }
+                        else if (inner == ')')
+                        {
+                            depth--;
+                            if (depth == 0)
+                            {
+                                k++;
+                                break;
+                            }
+                        }
+                        else if (inner == '\n')
+                        {
+                            line++;
+                        }
+                        k++;
+                    }
+                    i = k;
+                    continue;
+                }
+            }
+            if (ch == ';' && line < semicolons.Length) semicolons[line]++;
+            i++;
+        }
+        for (int idx = 0; idx < semicolons.Length; idx++)
+        {
+            if (semicolons[idx] < 2 || propertyLineRe.IsMatch(lines[idx])) continue;
+            e.Add($"{rel}:{idx + 1}: 同一行写了多条语句；把分号分隔的声明、赋值与调用拆成独立行（一行一条语句，for 头与属性访问器除外）；不要用压缩排版凑行数指标");
+        }
+    }
+});
+
 // --------------------------------------------------------------------------- inputs
 
 static IEnumerable<(string Rel, string Text)> ListedTextFiles(string root, string? gitRef, string extension, string[] prefixes)
@@ -1489,6 +1573,23 @@ static int LineNumberAt(string text, int index)
         if (text[i] == '\n')
             line++;
     return line;
+}
+
+static int CountNewlines(string text, int from, int to)
+{
+    int count = 0;
+    for (int i = from; i < to && i < text.Length; i++)
+        if (text[i] == '\n')
+            count++;
+    return count;
+}
+
+static bool IsWordAt(string text, int index, string word)
+{
+    if (index + word.Length > text.Length || string.CompareOrdinal(text, index, word, 0, word.Length) != 0) return false;
+    bool beforeOk = index == 0 || !IsCodeIdentChar(text[index - 1]);
+    int after = index + word.Length;
+    return beforeOk && (after >= text.Length || !IsCodeIdentChar(text[after]));
 }
 
 static string FindRepoRoot(string start)

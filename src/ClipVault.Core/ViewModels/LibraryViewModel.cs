@@ -320,7 +320,11 @@ public sealed class LibraryViewModel : ObservableObject
         var e = _selectedEntry;
         if (e == null)
         {
-            EditCode = ""; EditTitle = ""; EditActors = ""; EditDirectors = ""; EditCategories = "";
+            EditCode = "";
+            EditTitle = "";
+            EditActors = "";
+            EditDirectors = "";
+            EditCategories = "";
             RaiseDetailReadProps();
             return;
         }

@@ -169,8 +169,15 @@ public sealed partial class MainWindow
                         extCleanupKilled = true;
                         await WaitUntilAsync(() =>
                         {
-                            try { ext.Refresh(); return ext.HasExited; }
-                            catch { return true; }
+                            try
+                            {
+                                ext.Refresh();
+                                return ext.HasExited;
+                            }
+                            catch
+                            {
+                                return true;
+                            }
                         }, 4000);
                     }
                 }
@@ -180,8 +187,15 @@ public sealed partial class MainWindow
                 }
             }
             bool extExited = false;
-            try { ext?.Refresh(); extExited = ext == null || ext.HasExited; }
-            catch { extExited = true; }
+            try
+            {
+                ext?.Refresh();
+                extExited = ext == null || ext.HasExited;
+            }
+            catch
+            {
+                extExited = true;
+            }
             bool externalOk = string.IsNullOrEmpty(vm.DetailMessage) && ext != null && extPid > 0
                 && extName.Length > 0 && (extAlive || extExited) && extExited
                 && vm.StatusText.Contains("已用系统默认播放器打开");
