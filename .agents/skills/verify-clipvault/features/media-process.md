@@ -1,6 +1,6 @@
 # Verify the media process module
 
-ClipVault runs every FFmpeg / FFprobe call through one module (`src/ClipVault.Core/Media/MediaProcess.cs`). Its external seam is `IMediaProcess.RunAsync(exePath, args, expectedDurationSeconds, onProgress, ct)`; the production adapter (`SystemMediaProcess`) spawns real tools and parses `-progress pipe:1` output, while a fake adapter in unit tests scripts stdout, progress, exit codes, and output files. `MediaTempFile.Beside(target)` owns unique `.part-<guid>` temp naming, atomic `Commit()` and `Dispose()` cleanup; `MediaFiles` owns usable-size checks and deletion.
+ClipVault runs every FFmpeg / FFprobe call through one module (`src/ClipVault.Core/Media/MediaProcess.cs`). Its external seam is `IMediaProcess.RunAsync(exePath, args, expectedDurationSeconds, onProgress, ct)`; the production adapter (`SystemMediaProcess`) spawns real tools and parses `-progress pipe:1` output, while a fake adapter in the fast integration tests scripts stdout, progress, exit codes, and output files. `MediaTempFile.Beside(target)` owns unique `.part-<guid>` temp naming, atomic `Commit()` and `Dispose()` cleanup; `MediaFiles` owns usable-size checks and deletion.
 
 ## Sub-features
 
@@ -43,4 +43,4 @@ Preconditions: build the target (`dotnet build src/ClipVault.Win/ClipVault.Win.c
 - `ProxyService`/`ThumbnailService` pre-check that the exe path exists before calling the injected runner; tests pass the real resolved path and let the fake intercept.
 - Error wording changed from `ffmpeg 退出码 X：…` to `ffmpeg 失败（退出码 X）：…` with a uniform 400-character stderr tail; thumbnail errors are wrapped with `缩略图条生成失败：`.
 - `-progress pipe:1 -nostats` is still supplied by callers in their argument lists; the module parses stdout lines (`out_time_us`/`out_time_ms`/`speed`) and reports fractions up to 0.999; callers report final 1 after commit.
-- MediaProbe/ClipProbe ffprobe JSON parsing is unified through `ProbeSnapshot` / `FfprobeProbe` (`src/ClipVault.Core/Media/ProbeSnapshot.cs`); the media selftest includes one unified-parse check that reads a single ffprobe JSON into both `MediaInfo` and `ClipTechInfo`. Do not describe the two callers as still duplicating parse logic.
+- MediaProbe/ClipProbe ffprobe JSON parsing is unified through `ProbeSnapshot` / `FfprobeProbe` (`src/ClipVault.Core/Media/ProbeSnapshot.cs`); `--selftest-media` only runs the three real-adapter checks, while the shared parse is exercised by `tests/ClipVault.Tests/Integration/Media/MediaProbeTests.cs` in the fast suite. Do not describe the two callers as still duplicating parse logic or claim a unified-parse check in `--selftest-media`.

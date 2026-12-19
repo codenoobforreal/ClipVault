@@ -32,7 +32,7 @@ Preconditions: build target or packaged `dist/ClipVault`, test clips exist, no o
   dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m5-dist --scenario m5 --root .artifacts/verify-clipvault/roots/m5-dist
   ```
   Expect `selftest: PASS`; report `Metrics.ffmpeg_path`/`ffprobe_path` under `dist/ClipVault/runtime/ffmpeg/`.
-- **Copied portable package:** copy `dist/ClipVault` to a fresh directory, then run its `ClipVault.exe --selftest-m5 <abs video> --selftest-report <json>` with `CLIPVAULT_ROOT=<isolated root>`. Expect `selftest: PASS` with tool paths inside the copy and an empty `data/` in the copy.
+- **Copied portable package:** copy `dist/ClipVault` to a fresh directory, then run its `ClipVault.exe --selftest-m5 <abs video> --selftest-report <abs artifact json>` with `CLIPVAULT_ROOT=<isolated root>`. Expect `selftest: PASS` with tool paths inside the copy and the copy's `data/` not written by the run (empty when copied from a freshly packed dist; prior `data/` from a used dist is carried over unchanged).
 - **Package checks:** `doctor --target dist` (exit 0) and verify `dist/ClipVault/runtime/VERSIONS.txt` plus required files `ClipVault.exe`, `e_sqlite3.dll`, `runtime/ffmpeg/{ffmpeg,ffprobe}.exe`, `runtime/libmpv/win-x64/libmpv-2.dll`.
 - **Regressions:** rerun the M0–M5 scenarios on dev and dist; each expects `selftest: PASS`.
 
