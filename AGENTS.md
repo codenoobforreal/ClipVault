@@ -13,6 +13,7 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 ## 协作约定
 
 - 进度报告：先给证据（gate/selftest 的 PASS/FAIL、检查数或 `.artifacts` 路径），再列已完成、未完成、下一步。
+- 证据复用：跑 gate、自测或验证脚本前，先看是否已有同输入的 PASS（gate 记录在 `.artifacts/gate/stamps/`，selftest 在 `.artifacts/verify-clipvault/<name>/stamp.json`）。gate 各步骤与 selftest 会按输入指纹自动复用并打印 `REUSE`，输入未变时不要手工重跑；改动相关代码、配置、运行时或测试片后指纹自动失效，FAIL 从不复用。确需强制重跑用 `--fresh`（gate：`dotnet run scripts/gate.cs -- --fast --fresh`；selftest 追加 `--fresh`）。
 - 等待长任务：gate / pack / selftest 等有界命令前台运行并给足超时（≤10 分钟）；后台启动后等待完成通知或进程自动结束，不用 shell `sleep N; tail` 轮询。
 - 质量关口与发布在本地完成；远端只作存档，连不上不阻塞。
 - 合并前 gate 全绿；本地直接合并进 `main`，无 PR/审批/远端 required check。

@@ -5,6 +5,12 @@
 //   dotnet run scripts/gate.cs -- --fast   规则检查 + 严格构建 + 格式校验 + 单元测试（快速：Unit + Integration，零外部依赖/零跳过）
 //   dotnet run scripts/gate.cs -- --full   再叠加裁剪分析 + 真实媒体集成（EndToEnd：ffmpeg/libmpv/testdata）+ 端到端冒烟（default/eof/proxy-failure）+ 审计 + 锁文件 + 性能阈值
 //                                          （本地提交/打包前跑；真实媒体集成、冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）
+//   --fresh                                忽略已有 PASS 记录，强制全部步骤重跑（默认按步骤输入指纹复用，见下）
+//
+// 证据复用：每个可复用步骤把「输入指纹 + PASS 结论」记到 .artifacts/gate/stamps/<步骤>.json；
+// 再次运行时只要该步骤声明的输入（源码/工程配置/运行时/测试片/场景参数 + dotnet 版本）内容未变且
+// 产物仍在，就直接沿用上次 PASS 并打印 [REUSE ...]，不重复编译/测试/启动窗口。任何输入变化都会让
+// 指纹失效自动重跑；FAIL 结论从不复用；--full 的 PASS 可被同输入的 --fast 复用，反之不行。
 //
 // 严格档来源：src/ClipVault.Win/ClipVault.Win.csproj 的 AnalysisMode=Recommended +
 // TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
@@ -12,8 +18,10 @@
 // 本脚本只做编排与汇总，不改仓库源码；并行批次的子进程输出按步骤缓冲后按序打印，任一步失败仍使 gate 非零退出。
 
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
@@ -49,20 +57,25 @@ const string SmokeFixHint = "先运行 dotnet run scripts/make-testdata.cs 生�
 string[] smokeScenarios = ["default", "eof", "proxy-failure"];
 
 string tier = "fast";
+bool fresh = false;
 foreach (var arg in args)
 {
     switch (arg)
     {
         case "-h" or "--help":
-            Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--full]（默认 --fast）");
-            Console.WriteLine("  --fast  规则检查 + 严格构建 + 格式校验 + 单元测试（快速：Unit + Integration，零外部依赖/零跳过）");
-            Console.WriteLine("  --full  再叠加裁剪分析、真实媒体集成（EndToEnd：ffmpeg/libmpv/testdata 流程验证）、端到端冒烟（default/eof/proxy-failure，真实窗口 + libmpv/FFmpeg）、依赖漏洞审计、锁文件与性能阈值（真实媒体集成、冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）");
+            Console.WriteLine("用法: dotnet run scripts/gate.cs -- [--fast|--full] [--fresh]（默认 --fast）");
+            Console.WriteLine("  --fast   规则检查 + 严格构建 + 格式校验 + 单元测试（快速：Unit + Integration，零外部依赖/零跳过）");
+            Console.WriteLine("  --full   再叠加裁剪分析、真实媒体集成（EndToEnd：ffmpeg/libmpv/testdata 流程验证）、端到端冒烟（default/eof/proxy-failure，真实窗口 + libmpv/FFmpeg）、依赖漏洞审计、锁文件与性能阈值（真实媒体集成、冒烟与性能阈值需要桌面会话、runtime 工具与 testdata 测试片）");
+            Console.WriteLine("  --fresh  忽略已有 PASS 记录强制重跑（默认输入指纹未变的步骤复用 .artifacts/gate/stamps/ 里的 PASS 并标注 REUSE）");
             return 0;
         case "--fast":
             tier = "fast";
             break;
         case "--full":
             tier = "full";
+            break;
+        case "--fresh":
+            fresh = true;
             break;
         default:
             Console.Error.WriteLine($"[gate] 错误：未知参数 {arg}（--help 查看用法）");
@@ -83,87 +96,90 @@ File.WriteAllText(gateWorkspace,
     "</Solution>\n",
     new UTF8Encoding(false));
 
-Task<(bool Ok, string Detail, string[] Lines)>[]? formatTasks = null;
+Task<(bool Ok, string Detail, string[] Lines)>?[] formatTasks = new Task<(bool, string, string[])>?[3];
 Task<string>? auditTask = null;
 string? auditOutput = null;
 
-var steps = new List<(string Name, Func<(bool Ok, string Detail)> Run)>
+string tfmWin = ReadCsprojProperty(winProj, "TargetFramework");
+string ridWin = ReadCsprojProperty(winProj, "RuntimeIdentifier", "win-x64");
+string tfmTests = ReadCsprojProperty(testProj, "TargetFramework");
+string winExeRel = Path.Combine("src", "ClipVault.Win", "bin", "Debug", tfmWin, ridWin, "ClipVault.exe");
+string testsDllRel = Path.Combine("tests", "ClipVault.Tests", "bin", "Debug", tfmTests, "ClipVault.Tests.dll");
+
+// 步骤输入集合：只声明真正影响该步结论的文件/目录，步内输入变化才让该步的 PASS 记录失效。
+// 拿不准归属的新输入就加进对应步骤（宁可多失效，不可漏失效）；未列入的文档改动不会触发构建/测试重跑。
+string[] rootConfigFiles = ["global.json", "ClipVault.slnx", ".editorconfig", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
+string[] codeDirs = ["src", "tests"];
+string[] winDirs = ["src"];
+string[] runtimeDirs = ["runtime/ffmpeg"];
+string[] runtimeFiles = ["runtime/libmpv/win-x64/libmpv-2.dll", SmokeVideo];
+string[] runtimeInputFiles = [.. rootConfigFiles, .. runtimeFiles];
+string controlHelperRel = ".agents/skills/verify-clipvault/scripts/control_clipvault.cs";
+// 规则步还依赖 git 状态（历史提交主题、主工作树洁净、hooks 配置、HEAD），这些不是普通文件，单独计入指纹。
+string rulesGitState = string.Join("\n", [
+    "head=" + GitOutput(root, "rev-parse", "HEAD"),
+    "branch=" + GitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"),
+    "hooks=" + GitOutput(root, "config", "core.hooksPath"),
+    "subjects=" + GitOutput(root, "log", "-20", "--pretty=%s"),
+    "status=" + GitOutput(root, "status", "--porcelain=v1", "--untracked-files=normal"),
+]);
+
+var steps = new List<Step>
 {
-    ("规则", () => RunStep("dotnet", root, ["run", Path.Combine(root, "scripts", "check-repeated-mistakes.cs")])),
-    ("构建", () =>
-    {
-        var buildResult = RunStep("dotnet", root, ["build", gateWorkspace, "-c", "Debug", "-v", "minimal"]);
-        if (tier == "full") StartAudit();
-        return buildResult;
-    }),
+    new("rules", "规则", true,
+        ["src", "tests", "scripts", ".agents", ".githooks", "docs/releases"],
+        ["README.md", "AGENTS.md", "GLOSSARY.md", "GLOSSARY-MAP.md", "THIRD-PARTY-NOTICES.md", ".editorconfig", "global.json"],
+        ["rules-git:" + rulesGitState], [],
+        () => RunStep("dotnet", root, ["run", Path.Combine(root, "scripts", "check-repeated-mistakes.cs")])),
+    new("build", "构建", true, codeDirs, rootConfigFiles, [], [winExeRel, testsDllRel],
+        () =>
+        {
+            var buildResult = RunStep("dotnet", root, ["build", gateWorkspace, "-c", "Debug", "-v", "minimal"]);
+            if (tier == "full") StartAudit();
+            return buildResult;
+        }),
     // 格式放进 fast 档：格式问题在改动当场暴露，比拖到提交时便宜。
-    // 三个工程互不写文件，并行跑；步骤行仍按工程分别汇报，任一违规仍使对应步骤失败。
-    ("格式（WinUI 壳）", () => FormatStep(0)),
-    ("格式（核心层）", () => FormatStep(1)),
-    ("格式（单元测试）", () => FormatStep(2)),
+    // 三个工程互不写文件，各自声明输入；复用时未改动工程不再跑 dotnet format。
+    new("format-win", "格式（WinUI 壳）", true, ["src/ClipVault.Win"], [".editorconfig"], [], [], () => FormatStep(0)),
+    new("format-core", "格式（核心层）", true, ["src/ClipVault.Core"], [".editorconfig"], [], [], () => FormatStep(1)),
+    new("format-tests", "格式（单元测试）", true, ["tests/ClipVault.Tests"], [".editorconfig"], [], [], () => FormatStep(2)),
     // 快速套件默认只含 Unit + Integration（TestCategory!=EndToEnd，runsettings：ClipVault.Tests.runsettings）：
     // 纯逻辑 + 本地 SQLite/文件/假 adapter，不接触 runtime 与 testdata，要求零跳过；耗时阈值见 MaxFastTestStepSeconds。
-    ("单元测试（快速：Unit + Integration，零跳过）", FastTestStep),
+    new("tests-fast", "单元测试（快速：Unit + Integration，零跳过）", true, codeDirs, rootConfigFiles, [], [testsDllRel], FastTestStep),
 };
 if (tier == "full")
 {
     // WinUI 壳用 PublishAot=true 发布；构建期开裁剪分析，让 IL2xxx 在 gate 阶段就以错误暴露，
     // 而不是等到 pack 才发现（AOT/裁剪对反射路径最敏感）。
-    // EnableTrimAnalyzer 的隐式 ILLink.Tasks 会被 restore 写进锁定文件；本次构建使用独立锁文件副本，
-    // 保证真实裁剪分析运行且不改写仓库里已入库的 packages.lock.json。
-    steps.Add(("裁剪分析", () =>
-    {
-        string trimCoreLockFile = Path.Combine(root, ".artifacts", "gate", "ClipVault.Core.trim.lock.json");
-        if (File.Exists(coreLockFile))
-        {
-            File.Copy(coreLockFile, trimCoreLockFile, overwrite: true);
-        }
-        if (File.Exists(winLockFile))
-        {
-            File.Copy(winLockFile, trimLockFile, overwrite: true);
-        }
-        // 核心层与应用工程各自用独立锁文件副本还原（RestoreRecursive=false 避免互相覆盖），
-        // 再用 --no-restore 统一构建做裁剪分析；否则第二个工程的还原会把第一个工程的锁文件覆盖掉。
-        var coreRestore = RunStep("dotnet", root,
-            ["restore", coreProj, "-p:RestoreRecursive=false", "-p:EnableTrimAnalyzer=true",
-             $"-p:NuGetLockFilePath={trimCoreLockFile}", "-v", "minimal"]);
-        if (!coreRestore.Ok)
-        {
-            return coreRestore;
-        }
-        var appRestore = RunStep("dotnet", root,
-            ["restore", winProj, "-p:RestoreRecursive=false", "-p:EnableTrimAnalyzer=true",
-             $"-p:NuGetLockFilePath={trimLockFile}", "-v", "minimal"]);
-        if (!appRestore.Ok)
-        {
-            return appRestore;
-        }
-        return RunStep("dotnet", root,
-            ["build", winProj, "-c", "Debug", "--no-restore", "-p:EnableTrimAnalyzer=true",
-             $"-p:NuGetLockFilePath={trimLockFile}", "-v", "minimal"]);
-    }));
+    steps.Add(new("trim", "裁剪分析", true, codeDirs, rootConfigFiles, [], [winExeRel], TrimAnalyzeStep));
     // 真实媒体工具流程验证：需要 runtime/ffmpeg、runtime/libmpv 与 testdata 测试片；缺资源直接失败并提示修复命令（不跳过）。
     // 与快速套件分步运行，避免它们的真实进程耗时掩盖纯逻辑回归的耗时信号。
-    steps.Add(("真实媒体集成（EndToEnd，零跳过）", EndToEndTestStep));
+    steps.Add(new("tests-e2e", "真实媒体集成（EndToEnd，零跳过）", true,
+        [.. codeDirs, .. runtimeDirs], runtimeInputFiles, [], [testsDllRel], EndToEndTestStep));
     // 端到端冒烟只收高风险 + 低成本场景：default 守播放/快捷键/代理切换，eof 守片尾状态竞争，proxy-failure 守失败回退；
     // library/m2/m3/m4/m5 的窗口壳流程依赖外部进程且耗时较长，逻辑已由 dotnet test 覆盖，留到发布前全量验证。
     // 冒烟按串行独占运行，且开始前确认后台审计已落地，避免 CPU/网络负载污染真实播放与性能断言。
     foreach (var scenario in smokeScenarios)
     {
         string label = "gate-smoke-" + scenario;
-        steps.Add(($"端到端冒烟（{scenario}）", () =>
-        {
-            if (scenario == smokeScenarios[0]) EnsureAuditSettled();
-            return RunStep("dotnet", root,
-                ["run", controlHelper, "--", "selftest", "--video", SmokeVideo,
-                 "--name", label, "--scenario", scenario, "--target", "dev",
-                 "--root", ".artifacts/verify-clipvault/roots/" + label],
-                SmokeFixHint);
-        }));
+        string scenarioName = scenario;
+        steps.Add(new("smoke-" + scenarioName, $"端到端冒烟（{scenarioName}）", true,
+            winDirs, [.. runtimeInputFiles, controlHelperRel], [],
+            [Path.Combine(".artifacts", "verify-clipvault", label, "report.json")],
+            () =>
+            {
+                if (scenarioName == smokeScenarios[0]) EnsureAuditSettled();
+                return RunStep("dotnet", root,
+                    ["run", controlHelper, "--", "selftest", "--video", SmokeVideo,
+                     "--name", label, "--scenario", scenarioName, "--target", "dev",
+                     "--root", ".artifacts/verify-clipvault/roots/" + label],
+                    SmokeFixHint);
+            }));
     }
-    steps.Add(("依赖审计", AuditDependencies));
-    steps.Add(("锁文件", LockFileStep));
-    steps.Add(("性能阈值", PerfThresholdStep));
+    steps.Add(new("audit", "依赖审计", false, [], [], [], [], AuditDependencies));
+    steps.Add(new("lockfiles", "锁文件", false, [], [], [], [], LockFileStep));
+    steps.Add(new("perf", "性能阈值", true,
+        winDirs, [.. runtimeInputFiles, controlHelperRel], [], [winExeRel], PerfThresholdStep));
 }
 
 Console.WriteLine($"[gate] {root}");
@@ -182,25 +198,61 @@ string? statusBefore = ReadGitStatus(root);
 var watch = Stopwatch.StartNew();
 bool allOk = true;
 int index = 0;
-foreach (var (name, run) in steps)
+int reusedSteps = 0;
+int ranSteps = 0;
+var fileHashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+string unreadableSalt = Guid.NewGuid().ToString("N");
+string? dotnetVersion = null;
+foreach (var step in steps)
 {
     index++;
     Console.WriteLine();
-    Console.WriteLine($"[gate] ({index}/{steps.Count}) {name}");
+    Console.WriteLine($"[gate] ({index}/{steps.Count}) {step.Name}");
     var stepWatch = Stopwatch.StartNew();
-    bool ok;
-    string detail;
-    try
+    bool ok = true;
+    string detail = "";
+    string? reusedAt = null;
+    string? fingerprint = null;
+    if (step.Reusable)
     {
-        (ok, detail) = run();
+        fingerprint = ComputeFingerprint(step);
+        bool outputsReady = step.Outputs.All(o => File.Exists(Path.Combine(root, o)));
+        if (!fresh && outputsReady && TryReadStamp(step, fingerprint) is { } stamp)
+        {
+            (ok, detail) = (true, stamp.Detail);
+            reusedAt = stamp.FinishedAt;
+            reusedSteps++;
+        }
     }
-    catch (Exception ex)
+    if (reusedAt is null)
     {
-        (ok, detail) = (false, ex.Message);
+        ranSteps++;
+        try
+        {
+            (ok, detail) = step.Run();
+        }
+        catch (Exception ex)
+        {
+            (ok, detail) = (false, ex.Message);
+        }
+        if (fingerprint is not null)
+        {
+            if (ok)
+            {
+                SaveStamp(step, fingerprint, detail);
+            }
+            else
+            {
+                DeleteStamp(step);
+            }
+        }
     }
     stepWatch.Stop();
     allOk &= ok;
-    Console.WriteLine($"[gate] ({index}/{steps.Count}) {name}: {(ok ? "PASS" : "FAIL")} ({stepWatch.Elapsed.TotalSeconds:0.0}s)"
+    string reuseNote = reusedAt is not null
+        ? $" [REUSE 沿用 {reusedAt} 的 PASS，记录 {Path.GetRelativePath(root, StampPath(step.Key))}]"
+        : "";
+    Console.WriteLine($"[gate] ({index}/{steps.Count}) {step.Name}: {(ok ? "PASS" : "FAIL")}{reuseNote} ({stepWatch.Elapsed.TotalSeconds:0.0}s)"
                       + (detail.Length > 0 ? $" — {detail}" : ""));
 }
 watch.Stop();
@@ -219,12 +271,171 @@ if (statusBefore is not null)
 }
 
 Console.WriteLine();
-Console.WriteLine($"[gate] {(allOk ? "PASS" : "FAIL")} wall={watch.Elapsed.TotalSeconds:0.0}s");
+Console.WriteLine($"[gate] {(allOk ? "PASS" : "FAIL")} wall={watch.Elapsed.TotalSeconds:0.0}s（复用 {reusedSteps} 步，重跑 {ranSteps} 步）");
 if (!allOk)
 {
     Console.WriteLine("[gate] 修正上面的 FAIL 步骤后重跑；规则失败时按错误信息里的文件/行号与改法处理。");
 }
 return allOk ? 0 : 1;
+
+// --------------------------------------------------------------------------- stamps
+
+string GetDotnetVersion() => dotnetVersion ??= RunCapture("dotnet", root, ["--version"]).Trim();
+
+string StampPath(string key) => Path.Combine(root, ".artifacts", "gate", "stamps", key + ".json");
+
+string FileContentHash(string fullPath)
+{
+    var info = new FileInfo(fullPath);
+    string cacheKey = fullPath + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+    if (fileHashCache.TryGetValue(cacheKey, out string? cached))
+    {
+        return cached;
+    }
+    string hash;
+    try
+    {
+        using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        hash = Convert.ToHexString(SHA256.HashData(stream));
+    }
+    catch (Exception)
+    {
+        // 读不到的文件给本次运行专属盐值：下次指纹必然不同，不会基于不确定输入复用。
+        hash = "unreadable-" + unreadableSalt;
+    }
+    fileHashCache[cacheKey] = hash;
+    return hash;
+}
+
+string ComputeFingerprint(Step step)
+{
+    static bool IsBuildOutput(string rel)
+    {
+        foreach (var segment in rel.Split('/', '\\'))
+        {
+            if (segment is "bin" or "obj" or ".artifacts" or ".git")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    var entries = new SortedDictionary<string, string>(StringComparer.Ordinal);
+    foreach (var dir in step.Dirs)
+    {
+        string fullDir = Path.Combine(root, dir);
+        if (!Directory.Exists(fullDir))
+        {
+            entries["missing-dir:" + dir.Replace('\\', '/')] = "1";
+            continue;
+        }
+        foreach (var file in Directory.EnumerateFiles(fullDir, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+            if (IsBuildOutput(rel))
+            {
+                continue;
+            }
+            entries[rel] = FileContentHash(file);
+        }
+    }
+    foreach (var file in step.Files)
+    {
+        string rel = file.Replace('\\', '/');
+        string full = Path.Combine(root, file);
+        entries[rel] = File.Exists(full) ? FileContentHash(full) : "missing";
+    }
+    var manifest = new StringBuilder();
+    manifest.Append("step=").Append(step.Key).Append('\n');
+    manifest.Append("dotnet=").Append(GetDotnetVersion()).Append('\n');
+    foreach (var token in step.ExtraTokens)
+    {
+        manifest.Append("extra=").Append(token.Replace("\r", "")).Append('\n');
+    }
+    foreach (var (rel, hash) in entries)
+    {
+        manifest.Append(rel).Append('\0').Append(hash).Append('\n');
+    }
+    return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToString())));
+}
+
+StampInfo? TryReadStamp(Step step, string fingerprint)
+{
+    string path = StampPath(step.Key);
+    if (!File.Exists(path))
+    {
+        return null;
+    }
+    try
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var el = doc.RootElement;
+        if (el.TryGetProperty("passed", out var passed) && passed.ValueKind == JsonValueKind.True &&
+            el.TryGetProperty("fingerprint", out var fp) && fp.GetString() == fingerprint &&
+            el.TryGetProperty("finishedAt", out var at) && at.GetString() is { Length: > 0 } finishedAt)
+        {
+            return new StampInfo(finishedAt, el.TryGetProperty("detail", out var detail) ? detail.GetString() ?? "" : "");
+        }
+    }
+    catch (Exception)
+    {
+        // 记录损坏按无记录处理，重跑并覆盖
+    }
+    return null;
+}
+
+void SaveStamp(Step step, string fingerprint, string detail)
+{
+    string path = StampPath(step.Key);
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    var payload = new JsonObject
+    {
+        ["step"] = step.Key,
+        ["fingerprint"] = fingerprint,
+        ["passed"] = true,
+        ["tier"] = tier,
+        ["finishedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+        ["detail"] = detail,
+    };
+    File.WriteAllText(path, payload.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+}
+
+void DeleteStamp(Step step)
+{
+    try
+    {
+        string path = StampPath(step.Key);
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+    }
+    catch (IOException)
+    {
+        // 删除旧记录失败不影响本次结论
+    }
+}
+
+static string ReadCsprojProperty(string csprojPath, string name, string? fallback = null)
+{
+    try
+    {
+        string? value = XDocument.Load(csprojPath).Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+        if (!string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+    }
+    catch (Exception)
+    {
+        // 读取失败走 fallback / 抛错
+    }
+    return fallback ?? throw new InvalidOperationException($"无法从 {csprojPath} 读取 <{name}>");
+}
+
+static string GitOutput(string workdir, params string[] gitArgs) => RunCapture("git", workdir, gitArgs).Trim();
 
 // --------------------------------------------------------------------------- steps
 
@@ -295,6 +506,10 @@ return allOk ? 0 : 1;
 {
     // 真正的门禁在构建期（NuGetAuditMode=all + TreatWarningsAsErrors），这里只把清单打给人看；
     // 输出语言随系统变化，所以不解析文本、不据此判失败，失败仍由构建步骤兜底。
+    if (auditTask is null)
+    {
+        return (true, "构建步骤已复用上次 PASS，依赖清点沿用原构建期 NuGetAudit 结论");
+    }
     string output = EnsureAuditSettled();
     string[] lines = output.Replace("\r\n", "\n").Split('\n')
         .Where(l => l.Trim().Length > 0)
@@ -323,21 +538,56 @@ string EnsureAuditSettled()
 
 (bool Ok, string Detail) FormatStep(int index)
 {
-    formatTasks ??=
-    [
-        Task.Run(() => RunCaptured("dotnet", root,
+    // 每个工程独立起任务：复用的工程不再启动 dotnet format，未复用的照常校验。
+    formatTasks[index] ??= Task.Run(() => index switch
+    {
+        0 => RunCaptured("dotnet", root,
             ["format", winProj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
-            "运行 dotnet format src/ClipVault.Win/ClipVault.Win.csproj whitespace 修复后重跑")),
-        Task.Run(() => RunCaptured("dotnet", root,
+            "运行 dotnet format src/ClipVault.Win/ClipVault.Win.csproj whitespace 修复后重跑"),
+        1 => RunCaptured("dotnet", root,
             ["format", coreProj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
-            "运行 dotnet format src/ClipVault.Core/ClipVault.Core.csproj whitespace 修复后重跑")),
-        Task.Run(() => RunCaptured("dotnet", root,
+            "运行 dotnet format src/ClipVault.Core/ClipVault.Core.csproj whitespace 修复后重跑"),
+        _ => RunCaptured("dotnet", root,
             ["format", testProj, "--verify-no-changes", "--no-restore", "--verbosity", "minimal"],
-            "运行 dotnet format tests/ClipVault.Tests/ClipVault.Tests.csproj whitespace 修复后重跑")),
-    ];
-    var res = formatTasks[index].GetAwaiter().GetResult();
+            "运行 dotnet format tests/ClipVault.Tests/ClipVault.Tests.csproj whitespace 修复后重跑"),
+    });
+    var res = formatTasks[index]!.GetAwaiter().GetResult();
     PrintCaptured(res.Lines);
     return (res.Ok, res.Detail);
+}
+
+(bool Ok, string Detail) TrimAnalyzeStep()
+{
+    // EnableTrimAnalyzer 的隐式 ILLink.Tasks 会被 restore 写进锁定文件；本次构建使用独立锁文件副本，
+    // 保证真实裁剪分析运行且不改写仓库里已入库的 packages.lock.json。
+    string trimCoreLockFile = Path.Combine(root, ".artifacts", "gate", "ClipVault.Core.trim.lock.json");
+    if (File.Exists(coreLockFile))
+    {
+        File.Copy(coreLockFile, trimCoreLockFile, overwrite: true);
+    }
+    if (File.Exists(winLockFile))
+    {
+        File.Copy(winLockFile, trimLockFile, overwrite: true);
+    }
+    // 核心层与应用工程各自用独立锁文件副本还原（RestoreRecursive=false 避免互相覆盖），
+    // 再用 --no-restore 统一构建做裁剪分析；否则第二个工程的还原会把第一个工程的锁文件覆盖掉。
+    var coreRestore = RunStep("dotnet", root,
+        ["restore", coreProj, "-p:RestoreRecursive=false", "-p:EnableTrimAnalyzer=true",
+         $"-p:NuGetLockFilePath={trimCoreLockFile}", "-v", "minimal"]);
+    if (!coreRestore.Ok)
+    {
+        return coreRestore;
+    }
+    var appRestore = RunStep("dotnet", root,
+        ["restore", winProj, "-p:RestoreRecursive=false", "-p:EnableTrimAnalyzer=true",
+         $"-p:NuGetLockFilePath={trimLockFile}", "-v", "minimal"]);
+    if (!appRestore.Ok)
+    {
+        return appRestore;
+    }
+    return RunStep("dotnet", root,
+        ["build", winProj, "-c", "Debug", "--no-restore", "-p:EnableTrimAnalyzer=true",
+         $"-p:NuGetLockFilePath={trimLockFile}", "-v", "minimal"]);
 }
 
 (bool Ok, string Detail) FastTestStep()
@@ -618,3 +868,17 @@ static string FindRepoRoot(string start)
     }
     throw new InvalidOperationException("不在 ClipVault 仓库内（向上找不到 AGENTS.md 与 src/ClipVault.Win/ClipVault.Win.csproj）");
 }
+
+// --------------------------------------------------------------------------- types
+
+sealed record Step(
+    string Key,
+    string Name,
+    bool Reusable,
+    string[] Dirs,
+    string[] Files,
+    string[] ExtraTokens,
+    string[] Outputs,
+    Func<(bool Ok, string Detail)> Run);
+
+readonly record struct StampInfo(string FinishedAt, string Detail);

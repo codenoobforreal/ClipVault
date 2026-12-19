@@ -30,6 +30,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -375,7 +376,8 @@ static int CmdDoctor(string[] argv)
 
 static int CmdSelftest(string[] argv)
 {
-    var opts = TargetOptions("selftest", argv, "--video", "--name", "--proxy-height", "--benchmark-count", "--scenario");
+    var opts = TargetOptionsWithFlags("selftest", argv,
+        ["--video", "--name", "--proxy-height", "--benchmark-count", "--scenario"], ["--fresh"]);
     if (!opts.TryGetValue("--video", out var videoArg) || videoArg is null)
     {
         throw new CliExit("FAIL: selftest needs --video <clip>", 2);
@@ -388,6 +390,7 @@ static int CmdSelftest(string[] argv)
     RequireChoice(proxyHeight.ToString(), ["480", "720", "1080"], "--proxy-height");
     string scenario = Opt(opts, "--scenario", "default");
     RequireChoice(scenario, ["default", "proxy-failure", "library", "m2", "m3", "m4", "m5", "media", "eof"], "--scenario");
+    bool fresh = Flag(opts, "--fresh");
 
     var target = new Target(Opt(opts, "--target", "dev"), NullIfEmpty(Opt(opts, "--root", "")));
     RequireExclusive(null);
@@ -396,10 +399,7 @@ static int CmdSelftest(string[] argv)
     string outdir = Path.Combine(Artifacts, SafeName(nameArg));
     Directory.CreateDirectory(outdir);
     string report = Path.Combine(outdir, "report.json");
-    if (File.Exists(report))
-    {
-        File.Delete(report);
-    }
+    string stampPath = Path.Combine(outdir, "stamp.json");
 
     long logOffset = LogSize(target);
     var selftestArgs = new List<string>();
@@ -444,6 +444,26 @@ static int CmdSelftest(string[] argv)
     }
     File.WriteAllText(Path.Combine(outdir, "command.txt"),
         target.Exe + " " + string.Join(' ', selftestArgs) + "\n", new UTF8Encoding(false));
+
+    // 证据复用：exe / 测试片 / 工具与运行时 DLL / config / 场景参数都未变时沿用上次 PASS，
+    // 不重复启动窗口。任何输入变化都会让指纹失效重跑；FAIL 不落记录；--fresh 强制重跑。
+    string fingerprint = SelftestFingerprint(target, video, scenario, selftestArgs);
+    if (!fresh && TryReuseSelftestReport(report, stampPath, fingerprint, scenario, out string reusedAt, out var reusedChecks, out int reusedBad))
+    {
+        foreach (var check in reusedChecks)
+        {
+            bool ok = check?["Passed"]?.GetValue<bool>() == true;
+            Console.WriteLine($"  [{(ok ? "PASS" : "FAIL")}] {check?["Name"]?.GetValue<string>()} | {check?["Detail"]?.GetValue<string>()}");
+        }
+        Console.WriteLine(
+            $"selftest: PASS checks={reusedChecks.Count - reusedBad}/{reusedChecks.Count} exit=0 wall=0.0s " +
+            $"[REUSE 沿用 {reusedAt} 的 PASS] evidence={Rel(outdir)}/ (report.json, stdout.txt, stderr.txt, clipvault-log.txt, exitcode.txt)");
+        return 0;
+    }
+    if (File.Exists(report))
+    {
+        File.Delete(report);
+    }
 
     Console.WriteLine($"running selftest: {Rel(video)} -> {Rel(outdir)}"
         + (scenario != "default" || proxyHeight != 720 ? $" [scenario={scenario}, proxy={proxyHeight}p]" : "")
@@ -507,10 +527,118 @@ static int CmdSelftest(string[] argv)
             Console.WriteLine("  | " + line.TrimEnd());
         }
     }
+    if (passed)
+    {
+        SaveSelftestStamp(stampPath, fingerprint, scenario, checks.Count);
+    }
+    else if (File.Exists(stampPath))
+    {
+        File.Delete(stampPath);
+    }
     Console.WriteLine(
         $"selftest: {(passed ? "PASS" : "FAIL")} checks={checks.Count - bad}/{checks.Count} " +
         $"exit={rc} wall={stopwatch.Elapsed.TotalSeconds:0.0}s evidence={Rel(outdir)}/ (report.json, stdout.txt, stderr.txt, clipvault-log.txt, exitcode.txt)");
     return passed ? 0 : 1;
+}
+
+static string SelftestFingerprint(Target target, string video, string scenario, List<string> selftestArgs)
+{
+    var parts = new List<string>
+    {
+        "scenario=" + scenario,
+        "args=" + string.Join(' ', selftestArgs),
+        "exe=" + FileHash(target.Exe),
+        "video=" + FileHash(video),
+        "config=" + (File.Exists(target.ConfigPath) ? FileHash(target.ConfigPath) : "missing"),
+    };
+    foreach (string? tool in new[] { target.LocateLibmpv(), target.Ffmpeg, target.Ffprobe })
+    {
+        parts.Add("tool=" + (tool is null ? "missing" : Path.GetFullPath(tool) + ":" + FileHash(tool)));
+    }
+    string ffmpegDir = Path.Combine(target.BundleRoot, "runtime", "ffmpeg");
+    if (Directory.Exists(ffmpegDir))
+    {
+        foreach (var dll in Directory.EnumerateFiles(ffmpegDir, "*.dll").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        {
+            parts.Add("runtime=" + Path.GetFileName(dll) + ":" + FileHash(dll));
+        }
+    }
+    return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', parts))));
+}
+
+static string FileHash(string path)
+{
+    try
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+    catch (Exception)
+    {
+        // 读不到的工具/文件给一次性盐值：本次指纹无法与旧记录匹配，不会基于不确定输入复用。
+        return "unreadable-" + Guid.NewGuid().ToString("N");
+    }
+}
+
+static bool TryReuseSelftestReport(string reportPath, string stampPath, string fingerprint, string scenario,
+    out string completedAt, out List<JsonNode?> checks, out int bad)
+{
+    completedAt = "";
+    checks = [];
+    bad = 0;
+    if (!File.Exists(stampPath) || !File.Exists(reportPath))
+    {
+        return false;
+    }
+    try
+    {
+        var stamp = JsonNode.Parse(File.ReadAllText(stampPath));
+        if (stamp?["passed"]?.GetValue<bool>() != true ||
+            stamp?["fingerprint"]?.GetValue<string>() != fingerprint)
+        {
+            return false;
+        }
+        completedAt = stamp?["completedAt"]?.GetValue<string>() ?? "";
+        if (completedAt.Length == 0)
+        {
+            return false;
+        }
+        var data = JsonNode.Parse(File.ReadAllText(reportPath));
+        if (data?["Passed"]?.GetValue<bool>() != true || data["Checks"]?.AsArray() is not { } reported)
+        {
+            return false;
+        }
+        checks.AddRange(reported);
+        if (ExpectedChecks.TryGetValue(scenario, out int expected) && checks.Count != expected)
+        {
+            return false;
+        }
+        foreach (var check in checks)
+        {
+            if (check?["Passed"]?.GetValue<bool>() != true)
+            {
+                bad++;
+            }
+        }
+        return bad == 0;
+    }
+    catch (Exception)
+    {
+        return false;
+    }
+}
+
+static void SaveSelftestStamp(string stampPath, string fingerprint, string scenario, int checks)
+{
+    var stamp = new JsonObject
+    {
+        ["fingerprint"] = fingerprint,
+        ["passed"] = true,
+        ["completedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+        ["scenario"] = scenario,
+        ["checks"] = checks,
+    };
+    File.WriteAllText(stampPath, stamp.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 }
 
 static int CmdLaunch(string[] argv)
@@ -1606,7 +1734,7 @@ usage: dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -
 
   doctor    [--target dev|dist] [--root <dir>]
   selftest  --video <clip> --name <label> [--scenario default|proxy-failure|library|m2|m3|m4|m5|media|eof]
-            [--proxy-height 480|720|1080] [--benchmark-count N] [--target dev|dist] [--root <dir>]
+            [--proxy-height 480|720|1080] [--benchmark-count N] [--target dev|dist] [--root <dir>] [--fresh]
   launch    [--video <clip>] [--target dev|dist] [--root <dir>]
   screenshot --out <png>
   status
