@@ -10,7 +10,7 @@ public sealed partial class SettingsDialog : Window
 {
     private readonly Func<int> _clearCache;
     private AppConfig? _result;
-    private AppConfig _base = new();
+    private AppConfig _base;
     private int _preservedVolume = AppConfig.DefaultVolumePercent;
     private bool _preservedMuted;
 

@@ -44,6 +44,7 @@
 //  41. Selftest evidence detail must be built from snapshot locals: the detail argument of report.AddCheck(name, passed, detail) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs and src/ClipVault.Core/Verification/*.cs must not read mutable window/VM/timeline/player members or live LibraryWorkspace/LibraryViewModel variables (_vm, _player, _source, _edit, _mediaInfo, _keyframeSession, Timeline, EditPanel, controls, player, vm, lvm, ws...); copy the message/range/index/selection/count into locals at assertion/action time, then build the detail string from those locals (later actions or resets otherwise leave detail printing stale state). [both trees]
 //  42. Markdown docs and release notes must not contain mechanical identifier corruption from a bad find/replace inserting r before n (e.g. dotnet/run/Windows/WinUI/InfoBar/config.json/licenses/Version/runtime/agent/EndToEnd corrupted that way; v0.4.0 and v0.5.0 shipped corrupted strings); fix the spelling to the real command/type/path. [both trees]
 //  43. C# files keep one statement per line: no semicolon-packed multiple statements or one-line multi-statement blocks to game line-count metrics; split declarations, assignments and calls into separate lines (allowed: `for (...)` headers, auto/expression property accessors, a single-statement `if (...) call();` one-liner). [both trees]
+//  44. SettingsDialog builds its result from a cloned base config, never `new AppConfig`: constructing from scratch silently drops fields not shown in the form (Volume/Muted, Export* defaults, future additions); start from current.Clone() (and imported.Clone() after import) and only overwrite the form's fields. [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
@@ -72,7 +73,7 @@ const string VideoFormatsFile = CoreSrc + "/Media/VideoFormats.cs";
 const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 const int CommitCount = 20;
-const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, doc-identifier-corruption, and single-statement-lines rules intact";
+const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, doc-identifier-corruption, settings-dialog-config-clone, and single-statement-lines rules intact";
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 string? gitRef = null, commitMsgPath = null;
@@ -179,6 +180,7 @@ try
         CheckSelftestEvidenceSnapshot(root, gitRef),
         CheckMarkdownIdentifierCorruption(root, gitRef),
         CheckSingleStatementLines(root, gitRef),
+        CheckSettingsDialogConfigSource(root, gitRef),
     })
     {
         errors.AddRange(list);
@@ -2133,3 +2135,21 @@ static int AppendMaskedString(
     }
     return after;
 }
+
+// --------------------------------------------------------------------------- rule 44
+
+static List<string> CheckSettingsDialogConfigSource(string root, string? gitRef) => Collect(e =>
+{
+    const string rel = WinSrc + "/Views/SettingsDialog.xaml.cs";
+    string? text = ReadTrackedOrNull(root, gitRef, rel);
+    if (string.IsNullOrEmpty(text)) return;
+    var newConfigRe = new Regex(@"\bnew\s+AppConfig\b");
+    foreach (var (lineno, line) in Numbered(text))
+    {
+        string code = CodeOnly(line);
+        int comment = code.IndexOf("//", StringComparison.Ordinal);
+        if (comment >= 0) code = code[..comment];
+        if (newConfigRe.IsMatch(code))
+            e.Add($"{rel}:{lineno}: 设置对话框不能用 new AppConfig 从零构造结果，会静默丢失表单未展示的字段（Volume/Muted、Export* 默认值及后续新增字段）；对话框保存 _base = current.Clone()（导入后 imported.Clone()），提交时用 _base.Clone() 只覆盖表单字段");
+    }
+});
