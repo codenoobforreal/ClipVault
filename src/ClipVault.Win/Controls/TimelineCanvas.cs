@@ -28,11 +28,9 @@ namespace ClipVault.Win.Controls;
 /// </summary>
 public sealed partial class TimelineCanvas : UserControl
 {
-    private const double PadX = 12;
     private const int PreviewIntervalMs = 70;
     private const double ZoomStepFactor = 1.5;
     private const double WheelZoomFactor = 1.25;
-    private const double MinKeyframeTickSpacingPx = 3.0;
 
     private readonly CanvasControl _canvas;
     private readonly TimelineViewport _viewport = new();
@@ -219,9 +217,6 @@ public sealed partial class TimelineCanvas : UserControl
 
     /// <summary>渐进生成过程中已显示的帧数（0..10）；完整条加载后清零。</summary>
     public int PartialStripFramesReady => _stripFramesReady;
-
-    /// <summary>时间轴是否已进入缩略图条外观（完整条或渐进生成的任一帧已就绪）。</summary>
-    private bool HasStripVisual => _strip != null || (_stripFrames != null && _stripFramesReady > 0);
 
     public string StripPath { get; private set; } = "";
 
@@ -411,18 +406,31 @@ public sealed partial class TimelineCanvas : UserControl
         return Color.FromArgb(0, 0, 0, 0);
     }
 
-    private double UsableWidth => Math.Max(1, ActualWidth - PadX * 2);
-
-    private double SecondsToX(double s)
+    /// <summary>把控件当前状态收成时间轴布局输入；绘制与命中都经同一 Core module 计算。</summary>
+    private TimelineLayoutResult ComputeLayout()
     {
-        return PadX + _viewport.TimeToFraction(s) * UsableWidth;
+        bool hasFullStrip = _strip != null;
+        bool hasPartialFrames = !hasFullStrip && _stripFrames != null && _stripFramesReady > 0;
+        return TimelineLayout.Compute(new TimelineLayoutInput
+        {
+            Width = ActualWidth,
+            Height = ActualHeight,
+            View = TimelineViewSnapshot.From(_viewport),
+            Strip = new TimelineStripSnapshot(
+                hasFullStrip,
+                hasPartialFrames,
+                _stripStart,
+                _stripEnd,
+                _stripPartialStart,
+                _stripPartialEnd),
+            Segments = _segments,
+            Keyframes = _keyframes,
+            ShowKeyframes = _showKeyframes,
+            DraftStart = _draftStart,
+        });
     }
 
-    private double XToSeconds(double x)
-    {
-        if (_duration <= 0) return 0;
-        return _viewport.FractionToTime((x - PadX) / UsableWidth);
-    }
+    private double XToSeconds(double x) => ComputeLayout().XToSeconds(x);
 
     private void Invalidate()
     {
@@ -434,50 +442,41 @@ public sealed partial class TimelineCanvas : UserControl
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
     {
+        _ = sender;
         var ds = args.DrawingSession;
-        float w = (float)sender.ActualWidth;
-        float h = (float)sender.ActualHeight;
         ds.Clear(Color.FromArgb(0, 0, 0, 0));
-        if (w <= PadX * 2 || h <= 0) return;
+        var layout = ComputeLayout();
+        if (layout.IsEmpty) return;
 
         var strip = _strip;
         var partialFrames = strip == null ? _stripFrames : null;
-        // 放大后整片条与视口不再对应：不拉伸旧缩略图，等区间条就绪再显示
-        const double StripRangeTolerance = 0.08;
-        bool stripRangeMatches = !_viewport.IsZoomed
-            || (Math.Abs(_stripStart - _viewport.ViewStart) <= StripRangeTolerance
-                && Math.Abs(_stripEnd - _viewport.ViewEnd) <= StripRangeTolerance);
-        bool hasFullStrip = strip != null && h >= 44 && stripRangeMatches;
-        bool hasPartialStrip = partialFrames != null && _stripFramesReady > 0 && h >= 44 && stripRangeMatches;
-        bool hasStrip = hasFullStrip || hasPartialStrip;
-        float stripX = (float)PadX;
-        float stripY = 2f;
-        float stripW = w - (float)PadX * 2;
-        float stripH = hasStrip ? Math.Min(44f, h - 24f) : 0f;
-        var stripRect = new Rect(stripX, stripY, stripW, stripH);
-        float cy = hasStrip ? h - 11f : h * 0.5f + 2f;
-        const float trackH = 6f;
-        float trackX = (float)PadX;
-        float trackW = w - (float)PadX * 2;
-        double d = _duration;
+        float trackH = (float)layout.TrackHeight;
+        float trackX = (float)layout.TrackX;
+        float trackW = (float)layout.TrackWidth;
+        float cy = (float)layout.TrackY;
 
-        if (d <= 0)
+        if (!layout.HasDuration)
         {
             float radius = trackH / 2;
             ds.FillRoundedRectangle(trackX, cy - trackH / 2, trackW, trackH, radius, radius, _trackColor);
             return;
         }
 
-        if (hasStrip)
+        if (layout.ShowStrip)
         {
             // 缩略图条背景 + 图像（按时间映射到视口，只绘制落在缩略图条区域内的部分）
+            float stripX = (float)layout.StripX;
+            float stripY = (float)layout.StripY;
+            float stripW = (float)layout.StripWidth;
+            float stripH = (float)layout.StripHeight;
+            var stripRect = new Rect(stripX, stripY, stripW, stripH);
             ds.FillRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _stripBackColor);
-            if (hasFullStrip && strip != null)
+            if (layout.ShowFullStrip && strip != null)
             {
                 double iw = strip.Size.Width;
                 double ih = strip.Size.Height;
-                double fullX = SecondsToX(_stripStart);
-                double fullW = SecondsToX(_stripEnd) - fullX;
+                double fullX = layout.SecondsToX(layout.StripStart);
+                double fullW = layout.SecondsToX(layout.StripEnd) - fullX;
                 if (fullW > 1 && fullX < stripX + stripW && fullX + fullW > stripX)
                 {
                     double destH = Math.Max(stripH, ih * (fullW / Math.Max(1, iw)));
@@ -490,25 +489,20 @@ public sealed partial class TimelineCanvas : UserControl
                     }
                 }
             }
-            else if (partialFrames != null)
+            else if (layout.ShowPartialStrip && partialFrames != null)
             {
-                DrawPartialStrip(ds, partialFrames, stripRect, stripY, stripH);
+                DrawPartialStrip(ds, layout, partialFrames);
             }
             ds.DrawRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _trackColor, 1f);
 
             // 片段区间叠加到缩略图条（重叠错层 + 选中高亮/手柄 + 序号标签）
-            var segs = _segments;
-            if (segs != null && segs.Count > 0)
-            {
-                DrawSegments(ds, segs, stripX, stripY, stripW, stripH);
-            }
+            DrawSegments(ds, layout);
+            DrawDraftMarker(ds, layout);
 
-            DrawDraftMarker(ds, stripX, stripY, stripW, stripH);
-
-            // 关键帧刻度（仅剪辑台，叠在缩略图条底部）：只画可视范围并按像素间距抽稀
+            // 关键帧刻度（仅剪辑台，叠在缩略图条底部）：布局只保留可视范围并按像素间距抽稀
             if (_showKeyframes)
             {
-                DrawKeyframeTicks(ds, stripY + stripH - 6f, stripY + stripH, stripX + stripW, _stripKeyframeColor, 1f);
+                DrawKeyframeTicks(ds, layout, stripY + stripH - 6f, stripY + stripH, _stripKeyframeColor, 1f);
             }
         }
 
@@ -516,33 +510,30 @@ public sealed partial class TimelineCanvas : UserControl
         ds.FillRoundedRectangle(trackX, cy - trackH / 2, trackW, trackH, trackRadius, trackRadius,
             _hover || _dragging ? _hoverTrackColor : _trackColor);
 
-        var segsNoStrip = _segments;
-        if (!hasStrip && segsNoStrip != null && segsNoStrip.Count > 0)
+        if (!layout.ShowStrip)
         {
-            DrawSegments(ds, segsNoStrip, stripX, cy - 9f, stripW, 18f);
-        }
-        if (!hasStrip)
-        {
-            DrawDraftMarker(ds, stripX, cy - 10f, stripW, 20f);
+            DrawSegments(ds, layout);
+            DrawDraftMarker(ds, layout);
             if (_showKeyframes)
             {
-                DrawKeyframeTicks(ds, cy - 11f, cy + 9f, stripX + stripW, _keyframeColor, 1.2f);
+                DrawKeyframeTicks(ds, layout, cy - 11f, cy + 9f, _keyframeColor, 1.2f);
             }
         }
 
         // 播放头：在视口外时不画旋钮/贯穿线，避免暗示边缘位置；进度填充只画到播放头（视口内）
-        double sec = _dragging ? _dragSeconds : Math.Clamp(_position, 0, d);
+        double sec = _dragging ? _dragSeconds : Math.Clamp(_position, 0, _duration);
         if (sec >= _viewport.ViewStart - 1e-6 && sec <= _viewport.ViewEnd + 1e-6)
         {
-            float px = (float)SecondsToX(sec);
+            float px = (float)layout.SecondsToX(sec);
             float fillW = px - trackX;
             if (fillW > 0.5f)
             {
                 ds.FillRoundedRectangle(trackX, cy - trackH / 2, fillW, trackH, trackRadius, trackRadius, _progressColor);
             }
-            if (hasStrip)
+            if (layout.ShowStrip)
             {
-                ds.DrawLine(px, stripY, px, stripY + stripH, _playheadColor, 1.2f);
+                float stripY = (float)layout.StripY;
+                ds.DrawLine(px, stripY, px, stripY + (float)layout.StripHeight, _playheadColor, 1.2f);
             }
             ds.FillCircle(px, cy, 9f, _knobRingColor);
             ds.FillCircle(px, cy, 6f, _knobColor);
@@ -550,12 +541,19 @@ public sealed partial class TimelineCanvas : UserControl
     }
 
     /// <summary>绘制渐进到达的缩略图帧：每帧绘制在自己均匀时间槽内，未就绪的槽位保留背景色。</summary>
-    private void DrawPartialStrip(CanvasDrawingSession ds, CanvasBitmap?[] frames, Rect stripRect, float stripY, float stripH)
+    private static void DrawPartialStrip(CanvasDrawingSession ds, TimelineLayoutResult layout, CanvasBitmap?[] frames)
     {
-        double span = _stripPartialEnd - _stripPartialStart;
+        double partialStart = layout.PartialStripStart;
+        double partialEnd = layout.PartialStripEnd;
+        double span = partialEnd - partialStart;
         if (span <= 0 || frames.Length == 0) return;
-        double fullX = SecondsToX(_stripPartialStart);
-        double fullW = SecondsToX(_stripPartialEnd) - fullX;
+        double fullX = layout.SecondsToX(partialStart);
+        double fullW = layout.SecondsToX(partialEnd) - fullX;
+        float stripX = (float)layout.StripX;
+        float stripY = (float)layout.StripY;
+        float stripW = (float)layout.StripWidth;
+        float stripH = (float)layout.StripHeight;
+        var stripRect = new Rect(stripX, stripY, stripW, stripH);
         if (fullW <= 1 || fullX >= stripRect.X + stripRect.Width || fullX + fullW <= stripRect.X) return;
         using (ds.CreateLayer(1f, stripRect))
         {
@@ -563,10 +561,10 @@ public sealed partial class TimelineCanvas : UserControl
             {
                 var bmp = frames[i];
                 if (bmp == null) continue;
-                double slotStart = _stripPartialStart + span * i / frames.Length;
-                double slotEnd = _stripPartialStart + span * (i + 1) / frames.Length;
-                double x = SecondsToX(slotStart);
-                double w = SecondsToX(slotEnd) - x;
+                double slotStart = partialStart + span * i / frames.Length;
+                double slotEnd = partialStart + span * (i + 1) / frames.Length;
+                double x = layout.SecondsToX(slotStart);
+                double w = layout.SecondsToX(slotEnd) - x;
                 if (w <= 0.5) continue;
                 double iw = Math.Max(1, bmp.Size.Width);
                 double ih = bmp.Size.Height;
@@ -577,118 +575,47 @@ public sealed partial class TimelineCanvas : UserControl
         }
     }
 
-    private void DrawKeyframeTicks(CanvasDrawingSession ds, float top, float bottom, float limitRight, Color color, float strokeWidth)
+    private static void DrawKeyframeTicks(CanvasDrawingSession ds, TimelineLayoutResult layout, float top, float bottom, Color color, float strokeWidth)
     {
-        var kfs = _keyframes;
-        if (kfs.Count == 0) return;
-        double vStart = _viewport.ViewStart - 0.01;
-        double vEnd = _viewport.ViewEnd + 0.01;
-        int i = LowerBound(kfs, vStart);
-        float lastX = float.NegativeInfinity;
-        for (; i < kfs.Count; i++)
+        foreach (float x in layout.KeyframeTicks)
         {
-            double kf = kfs[i];
-            if (kf > vEnd) break;
-            if (kf < 0 || kf > _duration) continue;
-            float x = (float)Math.Round(SecondsToX(kf)) + 0.5f;
-            if (x < PadX - 1 || x > limitRight + 1) continue;
-            if (x - lastX < MinKeyframeTickSpacingPx) continue;
-            lastX = x;
             ds.DrawLine(x, top, x, bottom, color, strokeWidth);
         }
     }
 
-    private static int LowerBound(IReadOnlyList<double> sorted, double value)
+    private void DrawSegments(CanvasDrawingSession ds, TimelineLayoutResult layout)
     {
-        int lo = 0, hi = sorted.Count;
-        while (lo < hi)
-        {
-            int mid = lo + ((hi - lo) >> 1);
-            if (sorted[mid] < value) lo = mid + 1;
-            else hi = mid;
-        }
-        return lo;
-    }
-
-    /// <summary>贪心分配 0/1 两条轨道：有重叠时上下错层半格；无重叠时单轨铺满。</summary>
-    private static int[] AssignLanes(IReadOnlyList<SegmentRange> segs, out bool overlap)
-    {
-        int n = segs.Count;
-        var lanes = new int[n];
-        double lane0End = double.NegativeInfinity;
-        double lane1End = double.NegativeInfinity;
-        overlap = false;
-        for (int i = 0; i < n; i++)
-        {
-            double s = segs[i].Start;
-            double e = segs[i].End;
-            int lane;
-            if (s >= lane0End - 1e-6)
-            {
-                lane = 0;
-                lane0End = Math.Max(lane0End, e);
-            }
-            else if (s >= lane1End - 1e-6)
-            {
-                lane = 1;
-                lane1End = Math.Max(lane1End, e);
-                overlap = true;
-            }
-            else
-            {
-                lane = lane0End <= lane1End ? 0 : 1;
-                if (lane == 0) lane0End = Math.Max(lane0End, e);
-                else lane1End = Math.Max(lane1End, e);
-                overlap = true;
-            }
-            lanes[i] = lane;
-        }
-        return lanes;
-    }
-
-    private void DrawSegments(CanvasDrawingSession ds, IReadOnlyList<SegmentRange> segs, float areaX, float areaY, float areaW, float areaH)
-    {
-        if (segs.Count == 0) return;
-        var lanes = AssignLanes(segs, out bool overlap);
-        float laneH = overlap ? Math.Max(4f, (areaH - 2f) / 2f) : areaH;
-        float radius = Math.Min(_cornerRadius, laneH / 2f);
         CanvasTextFormat? labelFormat = null;
         try
         {
-            for (int i = 0; i < segs.Count; i++)
+            foreach (TimelineSegmentBox box in layout.Segments)
             {
-                var seg = segs[i];
-                if (seg.End <= seg.Start) continue;
-                double rawX1 = SecondsToX(seg.Start);
-                double rawX2 = SecondsToX(seg.End);
-                double x1 = Math.Max(areaX, rawX1);
-                double x2 = Math.Min(areaX + areaW, rawX2);
-                if (x2 - x1 < 0.5) continue;
-                float laneY = areaY + lanes[i] * (laneH + 2f);
-                float fx = (float)x1;
-                float fw = (float)(x2 - x1);
-                ds.FillRoundedRectangle(fx, laneY, fw, laneH, radius, radius,
-                    seg.IsSelected ? _segmentSelectedFillColor : _segmentFillColor);
-                ds.DrawRoundedRectangle(fx, laneY, fw, laneH, radius, radius,
-                    _segmentOutlineColor, seg.IsSelected ? 2.2f : 1.2f);
+                if (!box.Visible) continue;
+                float fx = (float)box.BoxX;
+                float fy = (float)box.BoxY;
+                float fw = (float)box.BoxWidth;
+                float fh = (float)box.BoxHeight;
+                float radius = Math.Min(_cornerRadius, fh / 2f);
+                ds.FillRoundedRectangle(fx, fy, fw, fh, radius, radius,
+                    box.IsSelected ? _segmentSelectedFillColor : _segmentFillColor);
+                ds.DrawRoundedRectangle(fx, fy, fw, fh, radius, radius,
+                    _segmentOutlineColor, box.IsSelected ? 2.2f : 1.2f);
 
-                if (seg.IsSelected)
+                if (box.IsSelected)
                 {
                     // 选中片段两端手柄（仅在端点落在视口内时画，贴边收敛）
-                    if (rawX1 >= areaX - 1.5 && rawX1 <= areaX + areaW)
+                    if (box.StartHandleX is double startX)
                     {
-                        float hx = (float)Math.Clamp(rawX1 - 1.5, areaX, areaX + areaW - 3);
-                        ds.FillRoundedRectangle(hx, laneY, 3f, laneH, 1.5f, 1.5f, _knobRingColor);
+                        ds.FillRoundedRectangle((float)startX, fy, 3f, fh, 1.5f, 1.5f, _knobRingColor);
                     }
-                    if (rawX2 >= areaX - 1.5 && rawX2 <= areaX + areaW + 1.5)
+                    if (box.EndHandleX is double endX)
                     {
-                        float hx = (float)Math.Clamp(rawX2 - 1.5, areaX, areaX + areaW - 3);
-                        ds.FillRoundedRectangle(hx, laneY, 3f, laneH, 1.5f, 1.5f, _knobRingColor);
+                        ds.FillRoundedRectangle((float)endX, fy, 3f, fh, 1.5f, 1.5f, _knobRingColor);
                     }
                 }
 
                 // 序号标签：片段完整起点在视口内且可见宽度足够时绘制
-                if (laneH >= 12f && rawX2 - rawX1 >= 20 && rawX1 >= areaX - 0.5 && rawX1 <= areaX + areaW - 18)
+                if (box.ShowLabel)
                 {
                     labelFormat ??= new CanvasTextFormat
                     {
@@ -696,8 +623,8 @@ public sealed partial class TimelineCanvas : UserControl
                         FontFamily = "Segoe UI",
                         VerticalAlignment = CanvasVerticalAlignment.Top,
                     };
-                    ds.DrawText(seg.Index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        (float)rawX1 + 5f, laneY + 2f, _labelColor, labelFormat);
+                    ds.DrawText(box.LabelIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        (float)box.LabelX, (float)box.LabelY, _labelColor, labelFormat);
                 }
             }
         }
@@ -707,10 +634,12 @@ public sealed partial class TimelineCanvas : UserControl
         }
     }
 
-    private void DrawDraftMarker(CanvasDrawingSession ds, float areaX, float areaY, float areaW, float areaH)
+    private void DrawDraftMarker(CanvasDrawingSession ds, TimelineLayoutResult layout)
     {
-        if (double.IsNaN(_draftStart) || _draftStart < _viewport.ViewStart - 1e-6 || _draftStart > _viewport.ViewEnd + 1e-6) return;
-        float x = (float)Math.Clamp(SecondsToX(_draftStart), areaX, areaX + areaW);
+        if (layout.DraftMarkerX is not double draftX) return;
+        float x = (float)draftX;
+        float areaY = (float)layout.DraftAreaY;
+        float areaH = (float)layout.DraftAreaHeight;
         using var dash = new CanvasStrokeStyle { DashStyle = CanvasDashStyle.Dash };
         ds.DrawLine(new Vector2(x, areaY), new Vector2(x, areaY + areaH), _draftColor, 2f, dash);
         ds.FillRoundedRectangle(x - 1f, areaY, 3f, areaH, 1.5f, 1.5f, _draftColor);
@@ -762,29 +691,10 @@ public sealed partial class TimelineCanvas : UserControl
     private static bool IsKeyDown(VirtualKey key)
         => (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
 
-    /// <summary>命中测试：只判断缩略图条（或普通时间轴轨道）区域内的片段色块，返回 Segments 下标，未命中 -1。</summary>
+    /// <summary>命中测试：与绘制共用布局结果的片段 lane 框，返回 Segments 下标，未命中 -1。</summary>
     private int HitTestSegment(Point p)
     {
-        var segs = _segments;
-        if (segs == null || segs.Count == 0 || _duration <= 0) return -1;
-        double h = ActualHeight;
-        bool hasStrip = HasStripVisual && h >= 44;
-        float stripY = 2f;
-        float stripH = hasStrip ? (float)Math.Min(44.0, h - 24.0) : 0f;
-        float cy = hasStrip ? (float)h - 11f : (float)h * 0.5f + 2f;
-        float top = hasStrip ? stripY : cy - 9f;
-        float bottom = hasStrip ? stripY + stripH : cy + 9f;
-        if (p.Y < top - 2 || p.Y > bottom + 2) return -1;
-        if (p.X < PadX || p.X > ActualWidth - PadX) return -1;
-        for (int i = segs.Count - 1; i >= 0; i--)
-        {
-            var s = segs[i];
-            if (s.End <= s.Start) continue;
-            double x1 = SecondsToX(s.Start);
-            double x2 = SecondsToX(s.End);
-            if (p.X >= x1 && p.X <= x2) return i;
-        }
-        return -1;
+        return ComputeLayout().HitSegment(p.X, p.Y);
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs e)
