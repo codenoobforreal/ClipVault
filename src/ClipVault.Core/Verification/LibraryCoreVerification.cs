@@ -144,12 +144,12 @@ internal sealed class LibraryCoreVerification
                 }
                 using (var cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT COUNT(*) FROM people WHERE role='actor'";
+                    cmd.CommandText = "SELECT COUNT(DISTINCT person_id) FROM entry_people WHERE role='actor'";
                     actorRows = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
                 using (var cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT COUNT(*) FROM people WHERE role='director'";
+                    cmd.CommandText = "SELECT COUNT(DISTINCT person_id) FROM entry_people WHERE role='director'";
                     directorRows = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
                 }
                 using (var cmd = conn.CreateCommand())

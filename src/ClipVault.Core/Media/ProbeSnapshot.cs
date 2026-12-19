@@ -72,6 +72,8 @@ internal sealed class ProbeSnapshot
     public double Duration { get; init; }
     public long Size { get; init; }
     public long BitRate { get; init; }
+    public bool HasSidecarSubtitle { get; set; }
+    public int SubtitleStreamCount { get; init; }
     public List<ProbeVideoStream> Videos { get; } = new();
     public List<ProbeAudioStream> Audios { get; } = new();
     public ProbeVideoStream? FirstVideo => Videos.Count > 0 ? Videos[0] : null;
@@ -82,6 +84,7 @@ internal sealed class ProbeSnapshot
         string formatName = "";
         double formatDuration = 0;
         long size = 0, bitRate = 0;
+        int subtitleCount = 0;
         var videos = new List<ProbeVideoStream>();
         var audios = new List<ProbeAudioStream>();
         using var doc = JsonDocument.Parse(json);
@@ -103,6 +106,9 @@ internal sealed class ProbeSnapshot
                     case "audio":
                         audios.Add(ParseAudio(s));
                         break;
+                    case "subtitle":
+                        subtitleCount++;
+                        break;
                 }
         double duration = formatDuration > 0 ? formatDuration
             : videos.Count > 0 && videos[0].Duration > 0 ? videos[0].Duration
@@ -114,6 +120,8 @@ internal sealed class ProbeSnapshot
             Duration = duration,
             Size = size,
             BitRate = bitRate,
+            SubtitleStreamCount = subtitleCount,
+            HasSidecarSubtitle = HasSidecarSubtitleFile(file),
         };
         snapshot.Videos.AddRange(videos);
         snapshot.Audios.AddRange(audios);
@@ -146,6 +154,29 @@ internal sealed class ProbeSnapshot
         Duration = ProbeValues.GetDouble(s, "duration"),
     };
 
+    private static readonly string[] SubtitleSidecarExtensions = [".srt", ".ass", ".ssa", ".vtt", ".sub"];
+
+    private static bool HasSidecarSubtitleFile(string file)
+    {
+        if (string.IsNullOrWhiteSpace(file)) return false;
+        try
+        {
+            string dir = System.IO.Path.GetDirectoryName(file) ?? "";
+            string stem = System.IO.Path.GetFileNameWithoutExtension(file);
+            if (dir.Length == 0 || stem.Length == 0) return false;
+            foreach (string ext in SubtitleSidecarExtensions)
+            {
+                if (File.Exists(System.IO.Path.Combine(dir, stem + ext))) return true;
+                if (File.Exists(System.IO.Path.Combine(dir, stem + ".zh" + ext))) return true;
+            }
+        }
+        catch
+        {
+            /* 无权限或非法路径时按无字幕处理 */
+        }
+        return false;
+    }
+
     private static bool IsAttachedPic(JsonElement stream) =>
         stream.TryGetProperty("disposition", out var disp) && disp.ValueKind == JsonValueKind.Object
         && disp.TryGetProperty("attached_pic", out var ap) && ap.ValueKind == JsonValueKind.Number && ap.GetInt32() != 0;
@@ -161,6 +192,8 @@ internal sealed class ProbeSnapshot
             BitRate = BitRate,
             VideoStreamCount = Videos.Count,
             AudioStreamCount = Audios.Count,
+            SubtitleStreamCount = SubtitleStreamCount,
+            HasSidecarSubtitle = HasSidecarSubtitle,
         };
         if (FirstVideo is { } v)
         {

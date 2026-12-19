@@ -84,7 +84,8 @@ internal sealed class BackupVerification
                     && zip.Entries.Any(e => e.FullName == "library.json")
                     && !zip.Entries.Any(e => e.FullName.Contains(".mp4", StringComparison.OrdinalIgnoreCase));
                 bool manifestOk = archive.Manifest.Format == "ClipVault.mblib"
-                    && archive.Manifest.SchemaVersion == 1
+                    && archive.Manifest.SchemaVersion == BackupManifest.SupportedSchemaVersion
+                    && archive.Manifest.AssetCount == 0
                     && archive.Manifest.EntryCount == 2
                     && archive.Manifest.PeopleCount == 4
                     && archive.Manifest.CategoryCount == 3

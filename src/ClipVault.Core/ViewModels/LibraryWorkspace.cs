@@ -461,20 +461,59 @@ public sealed class LibraryWorkspace
         }
     }
 
-    private (string Code, string Title, List<string> Actors, List<string> Directors, List<string> Categories) ReadEditMetadata()
-        => (_vm.EditCode, _vm.EditTitle, LibraryStore.ParseNameList(_vm.EditActors),
-            LibraryStore.ParseNameList(_vm.EditDirectors), LibraryStore.ParseNameList(_vm.EditCategories));
+    private bool TryReadEditMetadata(out EntryMetadata meta, out string error)
+    {
+        error = "";
+        int? rating = null;
+        string ratingText = (_vm.EditRating ?? "").Trim();
+        if (ratingText.Length > 0)
+        {
+            if (!int.TryParse(ratingText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed)
+                || parsed < 0 || parsed > 10)
+            {
+                meta = new EntryMetadata();
+                error = "评分必须为 0–10 的整数（留空表示未评分）";
+                return false;
+            }
+            rating = parsed;
+        }
+        meta = new EntryMetadata
+        {
+            Code = _vm.EditCode,
+            Title = _vm.EditTitle,
+            TitleZh = _vm.EditTitleZh,
+            Rating = rating,
+            Series = _vm.EditSeries,
+            Publisher = _vm.EditPublisher,
+            ReleaseDate = _vm.EditReleaseDate,
+            Magnet = _vm.EditMagnet,
+            SubtitleMode = _vm.EditSubtitleMode,
+            Watched = _vm.EditWatched,
+            Favorite = _vm.EditFavorite,
+            Notes = _vm.EditNotes,
+            Actors = LibraryStore.ParseNameList(_vm.EditActors),
+            Directors = LibraryStore.ParseNameList(_vm.EditDirectors),
+            Categories = LibraryStore.ParseNameList(_vm.EditCategories),
+        };
+        return true;
+    }
 
     public bool SaveSelectedMetadata()
     {
         if (_store == null || _vm.SelectedEntry == null) return false;
         var entry = _vm.SelectedEntry;
+        if (!TryReadEditMetadata(out var meta, out string error))
+        {
+            _vm.DetailMessage = error;
+            return false;
+        }
         try
         {
-            var (code, title, actors, directors, categories) = ReadEditMetadata();
-            _store.UpdateMetadata(entry.Id, code, title, actors, directors, categories);
+            _store.UpdateMetadata(entry.Id, meta);
             _vm.DetailMessage = "";
             Reload(entry.Id);
+            var refreshed = _store.GetById(entry.Id);
+            if (refreshed != null) _vm.RefreshDetailFromStore(refreshed);
             _vm.StatusText = $"已保存条目元数据：{_vm.SelectedEntry?.TitleDisplay ?? entry.Title}";
             return true;
         }
@@ -490,12 +529,18 @@ public sealed class LibraryWorkspace
         if (_store == null || _vm.SelectedEntry == null) return false;
         var store = _store;
         var entry = _vm.SelectedEntry;
+        if (!TryReadEditMetadata(out var meta, out string error))
+        {
+            _vm.DetailMessage = error;
+            return false;
+        }
         try
         {
-            var (code, title, actors, directors, categories) = ReadEditMetadata();
-            await Task.Run(() => store.UpdateMetadata(entry.Id, code, title, actors, directors, categories));
+            await Task.Run(() => store.UpdateMetadata(entry.Id, meta));
             _vm.DetailMessage = "";
             await ReloadAsync(entry.Id);
+            var refreshed = await Task.Run(() => store.GetById(entry.Id));
+            if (refreshed != null) _vm.RefreshDetailFromStore(refreshed);
             _vm.StatusText = $"已保存条目元数据：{_vm.SelectedEntry?.TitleDisplay ?? entry.Title}";
             return true;
         }
@@ -504,6 +549,190 @@ public sealed class LibraryWorkspace
             _vm.DetailMessage = ex.Message;
             return false;
         }
+    }
+
+    // ---------------------------------------------------------------- 页面/实体/图片异步操作（UI 线程安全）
+
+    public Task<HomeSummary?> LoadHomeSummaryAsync(int activityLimit = 20, int recentLimit = 8)
+    {
+        var store = _store;
+        return store == null
+            ? Task.FromResult<HomeSummary?>(null)
+            : Task.Run<HomeSummary?>(() => store.GetHomeSummary(activityLimit, recentLimit));
+    }
+
+    public Task<LibraryEntry?> LoadEntryAsync(long id)
+    {
+        var store = _store;
+        return store == null ? Task.FromResult<LibraryEntry?>(null) : Task.Run(() => store.GetById(id));
+    }
+
+    public Task<PersonDetail?> LoadPersonDetailAsync(long id, int worksLimit = 500)
+    {
+        var store = _store;
+        return store == null ? Task.FromResult<PersonDetail?>(null) : Task.Run(() => store.GetPersonDetail(id, worksLimit));
+    }
+
+    public Task<NamedEntityDetail?> LoadNamedEntityDetailAsync(string kind, long id, int worksLimit = 500)
+    {
+        var store = _store;
+        return store == null ? Task.FromResult<NamedEntityDetail?>(null) : Task.Run(() => store.GetNamedEntityDetail(kind, id, worksLimit));
+    }
+
+    public Task<PersonRecord?> LoadPersonAsync(long id)
+    {
+        var store = _store;
+        return store == null ? Task.FromResult<PersonRecord?>(null) : Task.Run(() => store.GetPerson(id));
+    }
+
+    public async Task<bool> UpdatePersonAsync(long id, PersonUpdateInput input)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.UpdatePerson(id, input));
+            _vm.DetailMessage = "";
+            _vm.StatusText = $"已保存人员资料：{input.Name}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            _vm.StatusText = "保存人员资料失败：" + ex.Message;
+            return false;
+        }
+    }
+
+    public async Task<bool> UpdateNamedEntityAsync(string kind, long id, string name, string description)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.UpdateNamedEntity(kind, id, name, description));
+            _vm.DetailMessage = "";
+            _vm.StatusText = $"已保存：{name}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            _vm.StatusText = "保存失败：" + ex.Message;
+            return false;
+        }
+    }
+
+    public async Task<string?> AddEntryImageAsync(long entryId, string path)
+    {
+        var store = _store;
+        if (store == null) return null;
+        try
+        {
+            string asset = await Task.Run(() => store.AddEntryImage(entryId, path));
+            _vm.DetailMessage = "";
+            _vm.StatusText = "已添加条目预览图";
+            return asset;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            _vm.StatusText = "添加预览图失败：" + ex.Message;
+            return null;
+        }
+    }
+
+    public async Task<bool> RemoveEntryImageAsync(long entryId, string asset)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.RemoveEntryImage(entryId, asset));
+            _vm.StatusText = "已移除条目预览图";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            return false;
+        }
+    }
+
+    public async Task<bool> SetPersonAvatarAsync(long personId, string path)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.SetPersonAvatar(personId, path));
+            _vm.DetailMessage = "";
+            _vm.StatusText = "已更新人员头像";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            _vm.StatusText = "设置头像失败：" + ex.Message;
+            return false;
+        }
+    }
+
+    public async Task<bool> AddPersonPhotoAsync(long personId, string path)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.AddPersonPhoto(personId, path));
+            _vm.DetailMessage = "";
+            _vm.StatusText = "已添加人员图片";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            _vm.StatusText = "添加人员图片失败：" + ex.Message;
+            return false;
+        }
+    }
+
+    public async Task<bool> RemovePersonImageAsync(long personId, string asset, bool avatar)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.RemovePersonImage(personId, asset, avatar));
+            _vm.StatusText = avatar ? "已移除人员头像" : "已移除人员图片";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _vm.DetailMessage = ex.Message;
+            return false;
+        }
+    }
+
+    public async Task<bool> RecordWatchAsync(long entryId)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.RecordWatch(entryId));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("record watch failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    public async Task RefreshHomeSafeAsync()
+    {
+        if (_store != null) await ReloadAsync(_vm.SelectedEntry?.Id);
     }
 
     public async Task<bool> ReprobeSelectedAsync()

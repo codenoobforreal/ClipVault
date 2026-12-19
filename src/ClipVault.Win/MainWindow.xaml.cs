@@ -385,6 +385,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private async Task RefreshLibraryAsync()
     {
         await LibraryView.Workspace.RefreshFromStoreAsync();
+        await LibraryView.OnLibraryShownAsync();
         DiagLog.Write($"library ready: entries={LibraryView.Workspace.ViewModel.Entries.Count}; root={AppPaths.Root}");
     }
 
@@ -896,7 +897,11 @@ public sealed partial class MainWindow : Window, IDisposable
     {
         ShowPlayerView();
         if (await EnsureMpvAsync())
+        {
             await OpenFileAsync(entry.FilePath);
+            if (File.Exists(entry.FilePath))
+                await LibraryView.Workspace.RecordWatchAsync(entry.Id);
+        }
         else
             _vm.ReportStatus("播放器尚未就绪，请稍后重试");
     }

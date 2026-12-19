@@ -6,13 +6,34 @@ namespace ClipVault.Library;
 
 public sealed partial class LibraryStore
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
     public const string StatusOnline = "online";
     public const string StatusMissing = "missing";
     /// <summary>尚无原片的占位条目；不会被文件状态刷新误标为丢失。</summary>
     public const string StatusPending = "pending";
     public const string RoleActor = "actor";
     public const string RoleDirector = "director";
+    public const string SubtitleModeAuto = "auto";
+    public const string SubtitleModeYes = "yes";
+    public const string SubtitleModeNo = "no";
+    public const string EntityCategory = "category";
+    public const string EntitySeries = "series";
+    public const string EntityPublisher = "publisher";
+    public const string ActivityIngest = "ingest";
+    public const string ActivityEdit = "edit";
+    public const string ActivityWatch = "watch";
+    public const string ActivityExport = "export";
+    public const string ActivityImport = "import";
+    /// <summary>每个条目最多预览图数；首张为封面。</summary>
+    public const int MaxEntryImages = 50;
+    /// <summary>每个人员最多图片数（头像另计 1 张）。</summary>
+    public const int MaxPersonPhotos = 50;
+    /// <summary>单张图片大小上限（字节）。</summary>
+    public const int MaxAssetBytes = 20 * 1024 * 1024;
+    /// <summary>活动记录保留条数，超出自动删除最旧。</summary>
+    public const int MaxActivities = 10000;
+
+    private static readonly string[] AssetExtensions = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"];
 
     public string DbPath { get; }
 
@@ -37,87 +58,243 @@ public sealed partial class LibraryStore
         using var conn = Open();
         Exec(conn, "PRAGMA journal_mode=WAL;");
         using var tx = conn.BeginTransaction();
-        Exec(conn, """
-            CREATE TABLE IF NOT EXISTS entries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                code TEXT NOT NULL DEFAULT '',
-                title TEXT NOT NULL DEFAULT '',
-                duration REAL NOT NULL DEFAULT 0,
-                width INTEGER NOT NULL DEFAULT 0,
-                height INTEGER NOT NULL DEFAULT 0,
-                fps REAL NOT NULL DEFAULT 0,
-                video_codec TEXT NOT NULL DEFAULT '',
-                video_profile TEXT NOT NULL DEFAULT '',
-                pixel_format TEXT NOT NULL DEFAULT '',
-                audio_codec TEXT NOT NULL DEFAULT '',
-                audio_sample_rate INTEGER NOT NULL DEFAULT 0,
-                audio_channels INTEGER NOT NULL DEFAULT 0,
-                bitrate INTEGER NOT NULL DEFAULT 0,
-                file_size INTEGER NOT NULL DEFAULT 0,
-                container TEXT NOT NULL DEFAULT '',
-                file_path TEXT NOT NULL,
-                fingerprint TEXT NOT NULL DEFAULT '',
-                file_status TEXT NOT NULL DEFAULT 'online',
-                file_mtime_utc TEXT NOT NULL DEFAULT '',
-                original_file_name TEXT NOT NULL DEFAULT '',
-                placeholder_no INTEGER NOT NULL DEFAULT 0,
-                title_is_placeholder INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL);
-            CREATE INDEX IF NOT EXISTS idx_entries_code ON entries(code);
-            CREATE UNIQUE INDEX IF NOT EXISTS ux_entries_code ON entries(code) WHERE code <> '';
-            CREATE INDEX IF NOT EXISTS idx_entries_fingerprint ON entries(fingerprint);
-            CREATE INDEX IF NOT EXISTS idx_entries_file_path ON entries(file_path);
-            CREATE INDEX IF NOT EXISTS idx_entries_duration ON entries(duration);
-            CREATE INDEX IF NOT EXISTS idx_entries_size ON entries(width, height);
-            CREATE INDEX IF NOT EXISTS idx_entries_file_status ON entries(file_status);
-            CREATE TABLE IF NOT EXISTS entry_numbering (name TEXT PRIMARY KEY, next_value INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS people (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                role TEXT NOT NULL CHECK(role IN ('actor','director')),
-                UNIQUE(name, role));
-            CREATE INDEX IF NOT EXISTS idx_people_name ON people(name);
-            CREATE TABLE IF NOT EXISTS categories (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE);
-            CREATE INDEX IF NOT EXISTS idx_categories_name ON categories(name);
-            CREATE TABLE IF NOT EXISTS entry_people (
-                entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
-                person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-                position INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY(entry_id, person_id));
-            CREATE INDEX IF NOT EXISTS idx_entry_people_person ON entry_people(person_id);
-            CREATE TABLE IF NOT EXISTS entry_categories (
-                entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
-                category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-                position INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY(entry_id, category_id));
-            CREATE INDEX IF NOT EXISTS idx_entry_categories_category ON entry_categories(category_id);
-            CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(code, title, people, categories, tokenize='unicode61');
-            """);
-        // 旧库升级：只补列与编号表，不改动已有条目的元数据/指纹。
-        foreach (var (col, def) in new[]
-        {
-            ("original_file_name", "TEXT NOT NULL DEFAULT ''"),
-            ("placeholder_no", "INTEGER NOT NULL DEFAULT 0"),
-            ("title_is_placeholder", "INTEGER NOT NULL DEFAULT 0"),
-        })
-            EnsureColumn(conn, "entries", col, def);
-        Exec(conn,
+        long userVersion = Convert.ToInt64(Scalar(conn, tx, "PRAGMA user_version") ?? 0L, CultureInfo.InvariantCulture);
+        Exec(conn, tx, CreateTablesSql);
+        EnsureEntryColumns(conn, tx);
+        if (userVersion > 0 && userVersion < SchemaVersion)
+            MigrateLegacySchema(conn, tx);
+        Exec(conn, tx, CreateIndexesSql);
+        Exec(conn, tx, CreateFtsSql);
+        if (userVersion > 0 && userVersion < SchemaVersion)
+            RebuildFts(conn, tx);
+        Exec(conn, tx,
             "INSERT OR IGNORE INTO entry_numbering(name, next_value) VALUES('placeholder', 1); " +
             $"UPDATE entries SET file_status='{StatusPending}' WHERE file_path='' AND file_status<>'{StatusPending}'; " +
             $"PRAGMA user_version={SchemaVersion};");
         tx.Commit();
     }
 
-    private static void EnsureColumn(SqliteConnection conn, string table, string column, string definition)
+    private const string CreateTablesSql = """
+        CREATE TABLE IF NOT EXISTS entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            title_zh TEXT NOT NULL DEFAULT '',
+            rating INTEGER,
+            series_id INTEGER,
+            publisher_id INTEGER,
+            release_date TEXT NOT NULL DEFAULT '',
+            magnet TEXT NOT NULL DEFAULT '',
+            subtitle_mode TEXT NOT NULL DEFAULT 'auto',
+            subtitle_auto INTEGER NOT NULL DEFAULT 0,
+            watched INTEGER NOT NULL DEFAULT 0,
+            last_watched_at TEXT NOT NULL DEFAULT '',
+            watch_count INTEGER NOT NULL DEFAULT 0,
+            favorite INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT '',
+            source_entry_id INTEGER,
+            duration REAL NOT NULL DEFAULT 0,
+            width INTEGER NOT NULL DEFAULT 0,
+            height INTEGER NOT NULL DEFAULT 0,
+            fps REAL NOT NULL DEFAULT 0,
+            video_codec TEXT NOT NULL DEFAULT '',
+            video_profile TEXT NOT NULL DEFAULT '',
+            pixel_format TEXT NOT NULL DEFAULT '',
+            audio_codec TEXT NOT NULL DEFAULT '',
+            audio_sample_rate INTEGER NOT NULL DEFAULT 0,
+            audio_channels INTEGER NOT NULL DEFAULT 0,
+            bitrate INTEGER NOT NULL DEFAULT 0,
+            file_size INTEGER NOT NULL DEFAULT 0,
+            container TEXT NOT NULL DEFAULT '',
+            file_path TEXT NOT NULL,
+            fingerprint TEXT NOT NULL DEFAULT '',
+            file_status TEXT NOT NULL DEFAULT 'online',
+            file_mtime_utc TEXT NOT NULL DEFAULT '',
+            original_file_name TEXT NOT NULL DEFAULT '',
+            placeholder_no INTEGER NOT NULL DEFAULT 0,
+            title_is_placeholder INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS entry_numbering (name TEXT PRIMARY KEY, next_value INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS people (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            real_name TEXT NOT NULL DEFAULT '',
+            birthday TEXT NOT NULL DEFAULT '',
+            birthplace TEXT NOT NULL DEFAULT '',
+            bio TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS person_former_names (
+            person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(person_id, name));
+        CREATE TABLE IF NOT EXISTS person_images (
+            person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+            asset TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('avatar','photo')),
+            position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(person_id, asset, kind));
+        CREATE INDEX IF NOT EXISTS idx_person_images_person ON person_images(person_id);
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS series (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS publishers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS entry_people (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+            role TEXT NOT NULL CHECK(role IN ('actor','director')),
+            position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(entry_id, person_id, role));
+        CREATE TABLE IF NOT EXISTS entry_categories (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(entry_id, category_id));
+        CREATE TABLE IF NOT EXISTS entry_images (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            asset TEXT NOT NULL,
+            position INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(entry_id, asset));
+        CREATE TABLE IF NOT EXISTS activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            entry_id INTEGER REFERENCES entries(id) ON DELETE SET NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_activities_created ON activities(id DESC);
+        """;
+
+    private const string CreateIndexesSql = """
+        CREATE INDEX IF NOT EXISTS idx_entries_code ON entries(code);
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_entries_code ON entries(code) WHERE code <> '';
+        CREATE INDEX IF NOT EXISTS idx_entries_fingerprint ON entries(fingerprint);
+        CREATE INDEX IF NOT EXISTS idx_entries_file_path ON entries(file_path);
+        CREATE INDEX IF NOT EXISTS idx_entries_duration ON entries(duration);
+        CREATE INDEX IF NOT EXISTS idx_entries_size ON entries(width, height);
+        CREATE INDEX IF NOT EXISTS idx_entries_file_status ON entries(file_status);
+        CREATE INDEX IF NOT EXISTS idx_entries_series ON entries(series_id);
+        CREATE INDEX IF NOT EXISTS idx_entries_publisher ON entries(publisher_id);
+        CREATE INDEX IF NOT EXISTS idx_entries_rating ON entries(rating);
+        CREATE INDEX IF NOT EXISTS idx_people_name ON people(name);
+        CREATE INDEX IF NOT EXISTS idx_categories_name ON categories(name);
+        CREATE INDEX IF NOT EXISTS idx_series_name ON series(name);
+        CREATE INDEX IF NOT EXISTS idx_publishers_name ON publishers(name);
+        CREATE INDEX IF NOT EXISTS idx_entry_people_person ON entry_people(person_id);
+        CREATE INDEX IF NOT EXISTS idx_entry_categories_category ON entry_categories(category_id);
+        CREATE INDEX IF NOT EXISTS idx_entry_images_entry ON entry_images(entry_id);
+        """;
+
+    private const string CreateFtsSql = """
+        CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+            code, title, title_zh, people, categories, series, publisher, notes, tokenize='unicode61');
+        """;
+
+    private static readonly (string Column, string Definition)[] EntrySchemaColumns =
+    [
+        ("title_zh", "TEXT NOT NULL DEFAULT ''"),
+        ("rating", "INTEGER"),
+        ("series_id", "INTEGER"),
+        ("publisher_id", "INTEGER"),
+        ("release_date", "TEXT NOT NULL DEFAULT ''"),
+        ("magnet", "TEXT NOT NULL DEFAULT ''"),
+        ("subtitle_mode", "TEXT NOT NULL DEFAULT 'auto'"),
+        ("subtitle_auto", "INTEGER NOT NULL DEFAULT 0"),
+        ("watched", "INTEGER NOT NULL DEFAULT 0"),
+        ("last_watched_at", "TEXT NOT NULL DEFAULT ''"),
+        ("watch_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("favorite", "INTEGER NOT NULL DEFAULT 0"),
+        ("notes", "TEXT NOT NULL DEFAULT ''"),
+        ("source_entry_id", "INTEGER"),
+        ("original_file_name", "TEXT NOT NULL DEFAULT ''"),
+        ("placeholder_no", "INTEGER NOT NULL DEFAULT 0"),
+        ("title_is_placeholder", "INTEGER NOT NULL DEFAULT 0"),
+    ];
+
+    private static void EnsureEntryColumns(SqliteConnection conn, SqliteTransaction tx)
     {
-        using var check = Cmd(conn, null, $"PRAGMA table_info({table})");
+        foreach (var (col, def) in EntrySchemaColumns)
+            EnsureColumn(conn, tx, "entries", col, def);
+        EnsureColumn(conn, tx, "categories", "description", "TEXT NOT NULL DEFAULT ''");
+    }
+
+    private static void EnsureColumn(SqliteConnection conn, SqliteTransaction? tx, string table, string column, string definition)
+    {
+        using var check = Cmd(conn, tx, $"PRAGMA table_info({table})");
         using var reader = check.ExecuteReader();
         while (reader.Read())
             if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase)) return;
-        Exec(conn, $"ALTER TABLE {table} ADD COLUMN {column} {definition}");
+        ExecTx(conn, tx, $"ALTER TABLE {table} ADD COLUMN {column} {definition}");
+    }
+
+    private static bool HasColumn(SqliteConnection conn, SqliteTransaction tx, string table, string column)
+    {
+        using var check = Cmd(conn, tx, $"PRAGMA table_info({table})");
+        using var reader = check.ExecuteReader();
+        while (reader.Read())
+            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// <summary>旧库（schema v1/v2）升级：人员表合并演员/导演角色为统一人员并重建角色关联，重建扩展 FTS。</summary>
+    private static void MigrateLegacySchema(SqliteConnection conn, SqliteTransaction tx)
+    {
+        if (HasColumn(conn, tx, "people", "role"))
+        {
+            ExecTx(conn, tx, """
+                DROP TABLE IF EXISTS people_new;
+                DROP TABLE IF EXISTS entry_people_new;
+                CREATE TABLE people_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    real_name TEXT NOT NULL DEFAULT '',
+                    birthday TEXT NOT NULL DEFAULT '',
+                    birthplace TEXT NOT NULL DEFAULT '',
+                    bio TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL DEFAULT '');
+                CREATE TABLE entry_people_new (
+                    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+                    person_id INTEGER NOT NULL REFERENCES people_new(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL CHECK(role IN ('actor','director')),
+                    position INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(entry_id, person_id, role));
+                INSERT OR IGNORE INTO people_new(name) SELECT DISTINCT name FROM people;
+                INSERT OR REPLACE INTO entry_people_new(entry_id, person_id, role, position)
+                    SELECT ep.entry_id, pn.id, p.role, ep.position
+                    FROM entry_people ep
+                    JOIN people p ON p.id = ep.person_id
+                    JOIN people_new pn ON pn.name = p.name;
+                DROP TABLE entry_people;
+                DROP TABLE people;
+                ALTER TABLE people_new RENAME TO people;
+                ALTER TABLE entry_people_new RENAME TO entry_people;
+                """);
+        }
+        ExecTx(conn, tx, "DROP TABLE IF EXISTS entries_fts;");
+    }
+
+    private static void RebuildFts(SqliteConnection conn, SqliteTransaction tx)
+    {
+        ExecTx(conn, tx, CreateFtsSql);
+        var ids = new List<long>();
+        using (var q = Cmd(conn, tx, "SELECT id FROM entries"))
+        using (var r = q.ExecuteReader())
+        {
+            while (r.Read())
+                ids.Add(r.GetInt64(0));
+        }
+        foreach (long id in ids)
+            SyncFts(conn, tx, id);
     }
 
     /// <summary>占位编号只在事务内递增，删除条目或清空重建都不回收。</summary>
@@ -146,6 +323,24 @@ public sealed partial class LibraryStore
         if (dup != null) throw new InvalidOperationException($"编号已存在：{code}");
     }
 
+    /// <summary>新建条目时的扩展字段默认值（评分/系列/出版商/磁力/看过等为空，字幕策略为自动）。</summary>
+    private static (string Name, object Value)[] DefaultMetadataParams() =>
+    [
+        ("$titleZh", ""),
+        ("$rating", DBNull.Value),
+        ("$seriesId", DBNull.Value),
+        ("$publisherId", DBNull.Value),
+        ("$releaseDate", ""),
+        ("$magnet", ""),
+        ("$subtitleMode", SubtitleModeAuto),
+        ("$watched", 0),
+        ("$lastWatchedAt", ""),
+        ("$watchCount", 0),
+        ("$favorite", 0),
+        ("$notes", ""),
+        ("$sourceEntryId", DBNull.Value),
+    ];
+
     internal LibraryEntry CreateManual(string? code, string? title,
         IEnumerable<string>? actors, IEnumerable<string>? directors, IEnumerable<string>? categories)
     {
@@ -158,6 +353,7 @@ public sealed partial class LibraryStore
         if (placeholderNo > 0) title = PlaceholderTitle.Format(placeholderNo);
         using var ins = Cmd(conn, tx, InsertEntrySql, [
             .. FileParams(null, "", "", StatusPending, ""),
+            .. DefaultMetadataParams(),
             ("$code", code),
             ("$title", title),
             ("$placeholderNo", placeholderNo),
@@ -168,6 +364,7 @@ public sealed partial class LibraryStore
         long id = (long)ins.ExecuteScalar()!;
         SyncAll(conn, tx, id, actors, directors, categories);
         CleanupOrphans(conn, tx);
+        AddActivity(conn, tx, ActivityIngest, id, $"入库：{DisplayTitle(title, code)}");
         tx.Commit();
         return GetById(id) ?? new LibraryEntry { Id = id, Title = title, FileStatus = StatusPending };
     }
@@ -224,6 +421,7 @@ public sealed partial class LibraryStore
         string title = placeholderNo > 0 ? PlaceholderTitle.Format(placeholderNo) : "";
         using var ins = Cmd(conn, tx, InsertEntrySql, [
             .. FileParams(info, path, fingerprint, StatusOnline, mtime),
+            .. DefaultMetadataParams(),
             ("$code", ""),
             ("$title", title),
             ("$placeholderNo", placeholderNo),
@@ -233,6 +431,7 @@ public sealed partial class LibraryStore
         ]);
         long id = (long)ins.ExecuteScalar()!;
         SyncFts(conn, tx, id);
+        AddActivity(conn, tx, ActivityIngest, id, $"入库：{DisplayTitle(title, Path.GetFileName(path))}");
         return (id, true);
     }
 
@@ -253,6 +452,7 @@ public sealed partial class LibraryStore
             ("$fs", info?.Size ?? 0),
             ("$container", info?.ContainerText ?? ""),
             ("$orig", Path.GetFileName(path)),
+            ("$subAuto", info?.HasAnySubtitles == true ? 1 : 0),
         ];
     }
 
@@ -288,25 +488,63 @@ public sealed partial class LibraryStore
 
     public LibraryStats GetStats() => new() { TotalEntries = CountEntries(), MissingCount = CountMissing() };
 
+    /// <summary>兼容旧调用的元数据保存：只改编号/标题/演员/导演/类别，其余扩展字段保持原值。</summary>
     public void UpdateMetadata(long id, string? code, string? title,
         IEnumerable<string>? actors, IEnumerable<string>? directors, IEnumerable<string>? categories)
     {
-        (code, title) = ((code ?? "").Trim(), (title ?? "").Trim());
+        var existing = GetById(id) ?? throw new InvalidOperationException("条目不存在或已被删除");
+        var meta = EntryMetadata.FromEntry(existing);
+        meta.Code = code ?? "";
+        meta.Title = title ?? "";
+        meta.Actors = NormalizeNames(actors);
+        meta.Directors = NormalizeNames(directors);
+        meta.Categories = NormalizeNames(categories);
+        UpdateMetadata(id, meta);
+    }
+
+    /// <summary>保存完整元数据（扩展字段 + 人员/类别/系列/出版商关联），同步 FTS 并记录编辑活动。</summary>
+    public void UpdateMetadata(long id, EntryMetadata meta)
+    {
+        string code = (meta.Code ?? "").Trim();
+        string title = (meta.Title ?? "").Trim();
+        string titleZh = (meta.TitleZh ?? "").Trim();
+        if (meta.Rating is int rating && (rating < 0 || rating > 10))
+            throw new InvalidOperationException("评分必须为 0–10 的整数");
+        string releaseDate = (meta.ReleaseDate ?? "").Trim();
+        if (releaseDate.Length > 0
+            && !DateOnly.TryParseExact(releaseDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            throw new InvalidOperationException("发行日期格式需为 yyyy-MM-dd");
+        string subtitleMode = NormalizeSubtitleMode(meta.SubtitleMode);
+        string series = (meta.Series ?? "").Trim();
+        string publisher = (meta.Publisher ?? "").Trim();
+        string magnet = NormalizeMagnet(meta.Magnet);
+        string notes = (meta.Notes ?? "").Trim();
         var now = NowIso();
         using var conn = Open();
         using var tx = conn.BeginTransaction();
         if (ScalarLong(conn, tx, "SELECT COUNT(*) FROM entries WHERE id=$id", ("$id", id)) == 0)
             throw new InvalidOperationException("条目不存在或已被删除");
         ThrowIfCodeExists(conn, tx, code, id);
+        long? seriesId = EnsureNamedEntity(conn, tx, "series", series);
+        long? publisherId = EnsureNamedEntity(conn, tx, "publishers", publisher);
         try
         {
             ExecTx(conn, tx,
-                "UPDATE entries SET code=$code, title=$title, " +
+                "UPDATE entries SET code=$code, title=$title, title_zh=$titleZh, rating=$rating, " +
+                "series_id=$seriesId, publisher_id=$publisherId, release_date=$releaseDate, magnet=$magnet, " +
+                "subtitle_mode=$subtitleMode, watched=$watched, favorite=$favorite, notes=$notes, " +
                 "title_is_placeholder=CASE WHEN placeholder_no > 0 AND $title = '未知视频' || printf('%03d', placeholder_no) THEN 1 ELSE 0 END, " +
                 "updated_at=$now WHERE id=$id",
-                ("$code", code), ("$title", title), ("$now", now), ("$id", id));
-            SyncAll(conn, tx, id, actors, directors, categories);
+                ("$code", code), ("$title", title), ("$titleZh", titleZh),
+                ("$rating", meta.Rating is int r ? r : DBNull.Value),
+                ("$seriesId", seriesId is long sid ? sid : DBNull.Value),
+                ("$publisherId", publisherId is long pid ? pid : DBNull.Value),
+                ("$releaseDate", releaseDate), ("$magnet", magnet), ("$subtitleMode", subtitleMode),
+                ("$watched", meta.Watched ? 1 : 0), ("$favorite", meta.Favorite ? 1 : 0), ("$notes", notes),
+                ("$now", now), ("$id", id));
+            SyncAll(conn, tx, id, meta.Actors, meta.Directors, meta.Categories);
             CleanupOrphans(conn, tx);
+            AddActivity(conn, tx, ActivityEdit, id, $"编辑元数据：{DisplayTitle(title, code)}");
             tx.Commit();
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -321,6 +559,67 @@ public sealed partial class LibraryStore
             }
             throw new InvalidOperationException(code.Length > 0 ? $"编号已存在：{code}" : "保存失败：数据约束冲突", ex);
         }
+    }
+
+    private static string NormalizeSubtitleMode(string? mode)
+        => (mode ?? "").Trim().ToLowerInvariant() switch
+        {
+            SubtitleModeYes => SubtitleModeYes,
+            SubtitleModeNo => SubtitleModeNo,
+            _ => SubtitleModeAuto,
+        };
+
+    private static string NormalizeMagnet(string? value)
+        => string.IsNullOrWhiteSpace(value) ? "" : value.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+
+    private static string DisplayTitle(string? title, string? fallback)
+        => !string.IsNullOrWhiteSpace(title) ? title!.Trim() : (fallback ?? "").Trim();
+
+    private static long? EnsureNamedEntity(SqliteConnection conn, SqliteTransaction tx, string table, string name)
+    {
+        if (name.Length == 0) return null;
+        ExecTx(conn, tx, $"INSERT OR IGNORE INTO {table}(name) VALUES($name)", ("$name", name));
+        return ScalarLong(conn, tx, $"SELECT id FROM {table} WHERE name=$name LIMIT 1", ("$name", name));
+    }
+
+    private static void AddActivity(SqliteConnection conn, SqliteTransaction tx, string kind, long? entryId, string summary)
+    {
+        ExecTx(conn, tx,
+            "INSERT INTO activities(kind, entry_id, summary, created_at) VALUES($kind, $entryId, $summary, $now); " +
+            "DELETE FROM activities WHERE id NOT IN (SELECT id FROM activities ORDER BY id DESC LIMIT $max);",
+            ("$kind", kind), ("$entryId", entryId is long id ? id : DBNull.Value), ("$summary", summary),
+            ("$now", NowIso()), ("$max", MaxActivities));
+    }
+
+    /// <summary>记录一条媒体库活动（主页最近活动展示；总量超出后删除最旧）。</summary>
+    public void RecordActivity(string kind, long? entryId, string summary)
+    {
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        AddActivity(conn, tx, string.IsNullOrWhiteSpace(kind) ? ActivityEdit : kind.Trim(), entryId, summary ?? "");
+        tx.Commit();
+    }
+
+    /// <summary>记录一次观看：累加次数、更新最近观看时间并标记已看。</summary>
+    public void RecordWatch(long id)
+    {
+        var now = NowIso();
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        string title = "";
+        using (var q = Cmd(conn, tx, "SELECT title, code FROM entries WHERE id=$id LIMIT 1", ("$id", id)))
+        using (var r = q.ExecuteReader())
+        {
+            if (r.Read())
+                title = DisplayTitle(r.GetString(0), r.GetString(1));
+            else
+                throw new InvalidOperationException("条目不存在或已被删除");
+        }
+        ExecTx(conn, tx,
+            "UPDATE entries SET watched=1, last_watched_at=$now, watch_count=watch_count+1 WHERE id=$id",
+            ("$now", now), ("$id", id));
+        AddActivity(conn, tx, ActivityWatch, id, $"观看：{title}");
+        tx.Commit();
     }
 
     internal void UpdateTechnical(long id, string path, MediaInfo? info, string fingerprint)
@@ -407,10 +706,14 @@ public sealed partial class LibraryStore
             "WHERE ep.entry_id = e.id AND p.name LIKE {p} ESCAPE '\\')";
         const string RolePersonTpl =
             "EXISTS (SELECT 1 FROM entry_people ep JOIN people p ON p.id = ep.person_id " +
-            "WHERE ep.entry_id = e.id AND p.role = '{0}' AND p.name LIKE {p} ESCAPE '\\')";
+            "WHERE ep.entry_id = e.id AND ep.role = '{0}' AND p.name LIKE {p} ESCAPE '\\')";
         const string CategoryTpl =
             "EXISTS (SELECT 1 FROM entry_categories ec JOIN categories c ON c.id = ec.category_id " +
             "WHERE ec.entry_id = e.id AND c.name LIKE {p} ESCAPE '\\')";
+        const string SeriesTpl =
+            "EXISTS (SELECT 1 FROM series s WHERE s.id = e.series_id AND s.name LIKE {p} ESCAPE '\\')";
+        const string PublisherTpl =
+            "EXISTS (SELECT 1 FROM publishers s WHERE s.id = e.publisher_id AND s.name LIKE {p} ESCAPE '\\')";
 
         string AddLike(string? value)
         {
@@ -435,8 +738,12 @@ public sealed partial class LibraryStore
             {
                 $"e.code LIKE {likeName} ESCAPE '\\'",
                 $"e.title LIKE {likeName} ESCAPE '\\'",
+                $"e.title_zh LIKE {likeName} ESCAPE '\\'",
+                $"e.notes LIKE {likeName} ESCAPE '\\'",
                 PersonNameTpl.Replace("{p}", likeName),
                 CategoryTpl.Replace("{p}", likeName),
+                SeriesTpl.Replace("{p}", likeName),
+                PublisherTpl.Replace("{p}", likeName),
             };
             if (term.Any(char.IsLetterOrDigit))
             {
@@ -456,6 +763,25 @@ public sealed partial class LibraryStore
             where.Add(RolePersonTpl.Replace("{0}", RoleDirector).Replace("{p}", dirName));
         if (AddLike(query.Category) is { Length: > 0 } catName)
             where.Add(CategoryTpl.Replace("{p}", catName));
+        if (AddLike(query.Series) is { Length: > 0 } seriesName)
+            where.Add(SeriesTpl.Replace("{p}", seriesName));
+        if (AddLike(query.Publisher) is { Length: > 0 } publisherName)
+            where.Add(PublisherTpl.Replace("{p}", publisherName));
+        if (query.PersonId is long personId)
+        {
+            ps.Add(("$personId", personId));
+            string roleClause = (query.PersonRole ?? "").Trim().ToLowerInvariant() is var role && role.Length > 0
+                ? " AND ep.role = $personRole"
+                : "";
+            if (roleClause.Length > 0) ps.Add(("$personRole", role));
+            where.Add("EXISTS (SELECT 1 FROM entry_people ep WHERE ep.entry_id = e.id AND ep.person_id = $personId" + roleClause + ")");
+        }
+        if (query.CategoryId is long categoryId) AddParam("$categoryId", categoryId,
+            "EXISTS (SELECT 1 FROM entry_categories ec WHERE ec.entry_id = e.id AND ec.category_id = $categoryId)");
+        if (query.SeriesId is long seriesId) AddParam("$seriesId", seriesId, "e.series_id = $seriesId");
+        if (query.PublisherId is long publisherId) AddParam("$publisherId", publisherId, "e.publisher_id = $publisherId");
+        if (query.Watched is bool watched) AddParam("$watched", watched ? 1 : 0, "e.watched = $watched");
+        if (query.Favorite is bool favorite) AddParam("$favorite", favorite ? 1 : 0, "e.favorite = $favorite");
         if (query.MinDuration is double minDur) AddParam("$minDur", minDur, "e.duration >= $minDur");
         if (query.MaxDuration is double maxDur) AddParam("$maxDur", maxDur, "e.duration <= $maxDur");
 
@@ -569,16 +895,24 @@ public sealed partial class LibraryStore
             throw new InvalidOperationException("条目不存在或已被删除");
     }
 
-    public BackupApplyResult ApplyImport(IReadOnlyList<LibraryEntry> incoming, bool replace)
+    public BackupApplyResult ApplyImport(IReadOnlyList<LibraryEntry> incoming, bool replace,
+        IReadOnlyList<PersonImportRecord>? people = null,
+        IReadOnlyList<NamedEntityImportRecord>? series = null,
+        IReadOnlyList<NamedEntityImportRecord>? publishers = null,
+        IReadOnlyList<NamedEntityImportRecord>? categoryDetails = null)
     {
-        var apply = ImportEntries(incoming, replace);
+        var apply = ImportEntries(incoming, replace, people, series, publishers, categoryDetails);
         RefreshFileStatuses();
         apply.MissingCount = CountMissing();
         apply.MissingCreatedIds = GetMissingEntries(apply.CreatedIds).Select(e => e.Id).ToList();
         return apply;
     }
 
-    internal BackupApplyResult ImportEntries(IReadOnlyList<LibraryEntry> incoming, bool replace)
+    internal BackupApplyResult ImportEntries(IReadOnlyList<LibraryEntry> incoming, bool replace,
+        IReadOnlyList<PersonImportRecord>? people = null,
+        IReadOnlyList<NamedEntityImportRecord>? seriesDetails = null,
+        IReadOnlyList<NamedEntityImportRecord>? publisherDetails = null,
+        IReadOnlyList<NamedEntityImportRecord>? categoryDetails = null)
     {
         var result = new BackupApplyResult();
         using var conn = Open();
@@ -587,8 +921,9 @@ public sealed partial class LibraryStore
         {
             result.ReplacedCleared = Convert.ToInt32(Scalar(conn, tx, "SELECT COUNT(*) FROM entries"), CultureInfo.InvariantCulture);
             ExecTx(conn, tx,
-                "DELETE FROM entries_fts; DELETE FROM entry_categories; DELETE FROM entry_people; " +
-                "DELETE FROM entries; DELETE FROM people; DELETE FROM categories;");
+                "DELETE FROM entries_fts; DELETE FROM entry_images; DELETE FROM entry_categories; DELETE FROM entry_people; " +
+                "DELETE FROM entries; DELETE FROM person_images; DELETE FROM person_former_names; DELETE FROM people; " +
+                "DELETE FROM categories; DELETE FROM series; DELETE FROM publishers; DELETE FROM activities;");
         }
         var byCode = new Dictionary<string, long>(StringComparer.Ordinal);
         var byFp = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -610,6 +945,15 @@ public sealed partial class LibraryStore
             long? match = null;
             if (code.Length > 0 && byCode.TryGetValue(code, out var idByCode)) match = idByCode;
             else if (fp.Length > 0 && byFp.TryGetValue(fp, out var idByFp)) match = idByFp;
+            long? incomingSeries = EnsureNamedEntity(conn, tx, "series", (src.SeriesName ?? "").Trim());
+            long? incomingPublisher = EnsureNamedEntity(conn, tx, "publishers", (src.PublisherName ?? "").Trim());
+            int? incomingRating = src.Rating is int rr && rr >= 0 && rr <= 10 ? rr : null;
+            string incomingRelease = DateOnly.TryParseExact((src.ReleaseDate ?? "").Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                ? src.ReleaseDate!.Trim()
+                : "";
+            string incomingSubtitleMode = NormalizeSubtitleMode(src.SubtitleMode);
+            string incomingMagnet = NormalizeMagnet(src.Magnet);
+            string incomingNotes = (src.Notes ?? "").Trim();
             if (match is long eid)
             {
                 var meta = ReadMetaTx(conn, tx, eid);
@@ -617,12 +961,33 @@ public sealed partial class LibraryStore
                     ? code
                     : meta.Code;
                 string mergedTitle = meta.Title.Length > 0 ? meta.Title : title;
-                ExecTx(conn, tx, "UPDATE entries SET code=$code, title=$title, updated_at=$now WHERE id=$id",
-                    ("$code", mergedCode), ("$title", mergedTitle), ("$now", now), ("$id", eid));
+                ExecTx(conn, tx,
+                    "UPDATE entries SET code=$code, title=$title, " +
+                    "title_zh=CASE WHEN title_zh <> '' THEN title_zh ELSE $titleZh END, " +
+                    "rating=COALESCE(rating, $rating), " +
+                    "series_id=COALESCE(series_id, $seriesId), publisher_id=COALESCE(publisher_id, $publisherId), " +
+                    "release_date=CASE WHEN release_date <> '' THEN release_date ELSE $releaseDate END, " +
+                    "magnet=CASE WHEN magnet <> '' THEN magnet ELSE $magnet END, " +
+                    "subtitle_mode=CASE WHEN subtitle_mode <> 'auto' THEN subtitle_mode ELSE $subtitleMode END, " +
+                    "subtitle_auto=CASE WHEN subtitle_auto <> 0 THEN subtitle_auto ELSE $subAuto END, " +
+                    "watched=CASE WHEN watched <> 0 OR $watched <> 0 THEN 1 ELSE 0 END, " +
+                    "last_watched_at=CASE WHEN last_watched_at <> '' THEN last_watched_at ELSE $lastWatchedAt END, " +
+                    "watch_count=MAX(watch_count, $watchCount), " +
+                    "favorite=CASE WHEN favorite <> 0 OR $favorite <> 0 THEN 1 ELSE 0 END, " +
+                    "notes=CASE WHEN notes <> '' THEN notes ELSE $notes END, updated_at=$now WHERE id=$id",
+                    ("$code", mergedCode), ("$title", mergedTitle), ("$titleZh", src.TitleZh ?? ""),
+                    ("$rating", incomingRating is int r ? r : DBNull.Value),
+                    ("$seriesId", incomingSeries is long sid ? sid : DBNull.Value),
+                    ("$publisherId", incomingPublisher is long pid ? pid : DBNull.Value),
+                    ("$releaseDate", incomingRelease), ("$magnet", incomingMagnet), ("$subtitleMode", incomingSubtitleMode),
+                    ("$subAuto", src.SubtitleAutoDetected ? 1 : 0), ("$watched", src.Watched ? 1 : 0),
+                    ("$lastWatchedAt", src.LastWatchedAt ?? ""), ("$watchCount", src.WatchCount),
+                    ("$favorite", src.Favorite ? 1 : 0), ("$notes", incomingNotes), ("$now", now), ("$id", eid));
                 SyncAll(conn, tx, eid,
                     meta.Actors.Concat(src.Actors ?? []),
                     meta.Directors.Concat(src.Directors ?? []),
                     meta.Categories.Concat(src.Categories ?? []));
+                AttachEntryImages(conn, tx, eid, src.Images);
                 if (mergedCode.Length > 0) byCode[mergedCode] = eid;
                 if (fp.Length > 0) byFp[fp] = eid;
                 result.Merged++;
@@ -647,6 +1012,20 @@ public sealed partial class LibraryStore
             using var ins = Cmd(conn, tx, InsertEntrySql, [
                 ("$code", code),
                 ("$title", title),
+                ("$titleZh", src.TitleZh ?? ""),
+                ("$rating", incomingRating is int r2 ? r2 : DBNull.Value),
+                ("$seriesId", incomingSeries is long sid2 ? sid2 : DBNull.Value),
+                ("$publisherId", incomingPublisher is long pid2 ? pid2 : DBNull.Value),
+                ("$releaseDate", incomingRelease),
+                ("$magnet", incomingMagnet),
+                ("$subtitleMode", incomingSubtitleMode),
+                ("$subAuto", src.SubtitleAutoDetected ? 1 : 0),
+                ("$watched", src.Watched ? 1 : 0),
+                ("$lastWatchedAt", src.LastWatchedAt ?? ""),
+                ("$watchCount", src.WatchCount),
+                ("$favorite", src.Favorite ? 1 : 0),
+                ("$notes", incomingNotes),
+                ("$sourceEntryId", DBNull.Value),
                 ("$duration", src.DurationSeconds),
                 ("$width", src.Width),
                 ("$height", src.Height),
@@ -672,15 +1051,147 @@ public sealed partial class LibraryStore
             ]);
             long newId = (long)ins.ExecuteScalar()!;
             SyncAll(conn, tx, newId, src.Actors, src.Directors, src.Categories);
+            AttachEntryImages(conn, tx, newId, src.Images);
             if (code.Length > 0) byCode[code] = newId;
             if (fp.Length > 0) byFp[fp] = newId;
             result.Created++;
             result.CreatedIds.Add(newId);
         }
+        ImportPeopleDetails(conn, tx, people, replace);
+        ApplyNamedDescriptions(conn, tx, "series", seriesDetails);
+        ApplyNamedDescriptions(conn, tx, "publishers", publisherDetails);
+        ApplyNamedDescriptions(conn, tx, "categories", categoryDetails);
         CleanupOrphans(conn, tx);
+        AddActivity(conn, tx, ActivityImport, null,
+            $"导入备份：新增 {result.Created} 条，合并 {result.Merged} 条" + (replace ? $"，清空 {result.ReplacedCleared} 条" : ""));
         tx.Commit();
         return result;
     }
+
+    private static void ApplyNamedDescriptions(SqliteConnection conn, SqliteTransaction tx, string table, IReadOnlyList<NamedEntityImportRecord>? details)
+    {
+        foreach (var d in details ?? [])
+        {
+            string name = (d.Name ?? "").Trim();
+            if (name.Length == 0) continue;
+            ExecTx(conn, tx,
+                $"INSERT OR IGNORE INTO {table}(name, description) VALUES($name, $description); " +
+                $"UPDATE {table} SET description=$description WHERE name=$name AND description=''",
+                ("$name", name), ("$description", (d.Description ?? "").Trim()));
+        }
+    }
+
+    private static void ImportPeopleDetails(SqliteConnection conn, SqliteTransaction tx, IReadOnlyList<PersonImportRecord>? people, bool replace)
+    {
+        foreach (var record in people ?? [])
+        {
+            var person = record.Person;
+            string name = (person?.Name ?? "").Trim();
+            if (name.Length == 0) continue;
+            long? id = ScalarLong(conn, tx, "SELECT id FROM people WHERE name=$name LIMIT 1", ("$name", name));
+            string now = NowIso();
+            if (id is null)
+            {
+                using var ins = Cmd(conn, tx,
+                    "INSERT INTO people(name, real_name, birthday, birthplace, bio, created_at, updated_at) " +
+                    "VALUES($name, $realName, $birthday, $birthplace, $bio, $now, $now); SELECT last_insert_rowid();",
+                    ("$name", name), ("$realName", (person!.RealName ?? "").Trim()),
+                    ("$birthday", (person.Birthday ?? "").Trim()), ("$birthplace", (person.Birthplace ?? "").Trim()),
+                    ("$bio", (person.Bio ?? "").Trim()), ("$now", now));
+                id = (long)ins.ExecuteScalar()!;
+            }
+            else if (!replace)
+            {
+                ExecTx(conn, tx,
+                    "UPDATE people SET real_name=CASE WHEN real_name='' THEN $realName ELSE real_name END, " +
+                    "birthday=CASE WHEN birthday='' THEN $birthday ELSE birthday END, " +
+                    "birthplace=CASE WHEN birthplace='' THEN $birthplace ELSE birthplace END, " +
+                    "bio=CASE WHEN bio='' THEN $bio ELSE bio END, updated_at=$now WHERE id=$id",
+                    ("$realName", (person!.RealName ?? "").Trim()), ("$birthday", (person.Birthday ?? "").Trim()),
+                    ("$birthplace", (person.Birthplace ?? "").Trim()), ("$bio", (person.Bio ?? "").Trim()),
+                    ("$now", now), ("$id", id.Value));
+            }
+            else
+            {
+                ExecTx(conn, tx,
+                    "UPDATE people SET real_name=$realName, birthday=$birthday, birthplace=$birthplace, bio=$bio, updated_at=$now WHERE id=$id",
+                    ("$realName", (person!.RealName ?? "").Trim()), ("$birthday", (person.Birthday ?? "").Trim()),
+                    ("$birthplace", (person.Birthplace ?? "").Trim()), ("$bio", (person.Bio ?? "").Trim()),
+                    ("$now", now), ("$id", id.Value));
+            }
+            AddFormerNames(conn, tx, id.Value, person!.FormerNames, replace);
+            AddPersonImageAsset(conn, tx, id.Value, person.AvatarAsset, "avatar");
+            foreach (string asset in person.Photos ?? [])
+                AttachPersonPhoto(conn, tx, id.Value, asset);
+        }
+    }
+
+    private static void AddFormerNames(SqliteConnection conn, SqliteTransaction tx, long personId, IEnumerable<string>? names, bool replace)
+    {
+        var normalized = NormalizeNames(names);
+        if (replace) ExecTx(conn, tx, "DELETE FROM person_former_names WHERE person_id=$id", ("$id", personId));
+        for (int i = 0; i < normalized.Count; i++)
+        {
+            ExecTx(conn, tx,
+                "INSERT OR IGNORE INTO person_former_names(person_id, name, position) VALUES($id, $name, $pos)",
+                ("$id", personId), ("$name", normalized[i]), ("$pos", i));
+        }
+    }
+
+    private static void AddPersonImageAsset(SqliteConnection conn, SqliteTransaction tx, long personId, string? asset, string kind)
+    {
+        if (!IsValidAssetName(asset)) return;
+        ExecTx(conn, tx,
+            "INSERT OR IGNORE INTO person_images(person_id, asset, kind, position) " +
+            "SELECT $id, $asset, $kind, COALESCE((SELECT MAX(position) + 1 FROM person_images WHERE person_id=$id AND kind=$kind), 0) " +
+            "WHERE (SELECT COUNT(*) FROM person_images WHERE person_id=$id AND kind=$kind) < $max",
+            ("$id", personId), ("$asset", asset!), ("$kind", kind),
+            ("$max", kind == "avatar" ? 1 : MaxPersonPhotos));
+    }
+
+    private static bool AttachPersonPhoto(SqliteConnection conn, SqliteTransaction tx, long personId, string? asset)
+    {
+        if (!IsValidAssetName(asset)) return false;
+        int pos = Convert.ToInt32(Scalar(conn, tx,
+            "SELECT COALESCE(MAX(position) + 1, 0) FROM person_images WHERE person_id=$id AND kind='photo'",
+            ("$id", personId)), CultureInfo.InvariantCulture);
+        int count = Convert.ToInt32(Scalar(conn, tx,
+            "SELECT COUNT(*) FROM person_images WHERE person_id=$id AND kind='photo'", ("$id", personId)), CultureInfo.InvariantCulture);
+        if (count >= MaxPersonPhotos) return false;
+        int affected = ExecTx(conn, tx,
+            "INSERT OR IGNORE INTO person_images(person_id, asset, kind, position) VALUES($id, $asset, 'photo', $pos)",
+            ("$id", personId), ("$asset", asset!), ("$pos", pos));
+        return affected > 0;
+    }
+
+    private static void AttachEntryImages(SqliteConnection conn, SqliteTransaction tx, long entryId, IEnumerable<string>? assets)
+    {
+        if (assets == null) return;
+        int count = Convert.ToInt32(Scalar(conn, tx, "SELECT COUNT(*) FROM entry_images WHERE entry_id=$id", ("$id", entryId)), CultureInfo.InvariantCulture);
+        int pos = Convert.ToInt32(Scalar(conn, tx, "SELECT COALESCE(MAX(position) + 1, 0) FROM entry_images WHERE entry_id=$id", ("$id", entryId)), CultureInfo.InvariantCulture);
+        foreach (string asset in assets)
+        {
+            if (count >= MaxEntryImages) break;
+            if (!IsValidAssetName(asset)) continue;
+            int affected = ExecTx(conn, tx,
+                "INSERT OR IGNORE INTO entry_images(entry_id, asset, position) VALUES($id, $asset, $pos)",
+                ("$id", entryId), ("$asset", asset), ("$pos", pos));
+            if (affected > 0)
+            {
+                count++;
+                pos++;
+            }
+        }
+    }
+
+    internal static bool IsValidAssetName(string? asset)
+    {
+        if (string.IsNullOrWhiteSpace(asset)) return false;
+        if (asset.Contains('/') || asset.Contains('\\') || asset.Contains(':') || asset.Contains("..")) return false;
+        if (!string.Equals(Path.GetFileName(asset), asset, StringComparison.Ordinal)) return false;
+        return asset.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+    }
+
 
     private static (string Code, string Title, List<string> Actors, List<string> Directors, List<string> Categories)
         ReadMetaTx(SqliteConnection conn, SqliteTransaction tx, long id)
@@ -696,7 +1207,7 @@ public sealed partial class LibraryStore
                 title = r.GetString(1);
             }
         }
-        const string PersonSql = "SELECT p.name FROM entry_people ep JOIN people p ON p.id = ep.person_id WHERE ep.entry_id=$id AND p.role=$role ORDER BY ep.position";
+        const string PersonSql = "SELECT p.name FROM entry_people ep JOIN people p ON p.id = ep.person_id WHERE ep.entry_id=$id AND ep.role=$role ORDER BY ep.position";
         return (code, title,
             QueryStrings(conn, tx, PersonSql, ("$id", id), ("$role", RoleActor)),
             QueryStrings(conn, tx, PersonSql, ("$id", id), ("$role", RoleDirector)),
@@ -716,11 +1227,11 @@ public sealed partial class LibraryStore
 
     private static void ReplaceLinks(SqliteConnection conn, SqliteTransaction tx, long entryId, string role, List<string> names)
     {
-        ExecTx(conn, tx, "DELETE FROM entry_people WHERE entry_id=$id AND person_id IN (SELECT id FROM people WHERE role=$role)", ("$id", entryId), ("$role", role));
+        ExecTx(conn, tx, "DELETE FROM entry_people WHERE entry_id=$id AND role=$role", ("$id", entryId), ("$role", role));
         for (int i = 0; i < names.Count; i++)
             ExecTx(conn, tx, """
-                INSERT OR IGNORE INTO people(name, role) VALUES($name, $role);
-                INSERT OR REPLACE INTO entry_people(entry_id, person_id, position) SELECT $id, id, $pos FROM people WHERE name=$name AND role=$role;
+                INSERT OR IGNORE INTO people(name) VALUES($name);
+                INSERT OR REPLACE INTO entry_people(entry_id, person_id, role, position) SELECT $id, id, $role, $pos FROM people WHERE name=$name;
                 """, ("$name", names[i]), ("$role", role), ("$id", entryId), ("$pos", i));
     }
 
@@ -737,19 +1248,28 @@ public sealed partial class LibraryStore
     private static void CleanupOrphans(SqliteConnection conn, SqliteTransaction tx)
         => ExecTx(conn, tx,
             "DELETE FROM people WHERE id NOT IN (SELECT person_id FROM entry_people); " +
-            "DELETE FROM categories WHERE id NOT IN (SELECT category_id FROM entry_categories);");
+            "DELETE FROM categories WHERE id NOT IN (SELECT category_id FROM entry_categories); " +
+            "DELETE FROM series WHERE id NOT IN (SELECT series_id FROM entries WHERE series_id IS NOT NULL); " +
+            "DELETE FROM publishers WHERE id NOT IN (SELECT publisher_id FROM entries WHERE publisher_id IS NOT NULL);");
 
     private static void SyncFts(SqliteConnection conn, SqliteTransaction tx, long entryId)
     {
-        string code = "";
-        string title = "";
-        using (var q = Cmd(conn, tx, "SELECT code, title FROM entries WHERE id=$id", ("$id", entryId)))
+        string code = "", title = "", titleZh = "", notes = "", series = "", publisher = "";
+        using (var q = Cmd(conn, tx,
+            "SELECT e.code, e.title, e.title_zh, e.notes, " +
+            "COALESCE((SELECT s.name FROM series s WHERE s.id = e.series_id), ''), " +
+            "COALESCE((SELECT p.name FROM publishers p WHERE p.id = e.publisher_id), '') " +
+            "FROM entries e WHERE e.id=$id", ("$id", entryId)))
         using (var r = q.ExecuteReader())
         {
             if (r.Read())
             {
                 code = r.GetString(0);
                 title = r.GetString(1);
+                titleZh = r.GetString(2);
+                notes = r.GetString(3);
+                series = r.GetString(4);
+                publisher = r.GetString(5);
             }
         }
         string peopleText = string.Join(" ",
@@ -762,8 +1282,10 @@ public sealed partial class LibraryStore
                 ("$id", entryId)));
         ExecTx(conn, tx,
             "DELETE FROM entries_fts WHERE rowid=$id; " +
-            "INSERT INTO entries_fts(rowid, code, title, people, categories) VALUES($id, $code, $title, $people, $cats);",
-            ("$id", entryId), ("$code", code), ("$title", title), ("$people", peopleText), ("$cats", catsText));
+            "INSERT INTO entries_fts(rowid, code, title, title_zh, people, categories, series, publisher, notes) " +
+            "VALUES($id, $code, $title, $titleZh, $people, $cats, $series, $publisher, $notes);",
+            ("$id", entryId), ("$code", code), ("$title", title), ("$titleZh", titleZh), ("$people", peopleText),
+            ("$cats", catsText), ("$series", series), ("$publisher", publisher), ("$notes", notes));
     }
 
     private static List<LibraryEntry> ReadWithRelations(SqliteConnection conn, string sql, params (string Name, object Value)[] args)
@@ -810,11 +1332,35 @@ public sealed partial class LibraryStore
         while (r.Read())
         {
             int O(string name) => r.GetOrdinal(name);
+            int? NullableInt(string name)
+            {
+                int o = O(name);
+                return r.IsDBNull(o) ? null : r.GetInt32(o);
+            }
+            long? NullableLong(string name)
+            {
+                int o = O(name);
+                return r.IsDBNull(o) ? null : r.GetInt64(o);
+            }
             list.Add(new LibraryEntry
             {
                 Id = r.GetInt64(O("id")),
                 Code = r.GetString(O("code")),
                 Title = r.GetString(O("title")),
+                TitleZh = r.GetString(O("title_zh")),
+                Rating = NullableInt("rating"),
+                SeriesId = NullableLong("series_id"),
+                PublisherId = NullableLong("publisher_id"),
+                ReleaseDate = r.GetString(O("release_date")),
+                Magnet = r.GetString(O("magnet")),
+                SubtitleMode = r.GetString(O("subtitle_mode")),
+                SubtitleAutoDetected = r.GetInt32(O("subtitle_auto")) != 0,
+                Watched = r.GetInt32(O("watched")) != 0,
+                LastWatchedAt = r.GetString(O("last_watched_at")),
+                WatchCount = r.GetInt32(O("watch_count")),
+                Favorite = r.GetInt32(O("favorite")) != 0,
+                Notes = r.GetString(O("notes")),
+                SourceEntryId = NullableLong("source_entry_id"),
                 DurationSeconds = r.GetDouble(O("duration")),
                 Width = r.GetInt32(O("width")),
                 Height = r.GetInt32(O("height")),
@@ -846,25 +1392,65 @@ public sealed partial class LibraryStore
     {
         if (entries.Count == 0) return;
         var map = entries.ToDictionary(e => e.Id);
-        using (var cmd = Cmd(conn, null, "SELECT ep.entry_id, p.role, p.name FROM entry_people ep JOIN people p ON p.id = ep.person_id ORDER BY ep.entry_id, ep.position"))
+        using (var cmd = Cmd(conn, null,
+            "SELECT ep.entry_id, ep.role, p.id, p.name FROM entry_people ep JOIN people p ON p.id = ep.person_id ORDER BY ep.entry_id, ep.position"))
         using (var r = cmd.ExecuteReader())
         {
             while (r.Read())
             {
-                if (map.TryGetValue(r.GetInt64(0), out var e)
-                    && (r.GetString(1) == RoleActor ? e.Actors : r.GetString(1) == RoleDirector ? e.Directors : null) is { } list)
+                if (!map.TryGetValue(r.GetInt64(0), out var e)) continue;
+                string role = r.GetString(1);
+                long personId = r.GetInt64(2);
+                string name = r.GetString(3);
+                if (role == RoleActor)
                 {
-                    list.Add(r.GetString(2));
+                    e.Actors.Add(name);
+                    e.ActorIds.Add(personId);
+                }
+                else if (role == RoleDirector)
+                {
+                    e.Directors.Add(name);
+                    e.DirectorIds.Add(personId);
                 }
             }
         }
-        using (var cmd = Cmd(conn, null, "SELECT ec.entry_id, c.name FROM entry_categories ec JOIN categories c ON c.id = ec.category_id ORDER BY ec.entry_id, ec.position"))
+        using (var cmd = Cmd(conn, null,
+            "SELECT ec.entry_id, c.id, c.name FROM entry_categories ec JOIN categories c ON c.id = ec.category_id ORDER BY ec.entry_id, ec.position"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                if (!map.TryGetValue(r.GetInt64(0), out var e)) continue;
+                e.CategoryIds.Add(r.GetInt64(1));
+                e.Categories.Add(r.GetString(2));
+            }
+        }
+        var seriesNames = new Dictionary<long, string>();
+        using (var cmd = Cmd(conn, null, "SELECT id, name FROM series"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+                seriesNames[r.GetInt64(0)] = r.GetString(1);
+        }
+        var publisherNames = new Dictionary<long, string>();
+        using (var cmd = Cmd(conn, null, "SELECT id, name FROM publishers"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+                publisherNames[r.GetInt64(0)] = r.GetString(1);
+        }
+        foreach (var e in entries)
+        {
+            if (e.SeriesId is long sid && seriesNames.TryGetValue(sid, out var sname)) e.SeriesName = sname;
+            if (e.PublisherId is long pid && publisherNames.TryGetValue(pid, out var pname)) e.PublisherName = pname;
+        }
+        using (var cmd = Cmd(conn, null, "SELECT entry_id, asset FROM entry_images ORDER BY entry_id, position, asset"))
         using (var r = cmd.ExecuteReader())
         {
             while (r.Read())
             {
                 if (map.TryGetValue(r.GetInt64(0), out var e))
-                    e.Categories.Add(r.GetString(1));
+                    e.Images.Add(r.GetString(1));
             }
         }
     }
@@ -906,6 +1492,7 @@ public sealed partial class LibraryStore
     }
 
     private static void Exec(SqliteConnection conn, string sql) => ExecTx(conn, null, sql);
+    private static void Exec(SqliteConnection conn, SqliteTransaction tx, string sql) => ExecTx(conn, tx, sql);
 
     private static SqliteCommand Cmd(SqliteConnection conn, SqliteTransaction? tx, string sql, params (string Name, object Value)[] args)
     {
@@ -934,12 +1521,16 @@ public sealed partial class LibraryStore
 
     private const string InsertEntrySql = """
         INSERT INTO entries (
-            code, title, duration, width, height, fps,
+            code, title, title_zh, rating, series_id, publisher_id, release_date, magnet,
+            subtitle_mode, subtitle_auto, watched, last_watched_at, watch_count, favorite, notes, source_entry_id,
+            duration, width, height, fps,
             video_codec, video_profile, pixel_format, audio_codec, audio_sample_rate, audio_channels,
             bitrate, file_size, container, file_path, fingerprint, file_status,
             file_mtime_utc, original_file_name, placeholder_no, title_is_placeholder, created_at, updated_at)
         VALUES (
-            $code, $title, $duration, $width, $height, $fps,
+            $code, $title, $titleZh, $rating, $seriesId, $publisherId, $releaseDate, $magnet,
+            $subtitleMode, $subAuto, $watched, $lastWatchedAt, $watchCount, $favorite, $notes, $sourceEntryId,
+            $duration, $width, $height, $fps,
             $vc, $vp, $pf, $ac, $asr, $ach,
             $br, $fs, $container, $path, $fp, $status,
             $mtime, $orig, $placeholderNo, $isPlaceholder, $created, $updated);
@@ -952,7 +1543,7 @@ public sealed partial class LibraryStore
             video_codec=$vc, video_profile=$vp, pixel_format=$pf, audio_codec=$ac,
             audio_sample_rate=$asr, audio_channels=$ach, bitrate=$br, file_size=$fs,
             container=$container, file_path=$path, fingerprint=$fp, file_status=$status,
-            file_mtime_utc=$mtime, original_file_name=$orig, updated_at=$now
+            file_mtime_utc=$mtime, original_file_name=$orig, subtitle_auto=$subAuto, updated_at=$now
         WHERE id=$id
         """;
 }

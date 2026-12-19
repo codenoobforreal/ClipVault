@@ -8,6 +8,15 @@ public sealed class EntryQuery
     public string Actor { get; set; } = "";
     public string Director { get; set; } = "";
     public string Category { get; set; } = "";
+    public string Series { get; set; } = "";
+    public string Publisher { get; set; } = "";
+    public long? PersonId { get; set; }
+    public string PersonRole { get; set; } = "";
+    public long? CategoryId { get; set; }
+    public long? SeriesId { get; set; }
+    public long? PublisherId { get; set; }
+    public bool? Watched { get; set; }
+    public bool? Favorite { get; set; }
     public double? MinDuration { get; set; }
     public double? MaxDuration { get; set; }
     public string Resolution { get; set; } = "";
@@ -19,7 +28,11 @@ public sealed class EntryQuery
     public string EntryFlag { get; set; } = "";
 
     public bool IsEmpty => string.IsNullOrWhiteSpace(Keyword) && string.IsNullOrWhiteSpace(Code) && string.IsNullOrWhiteSpace(Actor)
-        && string.IsNullOrWhiteSpace(Director) && string.IsNullOrWhiteSpace(Category) && MinDuration == null && MaxDuration == null
+        && string.IsNullOrWhiteSpace(Director) && string.IsNullOrWhiteSpace(Category)
+        && string.IsNullOrWhiteSpace(Series) && string.IsNullOrWhiteSpace(Publisher)
+        && PersonId == null && CategoryId == null && SeriesId == null && PublisherId == null
+        && Watched == null && Favorite == null
+        && MinDuration == null && MaxDuration == null
         && string.IsNullOrWhiteSpace(Resolution) && string.IsNullOrWhiteSpace(VideoCodec) && string.IsNullOrWhiteSpace(AudioCodec)
         && string.IsNullOrWhiteSpace(FileStatus) && string.IsNullOrWhiteSpace(EntryFlag);
 }

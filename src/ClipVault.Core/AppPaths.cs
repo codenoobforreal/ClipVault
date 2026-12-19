@@ -14,6 +14,8 @@ public static class AppPaths
     public static string ProxiesDir => EnsureDir("proxies");
     public static string ThumbsDir => EnsureDir("thumbs");
     public static string BackupsDir => EnsureDir("backups");
+    /// <summary>媒体库用户资产（条目预览图、人员头像与图片）；与 proxies/thumbs 缓存不同，会随 .mblib 备份导出。</summary>
+    public static string AssetsDir => EnsureDir(Path.Combine("data", "assets"));
     public static string ConfigPath => Path.Combine(Root, "config.json");
     public static string LogPath => Path.Combine(DataDir, "clipvault.log");
     public static string LibraryDbPath => Path.Combine(DataDir, "library.db");

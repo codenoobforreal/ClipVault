@@ -44,6 +44,11 @@ public sealed class MediaInfo
     public AudioStreamInfo? Audio { get; set; }
     public int VideoStreamCount { get; set; }
     public int AudioStreamCount { get; set; }
+    /// <summary>内封字幕流数量（FFprobe 探测）。</summary>
+    public int SubtitleStreamCount { get; set; }
+    /// <summary>同目录是否存在同名外挂字幕文件（如 .srt/.ass/.vtt）。</summary>
+    public bool HasSidecarSubtitle { get; set; }
+    public bool HasAnySubtitles => SubtitleStreamCount > 0 || HasSidecarSubtitle;
 
     public string ContainerText =>
         (FormatName ?? "").ToLowerInvariant() is var f

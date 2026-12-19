@@ -485,8 +485,49 @@ public sealed partial class MainWindow
         if (string.IsNullOrEmpty(outputPath))
             return;
         var exported = await _edit.ExportToPathAsync(outputPath, options: options);
-        if (exported != null && options.RevealAfter)
-            await RevealExportAsync(exported.OutputPath);
+        if (exported != null)
+        {
+            await HandleExportCompletedAsync(exported, options);
+            if (options.RevealAfter)
+                await RevealExportAsync(exported.OutputPath);
+        }
+    }
+
+    /// <summary>导出完成后记录剪辑活动；合并结果且开启自动入库时入库并继承来源元数据。</summary>
+    private async Task HandleExportCompletedAsync(MergeResult exported, ExportOptions options)
+    {
+        string sourcePath = _source.OriginalPath ?? _edit.Plan.OriginalPath ?? "";
+        long? sourceEntryId = _currentEntryId ?? AppServices.Library.FindEntryIdByPath(sourcePath);
+        string modeLabel = exported.Mode == "single-cut" ? "无损裁剪" : "无损合并";
+        try
+        {
+            AppServices.Library.RecordActivity(
+                LibraryStore.ActivityExport,
+                sourceEntryId,
+                $"导出{modeLabel}：{Path.GetFileName(exported.OutputPath)}（{exported.SegmentCount} 段）");
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("record export activity failed: " + ex.Message);
+        }
+        if (!options.ShouldAutoIngest(exported))
+            return;
+        var service = new ExportIngestService(AppServices.Library, _intake);
+        var outcome = await service.IngestMergedOutputAsync(exported.OutputPath, sourceEntryId, sourcePath);
+        if (!outcome.AutoIngested)
+        {
+            _vm.ReportStatus($"导出完成；自动入库失败：{outcome.Message}");
+            return;
+        }
+        try
+        {
+            await LibraryView.Workspace.RefreshFromStoreAsync();
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("auto-ingest library refresh failed: " + ex.Message);
+        }
+        _vm.ReportStatus($"导出完成（{modeLabel}）并已自动入库：{Path.GetFileName(exported.OutputPath)}；{outcome.Message}");
     }
 
     private async Task<string?> ResolveExportOutputPathAsync(ExportOptions options)

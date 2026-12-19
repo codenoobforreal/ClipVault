@@ -89,17 +89,18 @@ public sealed class ExportOptionsTests
             ExportFileNameTemplate = "{name}",
             ExportDirectory = @"E:\out",
             ExportRevealAfter = true,
+            ExportAutoIngest = false,
         };
         var opts = ExportOptions.FromConfig(cfg);
-        Assert.AreEqual(("ts", "remove", false, true, false, true, true, "rename", "{name}", @"E:\out", true),
+        Assert.AreEqual(("ts", "remove", false, true, false, true, true, "rename", "{name}", @"E:\out", true, false),
             (opts.Container, opts.CutMode, opts.KeepAudio, opts.KeepSubtitles, opts.FastStart, opts.KeepMetadata, opts.KeepChapters,
-                opts.Overwrite, opts.FileNameTemplate, opts.OutputDirectory, opts.RevealAfter));
+                opts.Overwrite, opts.FileNameTemplate, opts.OutputDirectory, opts.RevealAfter, opts.AutoIngest));
         var target = new ClipVault.Config.AppConfig();
         opts.ApplyToConfig(target);
-        Assert.AreEqual(("ts", "remove", false, true, false, true, true, "rename", "{name}", @"E:\out", true),
+        Assert.AreEqual(("ts", "remove", false, true, false, true, true, "rename", "{name}", @"E:\out", true, false),
             (target.ExportContainer, target.ExportCutMode, target.ExportKeepAudio, target.ExportKeepSubtitles, target.ExportFastStart,
                 target.ExportKeepMetadata, target.ExportKeepChapters, target.ExportOverwrite, target.ExportFileNameTemplate,
-                target.ExportDirectory, target.ExportRevealAfter));
+                target.ExportDirectory, target.ExportRevealAfter, target.ExportAutoIngest));
     }
 
     private static class AppConfigDefaults

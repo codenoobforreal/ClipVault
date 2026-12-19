@@ -35,6 +35,30 @@ public sealed class LibraryEntry
     public List<string> Actors { get; set; } = new();
     public List<string> Directors { get; set; } = new();
     public List<string> Categories { get; set; } = new();
+    public List<long> ActorIds { get; set; } = new();
+    public List<long> DirectorIds { get; set; } = new();
+    public List<long> CategoryIds { get; set; } = new();
+
+    // 扩展元数据（schema v3）
+    public string TitleZh { get; set; } = "";
+    public int? Rating { get; set; }
+    public long? SeriesId { get; set; }
+    public string SeriesName { get; set; } = "";
+    public long? PublisherId { get; set; }
+    public string PublisherName { get; set; } = "";
+    public string ReleaseDate { get; set; } = "";
+    public string Magnet { get; set; } = "";
+    /// <summary>字幕覆盖策略：auto 自动探测 / yes 有 / no 无。</summary>
+    public string SubtitleMode { get; set; } = "auto";
+    public bool SubtitleAutoDetected { get; set; }
+    public bool Watched { get; set; }
+    public string LastWatchedAt { get; set; } = "";
+    public int WatchCount { get; set; }
+    public bool Favorite { get; set; }
+    public string Notes { get; set; } = "";
+    public long? SourceEntryId { get; set; }
+    /// <summary>预览图资产文件名（位于 data/assets，首张为封面）。</summary>
+    public List<string> Images { get; set; } = new();
 
     public bool IsOnline => string.Equals(FileStatus, "online", StringComparison.OrdinalIgnoreCase);
     public bool IsPending => string.Equals(FileStatus, "pending", StringComparison.OrdinalIgnoreCase);
@@ -47,6 +71,21 @@ public sealed class LibraryEntry
         : Path.GetFileName(FilePath);
 
     public string CodeDisplay => string.IsNullOrWhiteSpace(Code) ? "（无编号）" : Code;
+    public bool HasSubtitles => SubtitleMode == "yes" || (SubtitleMode != "no" && SubtitleAutoDetected);
+    public string SubtitleDisplay => HasSubtitles ? "有字幕" : "无字幕";
+    public string RatingDisplay => Rating is int rating ? $"{rating}/10" : "未评分";
+    public string WatchedDisplay => Watched ? "已看" : "未看";
+    public string FavoriteDisplay => Favorite ? "已收藏" : "";
+    public string ExtendedSummary => string.Join(" · ", new[]
+    {
+        string.IsNullOrWhiteSpace(TitleZh) ? "" : TitleZh,
+        Rating is int r ? $"评分 {r}/10" : "",
+        string.IsNullOrWhiteSpace(SeriesName) ? "" : "系列 " + SeriesName,
+        string.IsNullOrWhiteSpace(PublisherName) ? "" : PublisherName,
+        Favorite ? "已收藏" : "",
+        Watched ? "已看" : "",
+        SubtitleDisplay,
+    }.Where(x => x.Length > 0));
     public string DurationText => DurationSeconds > 0 ? MainViewModelFormatTime(DurationSeconds) : "--:--";
     public string ResolutionText => Width > 0 && Height > 0 ? $"{Width}×{Height}" : "";
     public string FpsText => Fps > 0 ? $"{Fps:0.##} fps" : "";

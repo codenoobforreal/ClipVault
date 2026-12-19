@@ -94,6 +94,8 @@ public sealed class AppConfig
     public string ExportFileNameTemplate { get; set; } = DefaultExportFileNameTemplate;
     public string? ExportDirectory { get; set; }
     public bool ExportRevealAfter { get; set; }
+    /// <summary>合并导出的新视频成功后自动入库（单段裁剪不自动入库）。</summary>
+    public bool ExportAutoIngest { get; set; } = true;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -180,6 +182,7 @@ public sealed class AppConfig
         ExportFileNameTemplate = other.ExportFileNameTemplate;
         ExportDirectory = other.ExportDirectory;
         ExportRevealAfter = other.ExportRevealAfter;
+        ExportAutoIngest = other.ExportAutoIngest;
     }
 
     private static string? NullIfBlank(string? value) => value?.Trim() is { Length: > 0 } trimmed ? trimmed : null;

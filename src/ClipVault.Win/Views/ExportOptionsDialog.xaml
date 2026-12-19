@@ -58,6 +58,8 @@
                 <CheckBox x:Name="ChaptersCheck" AutomationProperties.AutomationId="ExportChaptersCheck" Content="保留章节（MP4/MOV/MKV）" />
 
                 <TextBlock Text="导出之后" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
+                <CheckBox x:Name="AutoIngestCheck" AutomationProperties.AutomationId="ExportAutoIngestCheck"
+                          Content="合并后的视频自动入库（继承来源标题/演员/导演/类别/系列/出版商/备注；单段裁剪不自动入库）" />
                 <CheckBox x:Name="RevealCheck" AutomationProperties.AutomationId="ExportRevealCheck" Content="导出完成后打开所在文件夹" />
 
                 <Border Height="1" Background="{ThemeResource Border.Default}" Margin="0,4" />

@@ -14,6 +14,16 @@ public sealed class LibraryViewModel : ObservableObject
     private string _editActors = "";
     private string _editDirectors = "";
     private string _editCategories = "";
+    private string _editTitleZh = "";
+    private string _editRating = "";
+    private string _editSeries = "";
+    private string _editPublisher = "";
+    private string _editReleaseDate = "";
+    private string _editMagnet = "";
+    private string _editSubtitleMode = "auto";
+    private bool _editWatched;
+    private bool _editFavorite;
+    private string _editNotes = "";
     private string _statusText = "";
     private string _detailMessage = "";
     private string _countText = "";
@@ -122,6 +132,16 @@ public sealed class LibraryViewModel : ObservableObject
     public string EditActors { get => _editActors; set { if (Set(ref _editActors, value)) MarkDirty(); } }
     public string EditDirectors { get => _editDirectors; set { if (Set(ref _editDirectors, value)) MarkDirty(); } }
     public string EditCategories { get => _editCategories; set { if (Set(ref _editCategories, value)) MarkDirty(); } }
+    public string EditTitleZh { get => _editTitleZh; set { if (Set(ref _editTitleZh, value)) MarkDirty(); } }
+    public string EditRating { get => _editRating; set { if (Set(ref _editRating, value)) MarkDirty(); } }
+    public string EditSeries { get => _editSeries; set { if (Set(ref _editSeries, value)) MarkDirty(); } }
+    public string EditPublisher { get => _editPublisher; set { if (Set(ref _editPublisher, value)) MarkDirty(); } }
+    public string EditReleaseDate { get => _editReleaseDate; set { if (Set(ref _editReleaseDate, value)) MarkDirty(); } }
+    public string EditMagnet { get => _editMagnet; set { if (Set(ref _editMagnet, value)) MarkDirty(); } }
+    public string EditSubtitleMode { get => _editSubtitleMode; set { if (Set(ref _editSubtitleMode, value)) MarkDirty(); } }
+    public bool EditWatched { get => _editWatched; set { if (Set(ref _editWatched, value)) MarkDirty(); } }
+    public bool EditFavorite { get => _editFavorite; set { if (Set(ref _editFavorite, value)) MarkDirty(); } }
+    public string EditNotes { get => _editNotes; set { if (Set(ref _editNotes, value)) MarkDirty(); } }
 
     // ---------------------------------------------------------------- 筛选绑定
 
@@ -325,6 +345,16 @@ public sealed class LibraryViewModel : ObservableObject
             EditActors = "";
             EditDirectors = "";
             EditCategories = "";
+            EditTitleZh = "";
+            EditRating = "";
+            EditSeries = "";
+            EditPublisher = "";
+            EditReleaseDate = "";
+            EditMagnet = "";
+            EditSubtitleMode = "auto";
+            EditWatched = false;
+            EditFavorite = false;
+            EditNotes = "";
             RaiseDetailReadProps();
             return;
         }
@@ -333,6 +363,16 @@ public sealed class LibraryViewModel : ObservableObject
         EditActors = string.Join("、", e.Actors);
         EditDirectors = string.Join("、", e.Directors);
         EditCategories = string.Join("、", e.Categories);
+        EditTitleZh = e.TitleZh;
+        EditRating = e.Rating is int rating ? rating.ToString(CultureInfo.InvariantCulture) : "";
+        EditSeries = e.SeriesName;
+        EditPublisher = e.PublisherName;
+        EditReleaseDate = e.ReleaseDate;
+        EditMagnet = e.Magnet;
+        EditSubtitleMode = e.SubtitleMode;
+        EditWatched = e.Watched;
+        EditFavorite = e.Favorite;
+        EditNotes = e.Notes;
         RaiseDetailReadProps();
     }
 

@@ -8,7 +8,8 @@ public enum ImportMode
 
 public sealed class BackupManifest
 {
-    public const int SupportedSchemaVersion = 1;
+    /// <summary>v1：条目元数据；v2：增加扩展元数据、人员资料与图片资产（assets/）。</summary>
+    public const int SupportedSchemaVersion = 2;
 
     public string Format { get; set; } = "ClipVault.mblib";
     public int SchemaVersion { get; set; } = SupportedSchemaVersion;
@@ -17,18 +18,42 @@ public sealed class BackupManifest
     public int EntryCount { get; set; }
     public int PeopleCount { get; set; }
     public int CategoryCount { get; set; }
+    public int AssetCount { get; set; }
 }
 
 public sealed class BackupPerson
 {
     public string Name { get; set; } = "";
+    /// <summary>v1 兼容角色字段（取首个角色）；v2 使用 Roles 列表。</summary>
     public string Role { get; set; } = "";
+    public List<string> Roles { get; set; } = new();
+    public string RealName { get; set; } = "";
+    public List<string> FormerNames { get; set; } = new();
+    public string Birthday { get; set; } = "";
+    public string Birthplace { get; set; } = "";
+    public string Bio { get; set; } = "";
+    public string AvatarAsset { get; set; } = "";
+    public List<string> PhotoAssets { get; set; } = new();
 }
 
 public sealed class BackupEntry
 {
     public string Code { get; set; } = "";
     public string Title { get; set; } = "";
+    public string TitleZh { get; set; } = "";
+    public int? Rating { get; set; }
+    public string Series { get; set; } = "";
+    public string Publisher { get; set; } = "";
+    public string ReleaseDate { get; set; } = "";
+    public string Magnet { get; set; } = "";
+    public string SubtitleMode { get; set; } = "auto";
+    public bool SubtitleAutoDetected { get; set; }
+    public bool Watched { get; set; }
+    public string LastWatchedAt { get; set; } = "";
+    public int WatchCount { get; set; }
+    public bool Favorite { get; set; }
+    public string Notes { get; set; } = "";
+    public List<string> Images { get; set; } = new();
     public double DurationSeconds { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
@@ -57,12 +82,21 @@ public sealed class BackupEntry
     public List<string> Categories { get; set; } = new();
 }
 
+public sealed class BackupNamedEntity
+{
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+}
+
 public sealed class BackupLibrary
 {
     public int SchemaVersion { get; set; } = BackupManifest.SupportedSchemaVersion;
     public List<BackupEntry> Entries { get; set; } = new();
     public List<BackupPerson> People { get; set; } = new();
     public List<string> Categories { get; set; } = new();
+    public List<BackupNamedEntity> CategoryDetails { get; set; } = new();
+    public List<BackupNamedEntity> Series { get; set; } = new();
+    public List<BackupNamedEntity> Publishers { get; set; } = new();
 }
 
 public sealed class BackupArchive
@@ -75,6 +109,7 @@ public sealed class BackupExportResult
 {
     public string FilePath { get; init; } = "";
     public int EntryCount { get; init; }
+    public int AssetCount { get; init; }
     public long SizeBytes { get; init; }
     public string ExportedAt { get; init; } = "";
 }
@@ -89,4 +124,5 @@ public sealed class BackupImportSummary
     public List<long> MergedIds { get; init; } = new();
     public int MissingCount { get; init; }
     public List<long> MissingCreatedIds { get; init; } = new();
+    public int ImportedAssets { get; init; }
 }

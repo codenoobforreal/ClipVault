@@ -39,6 +39,7 @@ public sealed class SettingsTransferTests
             ExportFileNameTemplate = "{name}-{mode}-{count}",
             ExportDirectory = @"D:\exports",
             ExportRevealAfter = true,
+            ExportAutoIngest = false,
         };
         Assert.IsTrue(cfg.TryExportToFile(path, out string exportError), exportError);
         string json = File.ReadAllText(path);
@@ -55,8 +56,8 @@ public sealed class SettingsTransferTests
         Assert.AreEqual((cfg.ExportContainer, cfg.ExportCutMode, cfg.ExportOverwrite), (imported.ExportContainer, imported.ExportCutMode, imported.ExportOverwrite));
         Assert.AreEqual((cfg.ExportKeepAudio, cfg.ExportKeepSubtitles, cfg.ExportFastStart, cfg.ExportKeepMetadata, cfg.ExportKeepChapters),
             (imported.ExportKeepAudio, imported.ExportKeepSubtitles, imported.ExportFastStart, imported.ExportKeepMetadata, imported.ExportKeepChapters));
-        Assert.AreEqual((cfg.ExportFileNameTemplate, cfg.ExportDirectory, cfg.ExportRevealAfter),
-            (imported.ExportFileNameTemplate, imported.ExportDirectory, imported.ExportRevealAfter));
+        Assert.AreEqual((cfg.ExportFileNameTemplate, cfg.ExportDirectory, cfg.ExportRevealAfter, cfg.ExportAutoIngest),
+            (imported.ExportFileNameTemplate, imported.ExportDirectory, imported.ExportRevealAfter, imported.ExportAutoIngest));
     });
 
     [TestMethod]

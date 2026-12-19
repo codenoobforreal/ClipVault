@@ -18,6 +18,8 @@ public sealed class ExportOptions
     public string FileNameTemplate { get; set; } = AppConfig.DefaultExportFileNameTemplate;
     public string OutputDirectory { get; set; } = "";
     public bool RevealAfter { get; set; }
+    /// <summary>合并导出成功后自动入库；单段裁剪结果不自动入库。</summary>
+    public bool AutoIngest { get; set; } = true;
 
     public ExportOptions Normalize()
     {
@@ -30,6 +32,10 @@ public sealed class ExportOptions
     }
 
     public ExportOptions Clone() => (ExportOptions)MemberwiseClone();
+
+    /// <summary>仅合并结果（多段拼接）且未关闭自动入库开关时自动入库；单段裁剪默认不自动入库。</summary>
+    public bool ShouldAutoIngest(MergeResult? result)
+        => AutoIngest && result != null && result.SegmentCount > 1 && result.Mode != "single-cut";
 
     public string Extension => ExtensionOf(Container);
 
@@ -64,6 +70,7 @@ public sealed class ExportOptions
         FileNameTemplate = cfg.ExportFileNameTemplate,
         OutputDirectory = cfg.ExportDirectory ?? "",
         RevealAfter = cfg.ExportRevealAfter,
+        AutoIngest = cfg.ExportAutoIngest,
     }.Normalize();
 
     public void ApplyToConfig(AppConfig cfg)
@@ -80,6 +87,7 @@ public sealed class ExportOptions
         cfg.ExportFileNameTemplate = opts.FileNameTemplate;
         cfg.ExportDirectory = opts.OutputDirectory.Length > 0 ? opts.OutputDirectory : null;
         cfg.ExportRevealAfter = opts.RevealAfter;
+        cfg.ExportAutoIngest = opts.AutoIngest;
     }
 
     private static string Pick(string? value, string[] allowed, string fallback)

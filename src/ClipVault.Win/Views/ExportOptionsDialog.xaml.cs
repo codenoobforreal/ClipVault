@@ -30,7 +30,8 @@ public sealed partial class ExportOptionsDialog : Window
         SelectTag(OverwriteBox, options.Overwrite);
         (OutputDirBox.Text, TemplateBox.Text) = (options.OutputDirectory, options.FileNameTemplate);
         (AudioCheck.IsChecked, SubtitleCheck.IsChecked, FastStartCheck.IsChecked) = (options.KeepAudio, options.KeepSubtitles, options.FastStart);
-        (MetadataCheck.IsChecked, ChaptersCheck.IsChecked, RevealCheck.IsChecked) = (options.KeepMetadata, options.KeepChapters, options.RevealAfter);
+        (MetadataCheck.IsChecked, ChaptersCheck.IsChecked, RevealCheck.IsChecked, AutoIngestCheck.IsChecked) =
+            (options.KeepMetadata, options.KeepChapters, options.RevealAfter, options.AutoIngest);
         SkipDialogCheck.IsChecked = false;
     }
 
@@ -70,6 +71,7 @@ public sealed partial class ExportOptionsDialog : Window
             KeepMetadata = MetadataCheck.IsChecked == true,
             KeepChapters = ChaptersCheck.IsChecked == true,
             RevealAfter = RevealCheck.IsChecked == true,
+            AutoIngest = AutoIngestCheck.IsChecked == true,
         }.Normalize();
         _result = new ExportDialogResult { Options = options, SkipDialogFuture = SkipDialogCheck.IsChecked == true };
         Close();
