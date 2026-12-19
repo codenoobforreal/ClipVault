@@ -101,6 +101,13 @@
 //  40. M4 selftest report.AddCheck count must equal control_clipvault.cs ExpectedChecks["m4"];
 //      release-time zip verification fails on drift — sync the expected value when the scenario
 //      legitimately changes, or revert the selftest edit. [both trees]
+//  41. Selftest evidence detail must be built from snapshot locals: the detail argument of
+//      report.AddCheck(name, passed, detail) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs
+//      must not read mutable window/VM/timeline/player members (_vm, _player, _source, _edit,
+//      _mediaInfo, _keyframeSession, Timeline, EditPanel, controls, player, vm...); copy the
+//      message/range/index/selection into locals at assertion/action time, then build the detail
+//      string from those locals (later actions or resets otherwise leave detail printing stale
+//      state). [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
@@ -212,6 +219,7 @@ try
     errors.AddRange(CheckCheckCounts(root, gitRef));
     errors.AddRange(CheckGateTelemetry(root, gitRef));
     errors.AddRange(CheckExpectedChecksSync(root, gitRef));
+    errors.AddRange(CheckSelftestEvidenceSnapshot(root, gitRef));
     if (gitRef is null)
     {
         errors.AddRange(CheckFfmpegRuntime(root));
@@ -251,7 +259,7 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, and selftest-expected-sync rules intact");
+Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, and selftest-evidence-snapshot rules intact");
 return 0;
 
 // --------------------------------------------------------------------------- rules 1+2
@@ -2137,4 +2145,427 @@ static List<string> CheckSelftestShellBoundary(string root, string? gitRef)
         }
     }
     return errors;
+}
+
+// --------------------------------------------------------------------------- rule 41
+
+static List<string> CheckSelftestEvidenceSnapshot(string root, string? gitRef)
+{
+    var errors = new List<string>();
+    const string prefix = WinSrc + "/SelfTest/MainWindow.SelfTest";
+    // 可变窗口/VM/时间轴/播放器成员：detail 只能读取事先快照好的局部变量，不能直接读这些活状态。
+    var mutableRe = new Regex(
+        @"\b(?:_vm|_player|_source|_edit|_mediaInfo|_keyframeSession|_waveReady|_waveFailed|_thumbLoadCount|" +
+        @"_waveLoadCount|_thumbFramesShown|_editAwaitingVideo|Timeline|EditPanel|EditInfoBar|SegmentList|" +
+        @"EditUndoButton|EditRedoButton|ThumbToggle|WaveToggle|TimelineZoomBar|TimelineZoomTextBlock|" +
+        @"TimelineZoomSlider|TimelineScrollBar|TimelineFitButton|EditOpenVideoButton|SplitSegmentButton|" +
+        @"player|vm|flowVm|PlayerRoot|LibraryRoot|OpenButton|QualityBox|VolumeSlider|VolumeTextBlock|" +
+        @"MuteButton|ConfirmDialog|Root|LibraryView)\b");
+    foreach (var (rel, text) in SourceFiles(root, gitRef, ["*.cs"]))
+    {
+        if (!rel.StartsWith(prefix, StringComparison.Ordinal) || !rel.EndsWith(".cs", StringComparison.Ordinal))
+        {
+            continue;
+        }
+        foreach (var (callIndex, openParen) in FindAddCheckCalls(text))
+        {
+            var args = SplitTopLevelArguments(text, openParen);
+            if (args.Count < 3)
+            {
+                continue;
+            }
+            string detail = text[args[2].Start..args[2].End];
+            string code = MaskLiteralsAndComments(detail);
+            var hits = mutableRe.Matches(code).Select(m => m.Value).Distinct(StringComparer.Ordinal).ToList();
+            if (hits.Count == 0)
+            {
+                continue;
+            }
+            int line = LineNumberAt(text, callIndex);
+            errors.Add($"{rel}:{line}: report.AddCheck 的 detail 直接读取了可变成员 {string.Join("、", hits)}；" +
+                       "在断言/动作发生的当下先把消息、区间、序号或选中态快照到局部变量，再用这些快照局部变量拼 detail" +
+                       "（后续动作或重置会让直接读取的 detail 打印过期状态）；只改 detail 取值，不改断言");
+        }
+    }
+    return errors;
+}
+
+static List<(int Index, int OpenParen)> FindAddCheckCalls(string text)
+{
+    var calls = new List<(int Index, int OpenParen)>();
+    int i = 0;
+    while (i < text.Length)
+    {
+        int skipped = SkipLiteralOrComment(text, i, text.Length);
+        if (skipped > i)
+        {
+            i = skipped;
+            continue;
+        }
+        if (text[i] == 'A' && string.CompareOrdinal(text, i, "AddCheck", 0, 8) == 0 &&
+            (i == 0 || !IsCodeIdentChar(text[i - 1])) &&
+            (i + 8 == text.Length || !IsCodeIdentChar(text[i + 8])))
+        {
+            int p = i + 8;
+            while (p < text.Length && char.IsWhiteSpace(text[p]))
+            {
+                p++;
+            }
+            if (p < text.Length && text[p] == '(')
+            {
+                calls.Add((i, p));
+                i = p + 1;
+                continue;
+            }
+        }
+        i++;
+    }
+    return calls;
+}
+
+static bool IsCodeIdentChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
+// 跳过从 i 开始的注释、字符字面量或字符串字面量（含插值洞与嵌套字符串）；不是字面量时返回 i。
+static int SkipLiteralOrComment(string s, int i, int end)
+{
+    if (i >= end)
+    {
+        return i;
+    }
+    char c = s[i];
+    if (c == '/' && i + 1 < end)
+    {
+        if (s[i + 1] == '/')
+        {
+            int j = i + 2;
+            while (j < end && s[j] != '\n')
+            {
+                j++;
+            }
+            return j;
+        }
+        if (s[i + 1] == '*')
+        {
+            int j = i + 2;
+            while (j + 1 < end && !(s[j] == '*' && s[j + 1] == '/'))
+            {
+                j++;
+            }
+            return Math.Min(end, j + 2);
+        }
+    }
+    if (c == '\'')
+    {
+        int j = i + 1;
+        while (j < end)
+        {
+            if (s[j] == '\\')
+            {
+                j += 2;
+                continue;
+            }
+            if (s[j] == '\'')
+            {
+                return j + 1;
+            }
+            j++;
+        }
+        return end;
+    }
+    if (TryStringStart(s, i, end, out int quoteIndex, out bool verbatim, out bool interpolated))
+    {
+        return SkipQuotedString(s, quoteIndex, end, verbatim, interpolated);
+    }
+    return i;
+}
+
+static bool TryStringStart(string s, int i, int end, out int quoteIndex, out bool verbatim, out bool interpolated)
+{
+    quoteIndex = -1;
+    verbatim = false;
+    int j = i;
+    int dollars = 0;
+    while (j < end && s[j] == '$')
+    {
+        dollars++;
+        j++;
+    }
+    if (j < end && s[j] == '@')
+    {
+        verbatim = true;
+        j++;
+        while (j < end && s[j] == '$')
+        {
+            dollars++;
+            j++;
+        }
+    }
+    interpolated = dollars > 0;
+    if (j < end && s[j] == '"')
+    {
+        quoteIndex = j;
+        return true;
+    }
+    return false;
+}
+
+static int SkipQuotedString(string s, int quoteIndex, int end, bool verbatim, bool interpolated)
+{
+    int quotes = 0;
+    while (quoteIndex + quotes < end && s[quoteIndex + quotes] == '"')
+    {
+        quotes++;
+    }
+    if (quotes >= 3)
+    {
+        // 原始字符串字面量：按相同数量的连续引号收尾。
+        int j = quoteIndex + quotes;
+        while (j < end)
+        {
+            if (s[j] == '"')
+            {
+                int run = 0;
+                while (j + run < end && s[j + run] == '"')
+                {
+                    run++;
+                }
+                if (run >= quotes)
+                {
+                    return j + run;
+                }
+                j += run;
+                continue;
+            }
+            j++;
+        }
+        return end;
+    }
+    int k = quoteIndex + 1;
+    while (k < end)
+    {
+        char ch = s[k];
+        if (!verbatim && ch == '\\')
+        {
+            k += 2;
+            continue;
+        }
+        if (ch == '"')
+        {
+            if (verbatim && k + 1 < end && s[k + 1] == '"')
+            {
+                k += 2;
+                continue;
+            }
+            return k + 1;
+        }
+        if (interpolated && ch == '{')
+        {
+            if (k + 1 < end && s[k + 1] == '{')
+            {
+                k += 2;
+                continue;
+            }
+            k = SkipInterpolationHole(s, k + 1, end);
+            continue;
+        }
+        if (interpolated && ch == '}' && k + 1 < end && s[k + 1] == '}')
+        {
+            k += 2;
+            continue;
+        }
+        k++;
+    }
+    return end;
+}
+
+static int SkipInterpolationHole(string s, int i, int end)
+{
+    int depth = 0;
+    while (i < end)
+    {
+        int skipped = SkipLiteralOrComment(s, i, end);
+        if (skipped > i)
+        {
+            i = skipped;
+            continue;
+        }
+        char ch = s[i];
+        if (ch == '{')
+        {
+            depth++;
+        }
+        else if (ch == '}')
+        {
+            if (depth == 0)
+            {
+                return i + 1;
+            }
+            depth--;
+        }
+        i++;
+    }
+    return end;
+}
+
+static List<(int Start, int End)> SplitTopLevelArguments(string text, int openParen)
+{
+    var args = new List<(int Start, int End)>();
+    int depth = 0;
+    int start = openParen + 1;
+    int i = start;
+    while (i < text.Length)
+    {
+        int skipped = SkipLiteralOrComment(text, i, text.Length);
+        if (skipped > i)
+        {
+            i = skipped;
+            continue;
+        }
+        char ch = text[i];
+        if (ch == '(' || ch == '[' || ch == '{')
+        {
+            depth++;
+        }
+        else if (ch == ')')
+        {
+            if (depth == 0)
+            {
+                args.Add(TrimRange(text, start, i));
+                return args;
+            }
+            depth--;
+        }
+        else if ((ch == ']' || ch == '}') && depth > 0)
+        {
+            depth--;
+        }
+        else if (ch == ',' && depth == 0)
+        {
+            args.Add(TrimRange(text, start, i));
+            start = i + 1;
+        }
+        i++;
+    }
+    args.Add(TrimRange(text, start, text.Length));
+    return args;
+}
+
+static (int Start, int End) TrimRange(string text, int start, int end)
+{
+    while (start < end && char.IsWhiteSpace(text[start]))
+    {
+        start++;
+    }
+    while (end > start && char.IsWhiteSpace(text[end - 1]))
+    {
+        end--;
+    }
+    return (start, end);
+}
+
+// 把 detail 表达式里的字符串字面量文本/字符字面量/注释抹成空格，保留插值洞里的代码。
+static string MaskLiteralsAndComments(string code)
+{
+    var sb = new StringBuilder(code.Length);
+    AppendMaskedCode(code, 0, code.Length, sb);
+    return sb.ToString();
+}
+
+static void AppendMaskedCode(string s, int start, int end, StringBuilder sb)
+{
+    int i = start;
+    while (i < end)
+    {
+        char c = s[i];
+        if (c == '/' && i + 1 < end && s[i + 1] == '/')
+        {
+            while (i < end && s[i] != '\n')
+            {
+                sb.Append(' ');
+                i++;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < end && s[i + 1] == '*')
+        {
+            int j = SkipLiteralOrComment(s, i, end);
+            for (; i < j; i++)
+            {
+                sb.Append(' ');
+            }
+            continue;
+        }
+        if (c == '\'')
+        {
+            int j = SkipLiteralOrComment(s, i, end);
+            for (; i < j; i++)
+            {
+                sb.Append(' ');
+            }
+            continue;
+        }
+        if (TryStringStart(s, i, end, out int quoteIndex, out bool verbatim, out bool interpolated))
+        {
+            i = AppendMaskedString(s, i, quoteIndex, end, verbatim, interpolated, sb);
+            continue;
+        }
+        sb.Append(c);
+        i++;
+    }
+}
+
+static int AppendMaskedString(string s, int tokenStart, int quoteIndex, int end, bool verbatim, bool interpolated, StringBuilder sb)
+{
+    int quotes = 0;
+    while (quoteIndex + quotes < end && s[quoteIndex + quotes] == '"')
+    {
+        quotes++;
+    }
+    int after = SkipQuotedString(s, quoteIndex, end, verbatim, interpolated);
+    for (int i = tokenStart; i < after && i < end; i++)
+    {
+        sb.Append(' ');
+    }
+    if (quotes >= 3 || !interpolated)
+    {
+        return after;
+    }
+    int k = quoteIndex + 1;
+    while (k < end)
+    {
+        char ch = s[k];
+        if (!verbatim && ch == '\\')
+        {
+            k += 2;
+            continue;
+        }
+        if (ch == '"')
+        {
+            if (verbatim && k + 1 < end && s[k + 1] == '"')
+            {
+                k += 2;
+                continue;
+            }
+            break;
+        }
+        if (ch == '{')
+        {
+            if (k + 1 < end && s[k + 1] == '{')
+            {
+                k += 2;
+                continue;
+            }
+            int holeEnd = SkipInterpolationHole(s, k + 1, end);
+            if (holeEnd > k + 1)
+            {
+                sb.Append(' ');
+                AppendMaskedCode(s, k + 1, holeEnd - 1, sb);
+                sb.Append(' ');
+            }
+            k = holeEnd;
+            continue;
+        }
+        k++;
+    }
+    return after;
 }

@@ -76,8 +76,15 @@ public sealed partial class MainWindow
                 && vm.EditTitle == "ClipVault M1 元数据测试"
                 && vm.IsOnline
                 && vm.TechnicalSummary.Contains("3840×2160");
+            bool libraryUiPlayerVisible = PlayerRoot.Visibility == Visibility.Visible;
+            bool libraryUiLibraryVisible = LibraryRoot.Visibility == Visibility.Visible;
+            int libraryUiEntryCount = vm.Entries.Count;
+            string libraryUiSelectedTitle = vm.SelectedEntry?.TitleDisplay ?? "无";
+            string libraryUiEditCode = vm.EditCode;
+            string libraryUiEditTitle = vm.EditTitle;
+            string libraryUiTechnicalSummary = vm.TechnicalSummary;
             report.AddCheck("媒体库界面加载列表并回填编辑字段", uiLoaded,
-                $"PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}，LibraryView.Visible={LibraryRoot.Visibility == Visibility.Visible}，条目数={vm.Entries.Count}，选中={(vm.SelectedEntry?.TitleDisplay ?? "无")}，编号框={vm.EditCode}，标题框={vm.EditTitle}，技术摘要={vm.TechnicalSummary}");
+                $"PlayerRoot.Visible={libraryUiPlayerVisible}，LibraryView.Visible={libraryUiLibraryVisible}，条目数={libraryUiEntryCount}，选中={libraryUiSelectedTitle}，编号框={libraryUiEditCode}，标题框={libraryUiEditTitle}，技术摘要={libraryUiTechnicalSummary}");
 
             bool libraryPickerCalled = false;
             var flowUi = new FakeLibraryWorkspaceUi
@@ -94,8 +101,10 @@ public sealed partial class MainWindow
             var flowVm = wsFlow.ViewModel;
             bool uiIngestOk = libraryPickerCalled && uiIngest.Count == 1 && !uiIngest[0].Created && uiIngest[0].EntryId == ingest.EntryId
                 && flowVm.Entries.Count == 2 && flowVm.StatusText.Contains("已存在 1 条");
+            int flowEntryCount = flowVm.Entries.Count;
+            string flowStatusText = flowVm.StatusText;
             report.AddCheck("文件选择器入口：媒体库入库（已存在原片复用）", uiIngestOk,
-                $"选择器被调用={libraryPickerCalled}，结果数={uiIngest.Count}，created={(uiIngest.Count > 0 ? uiIngest[0].Created.ToString() : "无")}，id={(uiIngest.Count > 0 ? uiIngest[0].EntryId : 0)}，条目数={flowVm.Entries.Count}，状态栏={flowVm.StatusText}");
+                $"选择器被调用={libraryPickerCalled}，结果数={uiIngest.Count}，created={(uiIngest.Count > 0 ? uiIngest[0].Created.ToString() : "无")}，id={(uiIngest.Count > 0 ? uiIngest[0].EntryId : 0)}，条目数={flowEntryCount}，状态栏={flowStatusText}");
             LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
 
             vm.EditTitle = "界面保存的新标题";
@@ -106,15 +115,17 @@ public sealed partial class MainWindow
                 && afterUiSave.Actors.SequenceEqual(LibrarySavedActors)
                 && vm.SelectedEntry?.Title == "界面保存的新标题"
                 && vm.StatusText.Contains("已保存");
+            string saveStatusText = vm.StatusText;
             report.AddCheck("界面编辑并保存元数据", uiSaveOk,
-                $"保存成功={savedUi}，标题={afterUiSave.Title}，演员=[{string.Join(",", afterUiSave.Actors)}]，状态栏={vm.StatusText}");
+                $"保存成功={savedUi}，标题={afterUiSave.Title}，演员=[{string.Join(",", afterUiSave.Actors)}]，状态栏={saveStatusText}");
 
             bool reprobed = await LibraryView.Workspace.ReprobeSelectedAsync();
             var afterReprobe = reopened.GetById(ingest.EntryId)!;
             bool reprobeOk = reprobed && afterReprobe.Width == probe.Video?.Width && afterReprobe.Height == probe.Video?.Height
                 && afterReprobe.VideoCodec == probe.Video?.Codec && vm.StatusText.Contains("重新探测");
+            string reprobeStatusText = vm.StatusText;
             report.AddCheck("界面重新探测原片并回填技术参数", reprobeOk,
-                $"成功={reprobed}，{afterReprobe.Width}×{afterReprobe.Height}，{afterReprobe.VideoCodec}，状态栏={vm.StatusText}");
+                $"成功={reprobed}，{afterReprobe.Width}×{afterReprobe.Height}，{afterReprobe.VideoCodec}，状态栏={reprobeStatusText}");
 
             // ---------- 8a. 真实外部播放器进程启动（系统默认播放器） ----------
             LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
@@ -179,8 +190,9 @@ public sealed partial class MainWindow
             report.Metrics["external_player_exe"] = extExe;
             report.Metrics["external_player_title"] = extTitle;
             report.Metrics["external_player_cleaned"] = extCleanupKilled && extExited;
+            string externalStatusText = vm.StatusText;
             report.AddCheck("真实外部播放器进程启动（系统默认播放器）", externalOk,
-                $"pid={extPid}，进程={extName}，可执行={extExe}，标题=「{extTitle}」，启动后存活={extAlive}，已清理退出={extExited}，状态栏={vm.StatusText}");
+                $"pid={extPid}，进程={extName}，可执行={extExe}，标题=「{extTitle}」，启动后存活={extAlive}，已清理退出={extExited}，状态栏={externalStatusText}");
 
             // ---------- 8b. 从媒体库打开条目进入应用内播放器 ----------
             long seqBeforePlayer = _source.FileLoadedSeq;
@@ -188,8 +200,11 @@ public sealed partial class MainWindow
             bool playerLoaded = await WaitForFileLoadedAsync(seqBeforePlayer, 10000, videoPath);
             bool playerViewOk = playerLoaded && PlayerRoot.Visibility == Visibility.Visible && LibraryRoot.Visibility != Visibility.Visible
                 && _player is { IsInitialized: true };
+            bool playerEntryPlayerVisible = PlayerRoot.Visibility == Visibility.Visible;
+            bool playerEntryLibraryVisible = LibraryRoot.Visibility == Visibility.Visible;
+            bool? playerEntryMpvInitialized = _player?.IsInitialized;
             report.AddCheck("从媒体库打开条目进入应用内播放器", playerViewOk,
-                $"加载完成={playerLoaded}，PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}，LibraryView.Visible={LibraryRoot.Visibility == Visibility.Visible}，mpv 初始化={_player?.IsInitialized}");
+                $"加载完成={playerLoaded}，PlayerRoot.Visible={playerEntryPlayerVisible}，LibraryView.Visible={playerEntryLibraryVisible}，mpv 初始化={playerEntryMpvInitialized}");
 
             // ---------- 8c. 窗口拖放：AllowDrop + 落点处理器 ----------
             ShowLibraryView();
@@ -198,8 +213,10 @@ public sealed partial class MainWindow
             await HandleDroppedPathsAsync(new[] { videoPath });
             bool dropLoaded = await WaitForFileLoadedAsync(seqBeforeDrop, 10000, videoPath);
             bool dropOk = overCopy && dropLoaded && PlayerRoot.Visibility == Visibility.Visible && LibraryRoot.Visibility != Visibility.Visible;
+            bool dropPlayerVisible = PlayerRoot.Visibility == Visibility.Visible;
+            bool dropLibraryVisible = LibraryRoot.Visibility == Visibility.Visible;
             report.AddCheck("窗口拖放视频：DragOver 接受并加载到播放器", dropOk,
-                $"AllowDrop={overCopy}（WinUI 无法进程内构造 DragEventArgs，经 OnDrop 同一落点处理器验证），Drop 后加载完成={dropLoaded}，PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}，LibraryView.Visible={LibraryRoot.Visibility == Visibility.Visible}");
+                $"AllowDrop={overCopy}（WinUI 无法进程内构造 DragEventArgs，经 OnDrop 同一落点处理器验证），Drop 后加载完成={dropLoaded}，PlayerRoot.Visible={dropPlayerVisible}，LibraryView.Visible={dropLibraryVisible}");
 
             // ---------- 8d. 播放器「打开视频」文件选择器路径 ----------
             long seqBeforePick = _source.FileLoadedSeq;
@@ -213,8 +230,9 @@ public sealed partial class MainWindow
             finally { PlayerFilePickerOverride = null; }
             bool pickLoaded = await WaitForFileLoadedAsync(seqBeforePick, 10000, videoPath);
             bool pickOk = playerPickerCalled && pickLoaded && PlayerRoot.Visibility == Visibility.Visible;
+            bool pickPlayerVisible = PlayerRoot.Visibility == Visibility.Visible;
             report.AddCheck("文件选择器入口：播放器打开视频", pickOk,
-                $"选择器被调用={playerPickerCalled}，加载完成={pickLoaded}，PlayerRoot.Visible={PlayerRoot.Visibility == Visibility.Visible}");
+                $"选择器被调用={playerPickerCalled}，加载完成={pickLoaded}，PlayerRoot.Visible={pickPlayerVisible}");
 
             ShowLibraryView();
             LibraryView.Workspace.ReloadSelecting(ingest.EntryId);

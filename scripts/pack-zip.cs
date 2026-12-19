@@ -16,6 +16,11 @@
 //   git tag -a vX.Y.Z -m "vX.Y.Z"
 //   dotnet run scripts/pack-zip.cs [-- --verify]
 //   --verify 在打包完成后对 dist 产物跑 doctor 与全部 --selftest* 场景（使用隔离根目录）。
+//   dotnet run scripts/pack-zip.cs -- --check-note <file>
+//   --check-note 只校验指定发布说明文本（占位符与易变指标）不打包；通过返回 0，失败返回 1。
+//
+// 发布说明只引用稳定的门禁阶段与检查计数；wall/ready/内存/耗时等随重跑漂移的数值
+// 留在 .artifacts/gate-full-*.log 证据里，打包与 --check-note 都会拒绝这类易变指标。
 
 using System.Diagnostics;
 using System.IO.Compression;
@@ -25,21 +30,57 @@ using System.Text.RegularExpressions;
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
 bool verify = false;
-foreach (var arg in args)
+string? checkNotePath = null;
+for (int i = 0; i < args.Length; i++)
 {
+    string arg = args[i];
+    if (arg.StartsWith("--check-note=", StringComparison.Ordinal))
+    {
+        checkNotePath = arg["--check-note=".Length..];
+        if (checkNotePath.Length == 0)
+        {
+            Console.Error.WriteLine("[pack-zip] 错误：--check-note 缺少文件路径（--help 查看用法）");
+            return 2;
+        }
+        continue;
+    }
     switch (arg)
     {
         case "-h" or "--help":
-            Console.WriteLine("用法: dotnet run scripts/pack-zip.cs -- [--verify]");
-            Console.WriteLine("  --verify  打包完成后在 dist 产物上运行 doctor 与全部 --selftest* 场景（使用隔离根目录）");
+            PrintUsage();
             return 0;
         case "--verify":
             verify = true;
+            break;
+        case "--check-note":
+            if (i + 1 >= args.Length)
+            {
+                Console.Error.WriteLine("[pack-zip] 错误：--check-note 缺少文件路径（--help 查看用法）");
+                return 2;
+            }
+            checkNotePath = args[++i];
             break;
         default:
             Console.Error.WriteLine($"[pack-zip] 错误：未知参数 {arg}（--help 查看用法）");
             return 2;
     }
+}
+
+if (checkNotePath is not null)
+{
+    if (!File.Exists(checkNotePath))
+    {
+        Console.Error.WriteLine($"[pack-zip] 错误：找不到发布说明文件 {checkNotePath}");
+        return 1;
+    }
+    string? noteError = ValidateReleaseNote(checkNotePath, File.ReadAllText(checkNotePath));
+    if (noteError is not null)
+    {
+        Console.Error.WriteLine(noteError);
+        return 1;
+    }
+    Console.WriteLine($"[pack-zip] PASS: 发布说明 {checkNotePath} 校验通过（无占位符与易变指标）");
+    return 0;
 }
 
 string root = FindRepoRoot(Environment.CurrentDirectory);
@@ -54,20 +95,17 @@ if (version.Length == 0)
 string zipName = $"ClipVault-{version}.zip";
 string zipPath = Path.Combine(distDir, zipName);
 
-// 发布说明必须存在且不能残留占位符：tag 与发布说明在发布点必须闭合，不能事后 amend 重打标签
+// 发布说明必须存在且不能残留占位符或易变指标：tag 与发布说明在发布点必须闭合，不能事后 amend 重打标签
 string releaseNote = Path.Combine(root, "docs", "releases", version + ".md");
 if (!File.Exists(releaseNote))
 {
     throw new InvalidOperationException(
         $"[pack-zip] 错误：缺少发布说明 docs/releases/{version}.md；先按发布流程写发布说明并提交，再打 tag 打包");
 }
-var placeholder = Regex.Match(File.ReadAllText(releaseNote),
-    @"(?<![A-Za-z0-9])(PLACEHOLDER|TODO|TBD|FIXME)(?![A-Za-z0-9])", RegexOptions.IgnoreCase);
-if (placeholder.Success)
+string? releaseNoteError = ValidateReleaseNote($"docs/releases/{version}.md", File.ReadAllText(releaseNote));
+if (releaseNoteError is not null)
 {
-    throw new InvalidOperationException(
-        $"[pack-zip] 错误：发布说明 docs/releases/{version}.md 含未填写占位符 '{placeholder.Value}'；" +
-        "先填入实测值或删掉该数字，再按发布流程提交与打 tag");
+    throw new InvalidOperationException(releaseNoteError);
 }
 
 Console.WriteLine($"[pack-zip] version: {version}");
@@ -272,6 +310,45 @@ static int RunStreamed(string exe, string workdir, string[] processArgs)
     using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"cannot start {exe}");
     proc.WaitForExit();
     return proc.ExitCode;
+}
+
+static void PrintUsage()
+{
+    Console.WriteLine("用法: dotnet run scripts/pack-zip.cs -- [--verify] [--check-note <file>]");
+    Console.WriteLine("  --verify             打包完成后在 dist 产物上运行 doctor 与全部 --selftest* 场景（使用隔离根目录）");
+    Console.WriteLine("  --check-note <file>  只校验指定发布说明文本（拒绝占位符与易变指标），不打包；通过返回 0，失败返回 1");
+}
+
+// 发布说明只允许稳定的阶段与检查计数；占位符与随重跑漂移的数值（耗时/内存/性能）一律拒绝
+static string? ValidateReleaseNote(string displayPath, string text)
+{
+    var placeholder = Regex.Match(text,
+        @"(?<![A-Za-z0-9])(PLACEHOLDER|TODO|TBD|FIXME)(?![A-Za-z0-9])", RegexOptions.IgnoreCase);
+    if (placeholder.Success)
+    {
+        return $"[pack-zip] 错误：发布说明 {displayPath} 含未填写占位符 '{placeholder.Value}'；" +
+               "先填入实测值或删掉该数字，再按发布流程提交与打 tag";
+    }
+    string[] volatilePatterns =
+    [
+        @"\bwall\s*=",
+        @"\bready\s*=",
+        @"\bmedian_ready\b",
+        @"\bws\s*=",
+        @"\bpriv\s*=",
+        @"\bMiB\b",
+        @"耗时\s*\d+(?:\.\d+)?\s*(?:s|ms|秒)",
+    ];
+    foreach (string pattern in volatilePatterns)
+    {
+        var hit = Regex.Match(text, pattern, RegexOptions.IgnoreCase);
+        if (hit.Success)
+        {
+            return $"[pack-zip] 错误：发布说明 {displayPath} 含易变指标 '{hit.Value}'（匹配 {pattern}）；" +
+                   "发布说明只引用稳定的门禁阶段与检查计数，wall/ready/内存/耗时等数值留在 .artifacts/gate-full-*.log 证据里";
+        }
+    }
+    return null;
 }
 
 static string FindRepoRoot(string start)
