@@ -529,7 +529,9 @@ static int CmdSelftest(string[] argv)
     }
     if (passed)
     {
-        SaveSelftestStamp(stampPath, fingerprint, scenario, checks.Count);
+        // 跑完后重算指纹：首次运行会在隔离 root 里创建默认 config.json，用跑完后的状态记录，
+        // 下一次同输入运行时才能匹配复用。
+        SaveSelftestStamp(stampPath, SelftestFingerprint(target, video, scenario, selftestArgs), scenario, checks.Count);
     }
     else if (File.Exists(stampPath))
     {
