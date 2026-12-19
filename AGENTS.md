@@ -21,4 +21,8 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 
 ## 本地版本发布
 
+版本号按 SemVer 分级递增（不是每次都加 `y`）：`z` 只用于 bug 修复、界面润色、文档/内部重构，且没有新增用户可见能力、没有不兼容的数据格式变化；`y` 用于新增用户可见功能、行为语义变化，以及 `0.x` 阶段的不兼容变更；`x` 只在 `1.0.0` 之后用于不兼容变更。`0.x` 阶段不主动升 `1.0.0`，只有宣布稳定并承诺配置文件、项目文件、`.mblib` 兼容策略时才升。版本号只增不减、不复用、不回退；已推送的 tag 不改名不重打（未推送且最终校验导致树变化时按 verify 规则删重建）。
+
+发布前把 `src/ClipVault.Win/ClipVault.Win.csproj` 的 `<Version>` 同步为本次 `X.Y.Z`；`scripts/pack-zip.cs` 强制校验 HEAD tag 为合法 `vX.Y.Z`、严格大于历史最新版本、等于 csproj `<Version>`、等于 `docs/releases/vX.Y.Z.md` 标题，任一不符拒绝打包。
+
 本地完成，不依赖 GitHub Release：gate `--full` 全绿 → 用 `scripts/release-note.cs` 创建发布说明 `docs/releases/vX.Y.Z.md`，填写后提交 → 打 tag → `pack` → `pack-zip` → push main/tag → `dist/` 只留最新 zip，保留 `.artifacts` 取证。

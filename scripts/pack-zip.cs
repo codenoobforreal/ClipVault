@@ -1,7 +1,7 @@
 #!/usr/bin/env dotnet
 // ClipVault 用户视角发布包：在 dist/ 下维护唯一一个带版本号的 zip（dist/ClipVault-<tag>.zip，顶层为 ClipVault/，解压即用）。
-// 版本标识 = 当前 HEAD 上的 tag：以 git tag 为准（csproj 的 <Version> 在历史 tag 中不可信），只认 HEAD 指向的 tag（git tag --points-at HEAD），
-// zip 名严格等于发布 tag；HEAD 没打 tag 直接报错。仅当 zip 不存在或失效才重新 publish + 压缩。用法（须先打 tag）：
+// 版本标识 = 当前 HEAD 上的 tag（只认 git tag --points-at HEAD）：必须为合法 vX.Y.Z、严格大于历史最新版本，
+// 且等于 csproj <Version> 与 docs/releases/vX.Y.Z.md 标题；任一不符直接报错。仅当 zip 不存在或失效才重新 publish + 压缩。用法（须先打 tag）：
 //   dotnet run scripts/pack-zip.cs [-- --verify]（对 dist 跑 doctor 与全部 --selftest*）；或 -- --check-note <file>（只校验发布说明文本，不打包）。
 // 发布说明只引用稳定的门禁阶段与检查计数；wall/ready/内存/耗时等易变数值留在 .artifacts/gate-full-*.log 证据里。
 
@@ -74,12 +74,29 @@ string zipName = $"ClipVault-{version}.zip";
 string zipPath = Path.Combine(distDir, zipName);
 
 // 发布说明必须存在且不能残留占位符或易变指标：tag 与发布说明在发布点必须闭合，不能事后 amend 重打标签
+if (!TryParseVersionTag(version, out var currentVersion))
+    throw new InvalidOperationException($"[pack-zip] 错误：HEAD tag '{version}' 不是合法 vX.Y.Z 版本标签");
+var previousVersion = PreviousReleaseVersion(root, version);
+if (previousVersion is not null && CompareVersion(currentVersion, previousVersion.Value) <= 0)
+    throw new InvalidOperationException(
+        $"[pack-zip] 错误：版本 {version} 必须严格大于历史最新版本 v{previousVersion.Value.Major}.{previousVersion.Value.Minor}.{previousVersion.Value.Patch}（版本号只增不减、不复用）");
+string bareVersion = $"{currentVersion.Major}.{currentVersion.Minor}.{currentVersion.Patch}";
+string csprojPath = Path.Combine(root, "src", "ClipVault.Win", "ClipVault.Win.csproj");
+string csprojVersion = ReadCsprojVersion(csprojPath);
+if (csprojVersion != bareVersion)
+    throw new InvalidOperationException(
+        $"[pack-zip] 错误：src/ClipVault.Win/ClipVault.Win.csproj 的 Version 为 '{csprojVersion}'，与发布 tag {version} 不一致；先同步 csproj Version 为 {bareVersion} 再提交和打 tag");
 string releaseNote = Path.Combine(root, "docs", "releases", version + ".md");
 if (!File.Exists(releaseNote)) throw new InvalidOperationException($"[pack-zip] 错误：缺少发布说明 docs/releases/{version}.md；先按发布流程写发布说明并提交，再打 tag 打包");
-string? releaseNoteError = ValidateReleaseNote($"docs/releases/{version}.md", File.ReadAllText(releaseNote));
+string releaseNoteText = File.ReadAllText(releaseNote);
+string releaseHeading = releaseNoteText.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.Length > 0) ?? "";
+if (releaseHeading != $"# {version}")
+    throw new InvalidOperationException(
+        $"[pack-zip] 错误：发布说明 docs/releases/{version}.md 标题为 '{releaseHeading}'，必须为 '# {version}'");
+string? releaseNoteError = ValidateReleaseNote($"docs/releases/{version}.md", releaseNoteText);
 if (releaseNoteError is not null) throw new InvalidOperationException(releaseNoteError);
 
-Console.WriteLine($"[pack-zip] version: {version}");
+Console.WriteLine($"[pack-zip] version: {version}（csproj Version、发布说明标题与 tag 一致，严格大于上一版本）");
 Console.WriteLine($"[pack-zip] target: {zipPath}");
 if (File.Exists(zipPath) && IsUsableZip(zipPath))
 {
@@ -237,6 +254,38 @@ static void PrintUsage()
     Console.WriteLine("用法: dotnet run scripts/pack-zip.cs -- [--verify] [--check-note <file>]");
     Console.WriteLine("  --verify             打包完成后在 dist 产物上运行 doctor 与全部 --selftest* 场景（使用隔离根目录）");
     Console.WriteLine("  --check-note <file>  只校验指定发布说明文本（拒绝占位符与易变指标），不打包；通过返回 0，失败返回 1");
+}
+
+static string ReadCsprojVersion(string path)
+{
+    var document = System.Xml.Linq.XDocument.Load(path);
+    return (document.Descendants().FirstOrDefault(element => element.Name.LocalName == "Version")?.Value ?? "").Trim();
+}
+
+static bool TryParseVersionTag(string tag, out (int Major, int Minor, int Patch) version)
+{
+    version = default;
+    var match = Regex.Match(tag, @"^v(\d+)\.(\d+)\.(\d+)$");
+    if (!match.Success) return false;
+    version = (int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), int.Parse(match.Groups[3].Value));
+    return true;
+}
+
+static int CompareVersion((int Major, int Minor, int Patch) a, (int Major, int Minor, int Patch) b)
+    => a.Major != b.Major ? a.Major.CompareTo(b.Major) : a.Minor != b.Minor ? a.Minor.CompareTo(b.Minor) : a.Patch.CompareTo(b.Patch);
+
+static (int Major, int Minor, int Patch)? PreviousReleaseVersion(string workdir, string currentTag)
+{
+    string tags = RunGit(workdir, ["tag", "--list", "v*"]);
+    (int Major, int Minor, int Patch)? best = null;
+    foreach (string raw in tags.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+    {
+        string tag = raw.Trim();
+        if (tag.Length == 0 || tag == currentTag) continue;
+        if (!TryParseVersionTag(tag, out var version)) continue;
+        if (best is null || CompareVersion(version, best.Value) > 0) best = version;
+    }
+    return best;
 }
 
 // 发布说明只允许稳定的阶段与检查计数；占位符与随重跑漂移的数值（耗时/内存/性能）一律拒绝
