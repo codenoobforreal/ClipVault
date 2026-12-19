@@ -494,37 +494,12 @@ public sealed partial class MainWindow
         string source = _source.OriginalPath ?? _edit.Plan.OriginalPath ?? "";
         double duration = _edit.Plan.Duration > 0 ? _edit.Plan.Duration : _source.Duration;
         int effective = ExportPlanner.BuildEffectiveSegments(_edit.Plan.Segments, duration, options.CutMode).Count;
-        string baseName = ExportNaming.SuggestBaseName(options.FileNameTemplate, source, options.CutMode, effective, DateTime.Now);
-        string suggested = baseName + options.Extension;
-        string? directory = string.IsNullOrWhiteSpace(options.OutputDirectory)
-            ? Path.GetDirectoryName(source)
-            : options.OutputDirectory;
-        if (string.IsNullOrWhiteSpace(directory))
-            return null;
-        Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, suggested);
-        if (!File.Exists(path))
-            return path;
-        if (options.Overwrite == "overwrite")
-            return path;
-        if (options.Overwrite == "rename")
-            return UniqueExportPath(path);
-        bool overwrite = await ConfirmDialog.ShowAsync(_mainHwnd, $"输出文件已存在：\n{path}\n是否覆盖？", "覆盖");
-        return overwrite ? path : null;
-    }
-
-    private static string UniqueExportPath(string path)
-    {
-        string dir = Path.GetDirectoryName(path) ?? "";
-        string stem = Path.GetFileNameWithoutExtension(path);
-        string ext = Path.GetExtension(path);
-        for (int i = 1; i < 10000; i++)
-        {
-            string candidate = Path.Combine(dir, $"{stem}_{i}{ext}");
-            if (!File.Exists(candidate))
-                return candidate;
-        }
-        return path;
+        var target = ExportTarget.Resolve(source, options, effective, DateTime.Now);
+        Directory.CreateDirectory(target.Directory);
+        if (!target.NeedsOverwriteConfirm)
+            return target.Path;
+        bool overwrite = await ConfirmDialog.ShowAsync(_mainHwnd, $"输出文件已存在：\n{target.Path}\n是否覆盖？", "覆盖");
+        return overwrite ? target.Path : null;
     }
 
     private static async Task RevealExportAsync(string outputPath)
