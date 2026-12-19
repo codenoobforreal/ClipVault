@@ -47,6 +47,8 @@ public sealed partial class SettingsDialog : Window
             }
         }
         SeekStepBox.Text = Text(cfg.SeekStepSeconds);
+        ShowThumbnailsCheck.IsChecked = cfg.ShowThumbnails;
+        ShowWaveformCheck.IsChecked = cfg.ShowWaveform;
         KeyframeWindowBox.Text = Text(cfg.KeyframeWindowSeconds);
         KeyframeThreadsBox.Text = Text(cfg.KeyframeThreads);
         KeyframeCacheCapacityBox.Text = Text(cfg.KeyframeCacheCapacity);
@@ -117,6 +119,8 @@ public sealed partial class SettingsDialog : Window
             FfprobePath = FfprobePathBox.Text,
             LibmpvPath = LibmpvPathBox.Text,
             DefaultQuality = DefaultQualityBox.SelectedItem is ComboBoxItem { Tag: string key } ? key : "source",
+            ShowThumbnails = ShowThumbnailsCheck.IsChecked == true,
+            ShowWaveform = ShowWaveformCheck.IsChecked == true,
             SeekStepSeconds = seek,
             KeyframeWindowSeconds = window,
             KeyframeThreads = threads,

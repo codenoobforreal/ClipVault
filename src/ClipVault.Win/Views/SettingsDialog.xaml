@@ -10,7 +10,7 @@
         </Grid.KeyboardAccelerators>
         <StackPanel Spacing="12">
             <TextBlock Text="应用设置" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-            <TextBlock Text="保存后写入 config.json：关键帧解析、缓存与快进步长立即生效；默认预览画质与工具路径下次启动生效。越界数值会自动收敛到允许范围。"
+            <TextBlock Text="保存后写入 config.json：关键帧解析、缓存、快进步长与剪辑台缩略图/声波开关立即生效；默认预览画质与工具路径下次启动生效。越界数值会自动收敛到允许范围。"
                        Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" />
 
             <TextBlock Text="播放" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
@@ -33,6 +33,10 @@
                     <TextBox x:Name="SeekStepBox" AutomationProperties.AutomationId="SeekStepBox" Height="30" />
                 </StackPanel>
             </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="16">
+                <CheckBox x:Name="ShowThumbnailsCheck" AutomationProperties.AutomationId="ShowThumbnailsCheck" Content="剪辑台显示缩略图条" />
+                <CheckBox x:Name="ShowWaveformCheck" AutomationProperties.AutomationId="ShowWaveformCheck" Content="剪辑台显示声波图" />
+            </StackPanel>
 
             <TextBlock Text="关键帧解析（仅进入剪辑台后运行）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,4,0,0" />
             <Grid ColumnSpacing="12">

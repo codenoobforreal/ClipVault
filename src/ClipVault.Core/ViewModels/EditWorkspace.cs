@@ -14,26 +14,37 @@ public interface IEditWorkspaceUi
 
 /// <summary>
 /// 剪辑工作台 module：持有剪辑规划（EditPlan）与剪辑台界面状态编排——
-/// 进入剪辑即生成并选中「整片」默认片段；未选中时 I/O 新建片段（I 设待定起点、O 设终点并回到未选中，允许与已有片段重叠），
-/// 选中时 I/O 调整该片段起止；起点必须早于终点；删除选中片段保留一级撤销；导出取消与进度/文案。
-/// 窗口只做绑定、选择器、面板切换与缩略图位图显示。
+/// 进入剪辑即生成并选中「整片」默认片段；选中片段时 I/O 只调整该片段起止（不看播放头是否在片段内），
+/// 未选中任何片段（Esc 取消选中）时 I/O 新建片段（I 设待定起点、O 设终点提交后回到未选中，允许与已有片段重叠）；
+/// 起点必须早于终点；所有片段变更（新增/调整/删除/分割/重排/清空）进入多步快照撤销/重做栈（上限 100 步）；
+/// 导出取消与进度/文案。窗口只做绑定、选择器、面板切换与缩略图/声波位图显示。
 /// </summary>
 public sealed class EditWorkspace
 {
+    public const int MaxUndoSteps = 100;
+
     private readonly MainViewModel _vm;
     private readonly IEditWorkspaceUi _ui;
     private readonly string _ffmpegPath;
     private readonly string _ffprobePath;
     private readonly EditPlan _plan = new();
+    private readonly List<HistoryEntry> _undo = new();
+    private readonly List<HistoryEntry> _redo = new();
     private bool _editing;
     private CancellationTokenSource? _exportCts;
     private double? _pendingStart;
     private ClipSegment? _defaultSegment;
     private bool _defaultTouched;
     private bool _syncingSegments;
-    private DeletedSegment? _lastDeleted;
 
-    private sealed record DeletedSegment(int Position, int GenerationIndex, string SourcePath, double StartSeconds, double EndSeconds);
+    private sealed record SegmentSnapshot(
+        IReadOnlyList<ClipSegment> Segments,
+        int? SelectedGeneration,
+        double? PendingStart,
+        int? DefaultGeneration,
+        bool DefaultTouched);
+
+    private sealed record HistoryEntry(string Description, SegmentSnapshot State);
 
     public EditWorkspace(MainViewModel vm, IEditWorkspaceUi ui, string ffmpegPath, string ffprobePath)
     {
@@ -50,6 +61,12 @@ public sealed class EditWorkspace
     /// <summary>未选中片段时已按 I 设下、尚未按 O 敲定终点的待定起点。</summary>
     public double? PendingStart => _pendingStart;
 
+    /// <summary>当前可撤销步数（不超过 <see cref="MaxUndoSteps"/>）。</summary>
+    public int UndoDepth => _undo.Count;
+
+    /// <summary>当前可重做步数（不超过 <see cref="MaxUndoSteps"/>）。</summary>
+    public int RedoDepth => _redo.Count;
+
     public static bool TryParseSeconds(string? text, out double seconds)
     {
         seconds = 0;
@@ -65,7 +82,7 @@ public sealed class EditWorkspace
     // ---------------------------------------------------------------- 进入 / 退出剪辑台
 
     /// <summary>
-    /// 开始剪辑会话：登记原片 / 时长 / 关键帧，清空片段并生成覆盖整片的默认片段（初始即选中），
+    /// 开始剪辑会话：登记原片 / 时长 / 关键帧，清空片段、撤销历史并生成覆盖整片的默认片段（初始即选中），
     /// 取消选中后由 I/O 新建片段。
     /// </summary>
     public void BeginSession(string originalPath, double duration, IReadOnlyList<double> keyframes)
@@ -74,9 +91,10 @@ public sealed class EditWorkspace
         _plan.SetKeyframes(keyframes);
         _editing = true;
         _pendingStart = null;
-        _lastDeleted = null;
+        _undo.Clear();
+        _redo.Clear();
         _defaultTouched = false;
-        _vm.CanUndoDelete = false;
+        UpdateHistoryUi();
         _vm.IsEditing = true;
         _vm.EditButtonLabel = "退出剪辑";
         _vm.ReportExportFeedback("");
@@ -111,7 +129,7 @@ public sealed class EditWorkspace
         SyncSegments(selectIndex);
         if (_defaultSegment != null)
         {
-            _vm.ReportEditFeedback("已默认选中整片片段（第 1 个片段）：按 I / O 调整起点 / 终点；按 Esc 取消选中后可用 I / O 新建片段。");
+            _vm.ReportEditFeedback("已默认选中整片片段（第 1 个片段）：按 I / O 只调整该片段起止；按 Esc 取消选中后可用 I / O 新建片段。");
         }
     }
 
@@ -135,7 +153,7 @@ public sealed class EditWorkspace
         SyncSegments(select);
     }
 
-    /// <summary>结束剪辑会话：取消导出、清空片段并恢复播放器时间轴状态。</summary>
+    /// <summary>结束剪辑会话：取消导出、清空片段与撤销历史并恢复播放器时间轴状态。</summary>
     public void EndSession()
     {
         if (!_editing) return;
@@ -144,10 +162,11 @@ public sealed class EditWorkspace
         _plan.End();
         _pendingStart = null;
         _defaultSegment = null;
-        _lastDeleted = null;
         _defaultTouched = false;
+        _undo.Clear();
+        _redo.Clear();
         _vm.SelectedSegment = null;
-        _vm.CanUndoDelete = false;
+        UpdateHistoryUi();
         _vm.IsEditing = false;
         _vm.EditButtonLabel = "剪辑";
         _vm.EditModeText = "";
@@ -162,9 +181,8 @@ public sealed class EditWorkspace
     // ---------------------------------------------------------------- 起止点（I / O）与选中
 
     /// <summary>
-    /// 「设为起点」（I）：播放头在选中片段内（含边界）→ 调整该片段起点；在片段外或无选中 → 取消选中并进入新片段待定起点。
-    /// 起点必须早于终点（严格小于），非法改点被拒绝并保留原值。
-    /// 界面「设为起点」按钮走 <see cref="SetStartForSelectedSegment"/>，始终调整选中片段。
+    /// 「设为起点」（I）：选中片段时始终调整该片段起点（播放头不在片段内也可向左扩展）；
+    /// 未选中任何片段时进入新片段待定起点。起点必须早于终点（严格小于），非法改点被拒绝并保留原值。
     /// </summary>
     public double? SetStartFromPlayhead()
     {
@@ -175,14 +193,14 @@ public sealed class EditWorkspace
             return null;
         }
         var selected = _vm.SelectedSegment;
-        if (selected != null && raw >= selected.StartSeconds - 0.0005 && raw <= selected.EndSeconds + 0.0005)
+        if (selected != null)
         {
             return ApplyStart(selected, snap, raw);
         }
         return BeginNewSegment(snap, raw);
     }
 
-    /// <summary>界面按钮「设为起点」：强制调整选中片段起点，播放头在片段外也可向左扩展。</summary>
+    /// <summary>界面按钮「设为起点」：调整选中片段起点，播放头在片段外也可向左扩展。</summary>
     public double? SetStartForSelectedSegment()
     {
         var selected = _vm.SelectedSegment;
@@ -223,12 +241,18 @@ public sealed class EditWorkspace
                 severity: EditFeedbackSeverity.Warning);
             return null;
         }
+        if (Math.Abs(selected.StartSeconds - snap.Time) < 1e-9)
+        {
+            _vm.ReportEditFeedback($"{SegmentLabel(selected)}起点未变化：已在 {FormatEditSeconds(snap.Time)}s", transient: true, severity: EditFeedbackSeverity.Info);
+            return snap.Time;
+        }
+        var before = CaptureSnapshot();
         if (!_plan.TryUpdateSegment(idx, snap.Time, selected.EndSeconds, out string error))
         {
             _vm.ReportEditFeedback($"无法调整{SegmentLabel(selected)}起点：{error}", severity: EditFeedbackSeverity.Warning);
             return null;
         }
-        InvalidateUndo();
+        PushUndo($"调整第 {selected.GenerationIndex} 个片段起点", before);
         if (ReferenceEquals(selected, _defaultSegment)) _defaultTouched = true;
         SyncSegments(idx);
         _vm.ReportEditFeedback($"{SegmentLabel(selected)}起点已设为 {FormatEditSeconds(snap.Time)}s{SnapNote(snap, raw)}", transient: true, severity: EditFeedbackSeverity.Success);
@@ -238,7 +262,6 @@ public sealed class EditWorkspace
     private double? BeginNewSegment(SnapResult snap, double raw)
     {
         _pendingStart = snap.Time;
-        InvalidateUndo();
         SyncSegments(null);
         _vm.ReportEditFeedback(
             $"新片段起点已设为 {FormatEditSeconds(snap.Time)}s{SnapNote(snap, raw)}；在播放头按 O 设终点完成添加（Esc 取消）",
@@ -247,7 +270,7 @@ public sealed class EditWorkspace
     }
 
     /// <summary>
-    /// 「设为终点」：选中片段时把该片段终点吸附到当前播放头（关键帧或片尾）；未选中时敲定待定片段的终点，
+    /// 「设为终点」：选中片段时只调整该片段终点（关键帧或片尾）；未选中时敲定待定片段的终点，
     /// 添加成功（追加到列表末尾，允许与已有片段重叠）后回到未选中状态。
     /// </summary>
     public double? SetEndFromPlayhead()
@@ -273,12 +296,18 @@ public sealed class EditWorkspace
                     severity: EditFeedbackSeverity.Warning);
                 return null;
             }
+            if (Math.Abs(selected.EndSeconds - snap.Time) < 1e-9)
+            {
+                _vm.ReportEditFeedback($"{SegmentLabel(selected)}终点未变化：已在 {FormatEditSeconds(snap.Time)}s{eofNote}", transient: true, severity: EditFeedbackSeverity.Info);
+                return snap.Time;
+            }
+            var before = CaptureSnapshot();
             if (!_plan.TryUpdateSegment(idx, selected.StartSeconds, snap.Time, out string error))
             {
                 _vm.ReportEditFeedback($"无法调整{SegmentLabel(selected)}终点：{error}", severity: EditFeedbackSeverity.Warning);
                 return null;
             }
-            InvalidateUndo();
+            PushUndo($"调整第 {selected.GenerationIndex} 个片段终点", before);
             if (ReferenceEquals(selected, _defaultSegment)) _defaultTouched = true;
             SyncSegments(idx);
             _vm.ReportEditFeedback($"{SegmentLabel(selected)}终点已设为 {FormatEditSeconds(snap.Time)}s{eofNote}{snapNote}", transient: true, severity: EditFeedbackSeverity.Success);
@@ -297,17 +326,17 @@ public sealed class EditWorkspace
                 severity: EditFeedbackSeverity.Warning);
             return null;
         }
+        var addBefore = CaptureSnapshot();
         if (!_plan.TryAddSegment(pending, snap.Time, out var seg, out string addError))
         {
             _vm.ReportEditFeedback("无法添加片段：" + addError, severity: EditFeedbackSeverity.Warning);
             return null;
         }
+        PushUndo($"新增第 {seg!.GenerationIndex} 个片段", addBefore);
         _pendingStart = null;
-        InvalidateUndo();
-        int addedIndex = IndexOf(seg!);
-        SyncSegments(addedIndex >= 0 ? addedIndex : null);
+        SyncSegments(null);
         _vm.ReportEditFeedback(
-            $"已添加{SegmentLabel(seg!)}：{seg!.TimeRangeText}（{seg.DurationSeconds:0.00}s）{eofNote}；当前已选中，按 I/O 调整，Esc 后按 I 新建下一段",
+            $"已添加{SegmentLabel(seg)}：{seg.TimeRangeText}（{seg.DurationSeconds:0.00}s）{eofNote}；当前未选中，可继续按 I / O 新建或点击片段调整",
             transient: true, severity: EditFeedbackSeverity.Success);
         return snap.Time;
     }
@@ -343,9 +372,132 @@ public sealed class EditWorkspace
         return true;
     }
 
-    // ---------------------------------------------------------------- 片段删除与撤销
+    // ---------------------------------------------------------------- 多步撤销 / 重做
 
-    /// <summary>删除选中片段（Delete 键 / 卡片垃圾桶 / 面板按钮）：回到未选中并保留一级撤销。</summary>
+    private SegmentSnapshot CaptureSnapshot()
+        => new(
+            _plan.Segments
+                .Select(s => new ClipSegment
+                {
+                    SourcePath = s.SourcePath,
+                    StartSeconds = s.StartSeconds,
+                    EndSeconds = s.EndSeconds,
+                    GenerationIndex = s.GenerationIndex,
+                    Index = s.Index,
+                })
+                .ToList(),
+            _vm.SelectedSegment?.GenerationIndex,
+            _pendingStart,
+            _defaultSegment?.GenerationIndex,
+            _defaultTouched);
+
+    private void RestoreSnapshot(SegmentSnapshot snapshot)
+    {
+        _plan.Clear();
+        foreach (var s in snapshot.Segments)
+        {
+            var clone = new ClipSegment
+            {
+                SourcePath = s.SourcePath,
+                StartSeconds = s.StartSeconds,
+                EndSeconds = s.EndSeconds,
+                GenerationIndex = s.GenerationIndex,
+                Index = s.Index,
+            };
+            _plan.InsertAt(_plan.SegmentCount, clone);
+        }
+        _pendingStart = snapshot.PendingStart;
+        _defaultTouched = snapshot.DefaultTouched;
+        _defaultSegment = snapshot.DefaultGeneration is int defaultGen
+            ? _plan.Segments.FirstOrDefault(s => s.GenerationIndex == defaultGen)
+            : null;
+        int? selectIndex = null;
+        if (snapshot.SelectedGeneration is int selectedGen)
+        {
+            for (int i = 0; i < _plan.SegmentCount; i++)
+            {
+                if (_plan.Segments[i].GenerationIndex == selectedGen)
+                {
+                    selectIndex = i;
+                    break;
+                }
+            }
+        }
+        SyncSegments(selectIndex);
+    }
+
+    private void PushUndo(string description, SegmentSnapshot before)
+    {
+        _undo.Add(new HistoryEntry(description, before));
+        if (_undo.Count > MaxUndoSteps)
+        {
+            _undo.RemoveAt(0);
+        }
+        _redo.Clear();
+        UpdateHistoryUi();
+    }
+
+    private void UpdateHistoryUi()
+    {
+        _vm.CanUndo = _undo.Count > 0;
+        _vm.CanRedo = _redo.Count > 0;
+        _vm.UndoLabel = _undo.Count > 0 ? $"撤销：{_undo[^1].Description}" : "撤销 (Ctrl+Z)";
+        _vm.RedoLabel = _redo.Count > 0 ? $"重做：{_redo[^1].Description}" : "重做 (Ctrl+Y)";
+    }
+
+    /// <summary>撤销上一步片段操作：恢复操作前的片段列表、生成/排列序号、选中态与待定起点；可继续撤销直到栈空。</summary>
+    public bool Undo()
+    {
+        if (!_editing) return false;
+        if (_vm.IsExporting)
+        {
+            _vm.ReportEditFeedback("正在导出中，无法撤销", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        if (_undo.Count == 0)
+        {
+            _vm.ReportEditFeedback("没有可撤销的操作", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        var entry = _undo[^1];
+        _undo.RemoveAt(_undo.Count - 1);
+        var current = CaptureSnapshot();
+        _redo.Add(new HistoryEntry(entry.Description, current));
+        if (_redo.Count > MaxUndoSteps) _redo.RemoveAt(0);
+        RestoreSnapshot(entry.State);
+        UpdateHistoryUi();
+        _vm.ReportEditFeedback($"已撤销：{entry.Description}", transient: true, severity: EditFeedbackSeverity.Success);
+        return true;
+    }
+
+    /// <summary>重做上一步被撤销的操作；执行新的片段操作会清空重做栈。</summary>
+    public bool Redo()
+    {
+        if (!_editing) return false;
+        if (_vm.IsExporting)
+        {
+            _vm.ReportEditFeedback("正在导出中，无法重做", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        if (_redo.Count == 0)
+        {
+            _vm.ReportEditFeedback("没有可重做的操作", severity: EditFeedbackSeverity.Warning);
+            return false;
+        }
+        var entry = _redo[^1];
+        _redo.RemoveAt(_redo.Count - 1);
+        var current = CaptureSnapshot();
+        _undo.Add(new HistoryEntry(entry.Description, current));
+        if (_undo.Count > MaxUndoSteps) _undo.RemoveAt(0);
+        RestoreSnapshot(entry.State);
+        UpdateHistoryUi();
+        _vm.ReportEditFeedback($"已重做：{entry.Description}", transient: true, severity: EditFeedbackSeverity.Success);
+        return true;
+    }
+
+    // ---------------------------------------------------------------- 片段删除
+
+    /// <summary>删除选中片段（Delete 键 / 卡片垃圾桶 / 面板按钮）：回到未选中并进入撤销栈。</summary>
     public bool RemoveSelectedSegment()
     {
         var sel = _vm.SelectedSegment;
@@ -357,43 +509,18 @@ public sealed class EditWorkspace
         int idx = IndexOf(sel);
         if (idx < 0) return false;
         int position = sel.Index;
-        var deleted = new DeletedSegment(idx, sel.GenerationIndex, sel.SourcePath, sel.StartSeconds, sel.EndSeconds);
+        int generation = sel.GenerationIndex;
+        double start = sel.StartSeconds;
+        double end = sel.EndSeconds;
+        var before = CaptureSnapshot();
         _plan.RemoveAt(idx);
         _pendingStart = null;
-        _lastDeleted = deleted;
-        _vm.CanUndoDelete = true;
+        PushUndo($"删除第 {generation} 个片段", before);
         if (ReferenceEquals(sel, _defaultSegment)) _defaultSegment = null;
         SyncSegments(null);
         _vm.ReportEditFeedback(
-            $"已删除第 {deleted.GenerationIndex} 个片段（原位置 {position}，{FormatEditSeconds(deleted.StartSeconds)}s → {FormatEditSeconds(deleted.EndSeconds)}s），剩余 {_plan.SegmentCount} 段；可撤销",
+            $"已删除第 {generation} 个片段（原位置 {position}，{FormatEditSeconds(start)}s → {FormatEditSeconds(end)}s），剩余 {_plan.SegmentCount} 段；可撤销 (Ctrl+Z)",
             severity: EditFeedbackSeverity.Success);
-        return true;
-    }
-
-    /// <summary>撤销上一次删除：按原位置插回并恢复原生成序号与选中态。</summary>
-    public bool UndoDelete()
-    {
-        if (!_editing || _lastDeleted is not DeletedSegment d)
-        {
-            _vm.ReportEditFeedback("没有可撤销的删除", severity: EditFeedbackSeverity.Warning);
-            return false;
-        }
-        var seg = new ClipSegment
-        {
-            SourcePath = d.SourcePath,
-            StartSeconds = d.StartSeconds,
-            EndSeconds = d.EndSeconds,
-            GenerationIndex = d.GenerationIndex,
-        };
-        _plan.InsertAt(d.Position, seg);
-        _pendingStart = null;
-        _lastDeleted = null;
-        _vm.CanUndoDelete = false;
-        int restored = IndexOf(seg);
-        SyncSegments(restored);
-        _vm.ReportEditFeedback(
-            $"已撤销删除：恢复{SegmentLabel(seg)}（{seg.TimeRangeText}）",
-            transient: true, severity: EditFeedbackSeverity.Success);
         return true;
     }
 
@@ -417,14 +544,16 @@ public sealed class EditWorkspace
         }
         if (fromIndex == toIndex) return false;
         var moved = _plan.Segments[fromIndex];
+        int movedGeneration = moved.GenerationIndex;
+        var before = CaptureSnapshot();
         if (!_plan.MoveSegment(fromIndex, toIndex)) return false;
+        PushUndo($"调整第 {movedGeneration} 个片段位置", before);
         _pendingStart = null;
-        InvalidateUndo();
         var selected = _vm.SelectedSegment;
         int? selectAfter = selected != null ? IndexOf(selected) : null;
         SyncSegments(selectAfter);
         _vm.ReportEditFeedback(
-            $"已将第 {moved.GenerationIndex} 个片段拖到位置 {moved.Index}",
+            $"已将第 {movedGeneration} 个片段拖到位置 {moved.Index}",
             transient: true, severity: EditFeedbackSeverity.Success);
         return true;
     }
@@ -446,9 +575,10 @@ public sealed class EditWorkspace
             return false;
         }
         var selected = _vm.SelectedSegment;
+        var before = CaptureSnapshot();
         bool changed = _plan.SortByStartTime();
+        if (changed) PushUndo("按开始时间重排", before);
         _pendingStart = null;
-        InvalidateUndo();
         int? selectAfter = selected != null ? IndexOf(selected) : null;
         SyncSegments(selectAfter);
         _vm.ReportEditFeedback(
@@ -517,13 +647,14 @@ public sealed class EditWorkspace
 
         int oldGen = target.GenerationIndex;
         bool targetWasSelected = ReferenceEquals(selected, target);
+        var before = CaptureSnapshot();
         if (!_plan.TrySplitSegment(targetIdx, snap.Time, out ClipSegment? newSeg, out string error) || newSeg == null)
         {
             _vm.ReportEditFeedback("无法分割：" + error, severity: EditFeedbackSeverity.Warning);
             return null;
         }
+        PushUndo($"分割第 {oldGen} 个片段", before);
         _pendingStart = null;
-        InvalidateUndo();
         if (ReferenceEquals(target, _defaultSegment)) _defaultTouched = true;
         var selectedAfter = targetWasSelected ? target : selected;
         int? selectAfter = selectedAfter != null ? IndexOf(selectedAfter) : null;
@@ -536,22 +667,31 @@ public sealed class EditWorkspace
 
     public void ClearSegments()
     {
+        int removed = _plan.SegmentCount;
+        var before = removed > 0 ? CaptureSnapshot() : null;
         _plan.Clear();
         _pendingStart = null;
         _defaultSegment = null;
         _defaultTouched = false;
-        InvalidateUndo();
+        if (before != null)
+        {
+            PushUndo($"清空全部 {removed} 个片段", before);
+        }
         SyncSegments(null);
-        _vm.ReportEditFeedback("已清空片段列表", transient: true, severity: EditFeedbackSeverity.Info);
+        _vm.ReportEditFeedback(
+            removed > 0 ? $"已清空片段列表（{removed} 段，可撤销）" : "已清空片段列表",
+            transient: true, severity: EditFeedbackSeverity.Info);
     }
 
     /// <summary>直接登记已准备的片段（多源合并等场景），逐个分配生成序号；索引重排并同步界面。</summary>
     public void AddPlannedSegments(IEnumerable<ClipSegment> segments)
     {
+        var before = CaptureSnapshot();
         _pendingStart = null;
         _defaultSegment = null;
-        InvalidateUndo();
+        _defaultTouched = false;
         string failure = "";
+        int added = 0;
         foreach (var s in segments)
         {
             if (!_plan.TryAddPlannedSegment(s, out string error))
@@ -559,18 +699,17 @@ public sealed class EditWorkspace
                 failure = error;
                 break;
             }
+            added++;
+        }
+        if (added > 0)
+        {
+            PushUndo($"批量添加 {added} 个片段", before);
         }
         if (failure.Length > 0)
         {
             _vm.ReportEditFeedback("无法添加片段：" + failure, severity: EditFeedbackSeverity.Warning);
         }
         SyncSegments(_plan.SegmentCount > 0 ? _plan.SegmentCount - 1 : null);
-    }
-
-    private void InvalidateUndo()
-    {
-        _lastDeleted = null;
-        _vm.CanUndoDelete = false;
     }
 
     private int IndexOf(ClipSegment segment)
@@ -626,10 +765,15 @@ public sealed class EditWorkspace
         try
         {
             int? effectiveSelect = selectIndex is int candidate && candidate >= 0 && candidate < _plan.SegmentCount ? candidate : null;
+            var paletteInputs = _plan.Segments
+                .Select(s => new SegmentPalette.Input(s.StartSeconds, s.EndSeconds, s.GenerationIndex))
+                .ToList();
+            var slots = SegmentPalette.Assign(paletteInputs);
             _vm.Segments.Clear();
             for (int idx = 0; idx < _plan.SegmentCount; idx++)
             {
                 var s = _plan.Segments[idx];
+                s.ColorSlot = idx < slots.Count ? slots[idx] : SegmentPalette.PreferredSlot(s.GenerationIndex);
                 s.IsSelected = effectiveSelect == idx;
                 _vm.Segments.Add(s);
             }
@@ -649,7 +793,7 @@ public sealed class EditWorkspace
             {
                 _vm.EditStartText = FormatEditSeconds(sel.StartSeconds);
                 _vm.EditEndText = FormatEditSeconds(sel.EndSeconds);
-                _vm.EditModeText = $"已选中{SegmentLabel(sel)} · 按 I / O 调整起点 / 终点，S 在光标处分割";
+                _vm.EditModeText = $"已选中{SegmentLabel(sel)} · 按 I / O 只调整该片段起止，S 在光标处分割，Esc 取消选中后可新建";
             }
             else if (_pendingStart is double pending)
             {
@@ -664,7 +808,9 @@ public sealed class EditWorkspace
                 _vm.EditModeText = "未选中片段 · 在播放头按 I 设起点、O 设终点新建片段";
             }
             _ui.UpdateTimelineSegments(_editing
-                ? _plan.Segments.Select(s => new SegmentRange(s.StartSeconds, s.EndSeconds, s.Index, ReferenceEquals(s, sel))).ToList()
+                ? _plan.Segments
+                    .Select(s => new SegmentRange(s.StartSeconds, s.EndSeconds, s.Index, ReferenceEquals(s, sel), s.GenerationIndex, s.ColorSlot))
+                    .ToList()
                 : null, _editing ? _pendingStart : null);
         }
         finally

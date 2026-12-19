@@ -37,6 +37,17 @@
     <SolidColorBrush x:Key="Strip.Keyframe" Color="#E2E8F0" />
     <SolidColorBrush x:Key="Timeline.Playhead" Color="#F8FAFC" Opacity="0.85" />
     <SolidColorBrush x:Key="Timeline.StripKeyframe" Color="#E2E8F0" Opacity="0.5" />
-    <SolidColorBrush x:Key="Timeline.SegmentFill" Color="#3B82F6" Opacity="0.24" />
-    <SolidColorBrush x:Key="Timeline.SegmentFillSelected" Color="#3B82F6" Opacity="0.52" />
+    <!-- 片段配色：10 色固定调色板（时间轴色块、卡片左侧色条、波形带片段边界共用），按生成序号循环分配 -->
+    <SolidColorBrush x:Key="Timeline.SegmentColor.1" Color="#3B82F6" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.2" Color="#22C55E" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.3" Color="#F59E0B" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.4" Color="#EC4899" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.5" Color="#A855F7" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.6" Color="#06B6D4" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.7" Color="#F97316" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.8" Color="#84CC16" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.9" Color="#EF4444" />
+    <SolidColorBrush x:Key="Timeline.SegmentColor.10" Color="#818CF8" />
+    <SolidColorBrush x:Key="Timeline.SegmentSelectedOutline" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="Timeline.Waveform" Color="#60A5FA" />
 </ResourceDictionary>

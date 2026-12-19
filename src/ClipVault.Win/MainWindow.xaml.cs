@@ -106,6 +106,7 @@ public sealed partial class MainWindow : Window, IDisposable
             Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, OnCtrlShiftE);
         AddAccelerator(Windows.System.VirtualKey.E, Windows.System.VirtualKeyModifiers.Control, OnCtrlE);
         AddAccelerator(Windows.System.VirtualKey.Z, Windows.System.VirtualKeyModifiers.Control, OnCtrlZ);
+        AddAccelerator(Windows.System.VirtualKey.Y, Windows.System.VirtualKeyModifiers.Control, OnCtrlY);
         AddPlayerAccelerator(Windows.System.VirtualKey.Space, TogglePlayPause);
         AddPlayerAccelerator(Windows.System.VirtualKey.Left, () => HandleRelativeSeek(-AppServices.Config.SeekStepSeconds));
         AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => HandleRelativeSeek(AppServices.Config.SeekStepSeconds));
@@ -395,7 +396,10 @@ public sealed partial class MainWindow : Window, IDisposable
             case nameof(MainViewModel.EditMessage):
             case nameof(MainViewModel.HasEditMessage):
             case nameof(MainViewModel.EditMessageSeverity):
-            case nameof(MainViewModel.CanUndoDelete):
+            case nameof(MainViewModel.CanUndo):
+            case nameof(MainViewModel.CanRedo):
+            case nameof(MainViewModel.UndoLabel):
+            case nameof(MainViewModel.RedoLabel):
             case nameof(MainViewModel.SegmentCountText):
             case nameof(MainViewModel.HasSegments):
             case nameof(MainViewModel.SelectedSegment):
@@ -660,19 +664,26 @@ public sealed partial class MainWindow : Window, IDisposable
     private async Task OpenWhenReadyAsync(string path)
     {
         ShowPlayerView();
+        // 空剪辑态下拖入/打开视频：HasFile 在 mpv 文件加载完成后才置位，必须等加载完成再自动进入剪辑会话
+        bool enterEditAfterOpen = _editAwaitingVideo;
+        long seqBefore = _source.FileLoadedSeq;
         if (await EnsureMpvAsync())
         {
             await OpenFileAsync(path);
-            if (_editAwaitingVideo && _vm.HasFile)
+            if (enterEditAfterOpen && _editAwaitingVideo)
             {
-                // 从剪辑台空状态打开的视频：加载完成后自动进入剪辑会话
                 bool loaded = await WaitUntilAsync(
-                    () => _player is not null && PathEquals(_player.CurrentPath, Path.GetFullPath(path)), 15000, 30);
-                if (loaded)
+                    () => _source.FileLoadedSeq > seqBefore
+                          && _vm.HasFile
+                          && _player is not null
+                          && PathEquals(_player.CurrentPath, Path.GetFullPath(path))
+                          && PathEquals(_source.LastLoadedPath, Path.GetFullPath(path)),
+                    15000, 30);
+                if (loaded && _editAwaitingVideo)
                 {
-                    _ = await EnterEditModeAsync();
+                    await EnterEditModeAsync();
                 }
-                else
+                else if (_editAwaitingVideo)
                 {
                     _vm.ReportStatus("视频已打开但加载未完成，请稍后点击「剪辑」进入剪辑台");
                 }
@@ -833,13 +844,16 @@ public sealed partial class MainWindow : Window, IDisposable
         cfg.KeyframeCacheCapacity = updated.KeyframeCacheCapacity;
         cfg.KeyframeCacheTtlDays = updated.KeyframeCacheTtlDays;
         cfg.SeekStepSeconds = updated.SeekStepSeconds;
+        cfg.ShowThumbnails = updated.ShowThumbnails;
+        cfg.ShowWaveform = updated.ShowWaveform;
         cfg.Normalize();
         bool saved = cfg.TrySave(AppPaths.ConfigPath);
         AppServices.Keyframes.ApplySettings(cfg.KeyframeCacheCapacity, cfg.KeyframeCacheTtlDays);
+        ApplyEditDisplayFromConfig();
         _vm.ReportStatus(saved
-            ? "设置已保存（关键帧/缓存/快进步长立即生效；默认画质与工具路径下次启动生效）"
+            ? "设置已保存（关键帧/缓存/快进步长/剪辑台缩略图与声波开关立即生效；默认画质与工具路径下次启动生效）"
             : "设置已应用，但写入 config.json 失败（只读介质？）");
-        DiagLog.Write($"settings saved={saved}: window={cfg.KeyframeWindowSeconds}s threads={cfg.KeyframeThreads} cache={cfg.KeyframeCacheCapacity}/{cfg.KeyframeCacheTtlDays}d seek={cfg.SeekStepSeconds}s quality={cfg.DefaultQuality}");
+        DiagLog.Write($"settings saved={saved}: window={cfg.KeyframeWindowSeconds}s threads={cfg.KeyframeThreads} cache={cfg.KeyframeCacheCapacity}/{cfg.KeyframeCacheTtlDays}d seek={cfg.SeekStepSeconds}s quality={cfg.DefaultQuality} thumbnails={cfg.ShowThumbnails} waveform={cfg.ShowWaveform}");
     }
 
     /// <summary>播放头移动/跳转时请求解析其附近窗口；已覆盖或已完成时内部直接忽略。</summary>

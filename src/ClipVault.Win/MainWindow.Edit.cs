@@ -23,6 +23,7 @@ public sealed partial class MainWindow
     private readonly EditWorkspace _edit;
     private CancellationTokenSource? _thumbCts;
     private CancellationTokenSource? _stripRangeCts;
+    private CancellationTokenSource? _waveCts;
     private int _editGeneration;
     private bool _editAwaitingVideo;
     private int _stripRequestVersion;
@@ -32,6 +33,12 @@ public sealed partial class MainWindow
     private int _thumbFramesReady;
     private int _thumbLoadCount;
     private int _thumbFramesShown;
+    private bool _showThumbnails = true;
+    private bool _showWaveform = true;
+    private bool _waveReady;
+    private bool _waveHasAudio;
+    private bool _waveFailed;
+    private int _waveLoadCount;
     private bool _suppressZoomUi;
     private string _baseStripPath = "";
 
@@ -51,16 +58,21 @@ public sealed partial class MainWindow
     /// <summary>最近一次剪辑导出结果。</summary>
     public MergeResult? LastMergeResult => _edit.LastMergeResult;
 
-    /// <summary>释放窗口持有的可释放资源（缩略图取消源）；窗口关闭与显式释放共用，幂等。</summary>
+    /// <summary>释放窗口持有的可释放资源（缩略图/声波取消源）；窗口关闭与显式释放共用，幂等。</summary>
     public void Dispose()
     {
         CancelStripRangeWork();
+        CancelWaveformWork();
         var cts = _thumbCts;
         _thumbCts = null;
-        if (cts is null)
-        {
-            return;
-        }
+        // CTS 由异步加载方法的 finally 释放；此处只发取消，避免工作线程仍在使用 Token 时被提前 Dispose
+        CancelQuietly(cts);
+        GC.SuppressFinalize(this);
+    }
+
+    private static void CancelQuietly(CancellationTokenSource? cts)
+    {
+        if (cts is null) return;
         try
         {
             cts.Cancel();
@@ -69,8 +81,6 @@ public sealed partial class MainWindow
         {
             // 已取消或已释放
         }
-        // CTS 由 LoadThumbnailStripAsync 的 finally 释放；此处只发取消，避免工作线程仍在使用 Token 时被提前 Dispose
-        GC.SuppressFinalize(this);
     }
 
     /// <summary>当前是否处于剪辑台。</summary>
@@ -110,14 +120,24 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Ctrl+Z：剪辑台内撤销上一次删除（与 InfoBar 点击撤销同一入口）。</summary>
+    /// <summary>Ctrl+Z：剪辑台内撤销上一步片段操作（与面板撤销按钮同一入口）。</summary>
     private void OnCtrlZ()
     {
         if (IsTextInputFocused() || !_edit.IsEditing || _vm.IsExporting)
         {
             return;
         }
-        _edit.UndoDelete();
+        _edit.Undo();
+    }
+
+    /// <summary>Ctrl+Y：剪辑台内重做被撤销的片段操作（与面板重做按钮同一入口）。</summary>
+    private void OnCtrlY()
+    {
+        if (IsTextInputFocused() || !_edit.IsEditing || _vm.IsExporting)
+        {
+            return;
+        }
+        _edit.Redo();
     }
 
     private static bool PathEquals(string a, string b)
@@ -446,14 +466,168 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnEditUndoDeleteClick(object sender, RoutedEventArgs e)
+    private void OnEditUndoClick(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
         if (!_vm.IsExporting)
         {
-            _edit.UndoDelete();
+            _edit.Undo();
         }
+    }
+
+    private void OnEditRedoClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        if (!_vm.IsExporting)
+        {
+            _edit.Redo();
+        }
+    }
+
+    private void OnThumbnailToggleClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        SetEditDisplayFlags(ThumbToggle.IsChecked == true, _showWaveform, persist: true);
+    }
+
+    private void OnWaveformToggleClick(object sender, RoutedEventArgs e)
+    {
+        _ = sender;
+        _ = e;
+        SetEditDisplayFlags(_showThumbnails, WaveToggle.IsChecked == true, persist: true);
+    }
+
+    /// <summary>从 AppServices.Config 同步剪辑台显示开关（缩略图/声波）到时间轴与控件，按需启停加载任务。</summary>
+    private void ApplyEditDisplayFromConfig()
+    {
+        var cfg = AppServices.Config;
+        SetEditDisplayFlags(cfg.ShowThumbnails, cfg.ShowWaveform, persist: false);
+    }
+
+    private void SyncDisplayFlagsFromConfig()
+    {
+        var cfg = AppServices.Config;
+        _showThumbnails = cfg.ShowThumbnails;
+        _showWaveform = cfg.ShowWaveform;
+        Timeline.ShowThumbnails = _showThumbnails;
+        Timeline.ShowWaveform = _showWaveform;
+        if (ThumbToggle is not null) ThumbToggle.IsChecked = _showThumbnails;
+        if (WaveToggle is not null) WaveToggle.IsChecked = _showWaveform;
+    }
+
+    private void SetEditDisplayFlags(bool showThumbnails, bool showWaveform, bool persist)
+    {
+        bool thumbChanged = _showThumbnails != showThumbnails;
+        bool waveChanged = _showWaveform != showWaveform;
+        _showThumbnails = showThumbnails;
+        _showWaveform = showWaveform;
+        if (persist)
+        {
+            var cfg = AppServices.Config;
+            cfg.ShowThumbnails = showThumbnails;
+            cfg.ShowWaveform = showWaveform;
+            cfg.TrySave(AppPaths.ConfigPath);
+        }
+        if (Timeline is null) return;
+        Timeline.ShowThumbnails = showThumbnails;
+        Timeline.ShowWaveform = showWaveform;
+        if (ThumbToggle is not null) ThumbToggle.IsChecked = showThumbnails;
+        if (WaveToggle is not null) WaveToggle.IsChecked = showWaveform;
+        UpdateEditTimelineHeight();
+        if (_edit.IsEditing)
+        {
+            if (thumbChanged)
+            {
+                if (showThumbnails)
+                {
+                    _thumbReady = false;
+                    _thumbFailed = false;
+                    _thumbFramesReady = 0;
+                    Observe(LoadThumbnailStripAsync(), "thumbnail strip");
+                }
+                else
+                {
+                    StopThumbnailWork();
+                }
+            }
+            if (waveChanged)
+            {
+                if (showWaveform)
+                {
+                    _waveReady = false;
+                    _waveFailed = false;
+                    Observe(LoadWaveformAsync(), "waveform");
+                }
+                else
+                {
+                    StopWaveformWork();
+                }
+            }
+            UpdateEditKeyframeText();
+        }
+        else if (_editAwaitingVideo)
+        {
+            if (thumbChanged && !showThumbnails) StopThumbnailWork();
+            if (waveChanged && !showWaveform) StopWaveformWork();
+        }
+    }
+
+    /// <summary>按当前缩略图/声波显示开关计算剪辑台时间轴高度（双带 96、单带 68、均关闭 48）。</summary>
+    private void UpdateEditTimelineHeight()
+    {
+        if (Timeline is null || (!_edit.IsEditing && !_editAwaitingVideo)) return;
+        int bands = (_showThumbnails ? 1 : 0) + (_showWaveform ? 1 : 0);
+        Timeline.Height = bands == 2 ? 96 : bands == 1 ? 68 : 48;
+    }
+
+    private void StopThumbnailWork()
+    {
+        CancelStripRangeWork();
+        var cts = _thumbCts;
+        _thumbCts = null;
+        CancelQuietly(cts);
+        _thumbReady = false;
+        _thumbFailed = false;
+        _thumbFramesReady = 0;
+        _baseStripPath = "";
+        Timeline.ClearStrip();
+    }
+
+    private void StopWaveformWork()
+    {
+        CancelWaveformWork();
+        _waveReady = false;
+        _waveHasAudio = false;
+        _waveFailed = false;
+        Timeline.ClearWaveform();
+    }
+
+    private void CancelWaveformWork()
+    {
+        var cts = _waveCts;
+        _waveCts = null;
+        CancelQuietly(cts);
+    }
+
+    private void ResetEditVisualization()
+    {
+        _thumbReady = false;
+        _thumbFailed = false;
+        _thumbFramesReady = 0;
+        _baseStripPath = "";
+        CancelStripRangeWork();
+        var thumbCts = _thumbCts;
+        _thumbCts = null;
+        CancelQuietly(thumbCts);
+        _waveReady = false;
+        _waveHasAudio = false;
+        _waveFailed = false;
+        CancelWaveformWork();
+        Timeline.ClearStrip();
+        Timeline.ClearWaveform();
     }
 
     private void OnEditClearSegmentsClick(object sender, RoutedEventArgs e)
@@ -481,7 +655,7 @@ public sealed partial class MainWindow
         {
             XamlRoot = Root.XamlRoot,
             Title = "清空全部片段？",
-            Content = $"将删除全部 {_vm.Segments.Count} 个片段（不可撤销）。",
+            Content = $"将删除全部 {_vm.Segments.Count} 个片段（可撤销，Ctrl+Z 可恢复）。",
             PrimaryButtonText = "清空",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -521,21 +695,26 @@ public sealed partial class MainWindow
         {
             return Task.FromResult(false);
         }
+        SyncDisplayFlagsFromConfig();
         if (_player is not { IsInitialized: true } || _source.OriginalPath == null || !_vm.HasFile)
         {
             // 无视频也可进入剪辑台：显示空剪辑壳，视频从剪辑台内打开后再启动会话
             ShowPlayerView();
             EditPanel.Visibility = Visibility.Visible;
             TimelineZoomBar.Visibility = Visibility.Visible;
-            Timeline.Height = 68;
+            _editAwaitingVideo = true;
+            UpdateEditTimelineHeight();
             Timeline.ResetZoom();
             UpdateZoomUi();
             Timeline.ShowKeyframes = true;
+            Timeline.ClearStrip();
+            Timeline.ClearWaveform();
+            Timeline.WaveformPlaceholder = _showWaveform ? "打开视频后生成声波图" : "";
             RepositionChild();
-            _editAwaitingVideo = true;
             _vm.EditSourceText = "尚未打开视频 · 点击「打开视频…」或拖入视频";
             _vm.Keyframes = Array.Empty<double>();
             _vm.KeyframesReady = false;
+            SyncEditState();
             _vm.ReportStatus("已进入剪辑台：请点击「打开视频…」或拖入视频");
             return Task.FromResult(true);
         }
@@ -545,18 +724,14 @@ public sealed partial class MainWindow
         _editGeneration++;
         int gen = _editGeneration;
         EditPanel.Visibility = Visibility.Visible;
-        Timeline.Height = 68;
         TimelineZoomBar.Visibility = Visibility.Visible;
         Timeline.ResetZoom();
         UpdateZoomUi();
         _vm.EditSourceText = $"{Path.GetFileName(_source.OriginalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
         _vm.KeyframesReady = false;
         _vm.Keyframes = Array.Empty<double>();
-        _thumbReady = false;
-        _thumbFailed = false;
-        _thumbFramesReady = 0;
-        _baseStripPath = "";
-        CancelStripRangeWork();
+        ResetEditVisualization();
+        Timeline.WaveformPlaceholder = _showWaveform ? "声波图加载中…" : "";
 
         // 关键帧只在进入剪辑台后才开始解析：播放态不解析；退出剪辑即停止
         StopKeyframeSession();
@@ -579,6 +754,7 @@ public sealed partial class MainWindow
         IReadOnlyList<double> kfs = session?.Snapshot() ?? Array.Empty<double>();
         _vm.Keyframes = kfs;
         _edit.BeginSession(path, _source.Duration, kfs);
+        UpdateEditTimelineHeight();
         if (session is null)
         {
             // 无 ffprobe：直接进入就绪（空列表），由校验给出提示
@@ -595,9 +771,17 @@ public sealed partial class MainWindow
         }
         UpdateEditKeyframeText();
 
-        Observe(LoadThumbnailStripAsync(), "thumbnail strip");
+        if (_showThumbnails)
+        {
+            Observe(LoadThumbnailStripAsync(), "thumbnail strip");
+        }
+        if (_showWaveform)
+        {
+            Observe(LoadWaveformAsync(), "waveform");
+        }
+        UpdateEditKeyframeText();
         RepositionChild();
-        DiagLog.Write($"edit enter: path={path} duration={_source.Duration:0.000} keyframes={kfs.Count} complete={session?.IsComplete}");
+        DiagLog.Write($"edit enter: path={path} duration={_source.Duration:0.000} keyframes={kfs.Count} complete={session?.IsComplete} thumbnails={_showThumbnails} waveform={_showWaveform}");
         return Task.FromResult(true);
     }
 
@@ -648,14 +832,45 @@ public sealed partial class MainWindow
         {
             kfPart = "未获取到关键帧列表（检查 ffprobe），无法校验裁剪点";
         }
-        string thumbPart = _thumbReady
-            ? $" · 缩略图条 {ThumbnailService.StripFrames} 帧"
-            : _thumbFailed
-                ? " · 缩略图条生成失败"
-                : _thumbFramesReady > 0
-                    ? $" · 缩略图条 {_thumbFramesReady}/{ThumbnailService.StripFrames} 帧…"
-                    : " · 缩略图条加载中…";
-        _vm.EditKeyframeText = kfPart + thumbPart;
+        string thumbPart;
+        if (!_showThumbnails)
+        {
+            thumbPart = " · 缩略图已关闭";
+        }
+        else if (_thumbReady)
+        {
+            thumbPart = $" · 缩略图条 {ThumbnailService.StripFrames} 帧";
+        }
+        else if (_thumbFailed)
+        {
+            thumbPart = " · 缩略图条生成失败";
+        }
+        else if (_thumbFramesReady > 0)
+        {
+            thumbPart = $" · 缩略图条 {_thumbFramesReady}/{ThumbnailService.StripFrames} 帧…";
+        }
+        else
+        {
+            thumbPart = " · 缩略图条加载中…";
+        }
+        string wavePart;
+        if (!_showWaveform)
+        {
+            wavePart = " · 声波图已关闭";
+        }
+        else if (_waveFailed)
+        {
+            wavePart = " · 声波图生成失败";
+        }
+        else if (_waveReady)
+        {
+            wavePart = _waveHasAudio ? " · 声波图已生成" : " · 无音频";
+        }
+        else
+        {
+            wavePart = " · 声波图加载中…";
+        }
+        _vm.EditKeyframeText = kfPart + thumbPart + wavePart;
     }
 
     /// <summary>退出剪辑台：停止关键帧解析并取消导出 / 缩略图 / 视口条任务，隐藏面板与缩放行并恢复普通播放时间轴。</summary>
@@ -669,6 +884,7 @@ public sealed partial class MainWindow
         Timeline.ShowKeyframes = false;
         if (!_edit.IsEditing)
         {
+            ResetEditVisualization();
             EditPanel.Visibility = Visibility.Collapsed;
             TimelineZoomBar.Visibility = Visibility.Collapsed;
             Timeline.Height = 40;
@@ -679,20 +895,7 @@ public sealed partial class MainWindow
         }
         StopKeyframeSession();
         _vm.KeyframesReady = false;
-        _thumbReady = false;
-        _thumbFailed = false;
-        _thumbFramesReady = 0;
-        _baseStripPath = "";
-        CancelStripRangeWork();
-        try
-        {
-            _thumbCts?.Cancel();
-        }
-        catch
-        {
-            // 已取消或已释放
-        }
-        _thumbCts = null;
+        ResetEditVisualization();
         _editGeneration++;
         _edit.EndSession();
         EditPanel.Visibility = Visibility.Collapsed;
@@ -700,7 +903,6 @@ public sealed partial class MainWindow
         Timeline.Height = 40;
         Timeline.ResetZoom();
         UpdateZoomUi();
-        Timeline.ClearStrip();
         RepositionChild();
     }
 
@@ -734,7 +936,7 @@ public sealed partial class MainWindow
 
     private async Task LoadThumbnailStripAsync()
     {
-        if (_source.OriginalPath == null || _source.Fingerprint.Length == 0)
+        if (!_showThumbnails || _source.OriginalPath == null || _source.Fingerprint.Length == 0)
         {
             return;
         }
@@ -771,7 +973,7 @@ public sealed partial class MainWindow
                         {
                             try
                             {
-                                if (ct.IsCancellationRequested || !_edit.IsEditing || gen != _editGeneration)
+                                if (ct.IsCancellationRequested || !_showThumbnails || !_edit.IsEditing || gen != _editGeneration)
                                 {
                                     tcs.TrySetResult(false);
                                     return;
@@ -796,12 +998,12 @@ public sealed partial class MainWindow
                         await tcs.Task;
                     },
                     ct: ct), ct);
-            if (ct.IsCancellationRequested || !_edit.IsEditing || gen != _editGeneration)
+            if (ct.IsCancellationRequested || !_showThumbnails || !_edit.IsEditing || gen != _editGeneration)
             {
                 return;
             }
             bool loaded = await Timeline.LoadStripAsync(stripPath, 0, dur);
-            if (!loaded || ct.IsCancellationRequested || !_edit.IsEditing || gen != _editGeneration)
+            if (!loaded || ct.IsCancellationRequested || !_showThumbnails || !_edit.IsEditing || gen != _editGeneration)
             {
                 return;
             }
@@ -833,6 +1035,70 @@ public sealed partial class MainWindow
             if (ReferenceEquals(_thumbCts, cts))
             {
                 _thumbCts = null;
+            }
+            cts.Dispose();
+        }
+    }
+
+    /// <summary>异步生成并加载声波峰值（仅剪辑台内、显示开关打开时）：先显示占位文案，就绪后绘制波形；无音轨显示「无音频」。</summary>
+    private async Task LoadWaveformAsync()
+    {
+        if (!_showWaveform || _source.OriginalPath == null || _source.Fingerprint.Length == 0)
+        {
+            return;
+        }
+        string originalPath = _source.OriginalPath;
+        string fp = _source.Fingerprint;
+        double dur = _source.Duration;
+        int gen = _editGeneration;
+        _waveLoadCount++;
+        _waveReady = false;
+        _waveHasAudio = false;
+        _waveFailed = false;
+        CancelWaveformWork();
+        var cts = new CancellationTokenSource();
+        _waveCts = cts;
+        var ct = cts.Token;
+        Timeline.Waveform = null;
+        Timeline.WaveformPlaceholder = "声波图加载中…";
+        UpdateEditKeyframeText();
+        try
+        {
+            var data = await Task.Run(
+                () => WaveformService.EnsureWaveformAsync(_tools.FfmpegPath, originalPath, fp, dur, ct: ct), ct);
+            if (ct.IsCancellationRequested || !_showWaveform || !_edit.IsEditing || gen != _editGeneration)
+            {
+                return;
+            }
+            _waveReady = true;
+            _waveHasAudio = data.HasAudio && data.HasPeaks;
+            Timeline.Waveform = data.HasPeaks ? data : null;
+            Timeline.WaveformPlaceholder = _waveHasAudio ? "" : "无音频";
+            UpdateEditKeyframeText();
+            DiagLog.Write($"edit waveform ready: peaks={data.Peaks.Length} rate={data.PeaksPerSecond} hasAudio={data.HasAudio}");
+        }
+        catch (OperationCanceledException)
+        {
+            // 退出剪辑、关闭显示或换片取消
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("edit waveform failed: " + ex.Message);
+            if (_edit.IsEditing && gen == _editGeneration && _showWaveform)
+            {
+                _waveFailed = true;
+                _waveReady = false;
+                Timeline.Waveform = null;
+                Timeline.WaveformPlaceholder = "声波图生成失败";
+                UpdateEditKeyframeText();
+                _vm.ReportEditFeedback("声波图生成失败：" + ex.Message, severity: EditFeedbackSeverity.Warning);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_waveCts, cts))
+            {
+                _waveCts = null;
             }
             cts.Dispose();
         }
@@ -1090,6 +1356,32 @@ public sealed partial class MainWindow
 
     // ---------------------------------------------------------------- 视图模型 → 剪辑台控件
 
+    /// <summary>片段卡片左侧色条：按 ColorSlot 从主题 token 取刷子（与时间轴共用 10 色调色板）。</summary>
+    private void OnSegmentColorBarLoaded(object sender, RoutedEventArgs e)
+    {
+        _ = e;
+        if (sender is Border border) ApplySegmentColorBar(border);
+    }
+
+    private void OnSegmentColorBarDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        _ = args;
+        if (_vm is null) return;
+        if (sender is Border border) ApplySegmentColorBar(border);
+    }
+
+    private static void ApplySegmentColorBar(Border border)
+    {
+        int slot = border.DataContext is ClipSegment seg
+            ? seg.ColorSlot
+            : border.Tag is int tag ? tag : 1;
+        Brush? brush = ClipVault.Win.Views.SegmentColors.BrushForSlot(slot);
+        if (brush is not null)
+        {
+            border.Background = brush;
+        }
+    }
+
     private void OnSegmentSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         _ = sender;
@@ -1136,7 +1428,28 @@ public sealed partial class MainWindow
                 EditInfoBar.Message = _vm.EditMessage;
             }
         }
-        EditUndoButton.Visibility = Vis(_vm.CanUndoDelete && _vm.IsEditing && !_vm.IsExporting);
+        if (EditUndoButton is not null)
+        {
+            string undoText = _vm.UndoLabel;
+            if (!Equals(EditUndoButton.Content, undoText))
+            {
+                EditUndoButton.Content = undoText;
+            }
+            EditUndoButton.IsEnabled = _vm.IsEditing && !_vm.IsExporting && _vm.CanUndo;
+            ToolTipService.SetToolTip(EditUndoButton, undoText + "（Ctrl+Z）");
+        }
+        if (EditRedoButton is not null)
+        {
+            string redoText = _vm.RedoLabel;
+            if (!Equals(EditRedoButton.Content, redoText))
+            {
+                EditRedoButton.Content = redoText;
+            }
+            EditRedoButton.IsEnabled = _vm.IsEditing && !_vm.IsExporting && _vm.CanRedo;
+            ToolTipService.SetToolTip(EditRedoButton, redoText + "（Ctrl+Y）");
+        }
+        if (ThumbToggle is not null) ThumbToggle.IsChecked = _showThumbnails;
+        if (WaveToggle is not null) WaveToggle.IsChecked = _showWaveform;
 
         if (!ReferenceEquals(SegmentList.SelectedItem, _vm.SelectedSegment))
         {

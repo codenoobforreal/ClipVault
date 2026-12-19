@@ -2,7 +2,7 @@ using ClipVault.Editing;
 
 namespace ClipVault.Tests;
 
-/// <summary>时间轴布局 module：带区几何、秒/像素换算、双轨片段框、命中、关键帧刻度、待定起点标记与片段修饰。</summary>
+/// <summary>时间轴布局 module：缩略图带/声波带/轨道几何、秒/像素换算、片段单轨直接重叠框、命中优先级、关键帧刻度、待定起点标记与片段修饰。</summary>
 [TestCategory("Unit")]
 [TestClass]
 public sealed class TimelineLayoutTests
@@ -33,7 +33,9 @@ public sealed class TimelineLayoutTests
         IReadOnlyList<SegmentRange>? segments = null,
         IReadOnlyList<double>? keyframes = null,
         bool showKeyframes = false,
-        double draftStart = double.NaN)
+        double draftStart = double.NaN,
+        bool showThumbnails = true,
+        bool showWaveform = false)
     {
         return TimelineLayout.Compute(new TimelineLayoutInput
         {
@@ -45,6 +47,8 @@ public sealed class TimelineLayoutTests
             Keyframes = keyframes,
             ShowKeyframes = showKeyframes,
             DraftStart = draftStart,
+            ShowThumbnails = showThumbnails,
+            ShowWaveform = showWaveform,
         });
     }
 
@@ -254,30 +258,32 @@ public sealed class TimelineLayoutTests
     }
 
     [TestMethod]
-    public void OverlappingSegmentsSplitIntoLanesAndHideLabels()
+    public void OverlappingSegmentsShareSingleLaneDirectlyAndKeepLabels()
     {
         SegmentRange[] segments =
         [
-            new SegmentRange(0, 30, 0),
-            new SegmentRange(10, 20, 1),
-            new SegmentRange(40, 50, 2),
+            new SegmentRange(0, 30, 0, false, 1, 1),
+            new SegmentRange(10, 20, 1, false, 2, 2),
+            new SegmentRange(40, 50, 2, false, 3, 3),
         ];
         TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
 
         Assert.IsTrue(result.HasOverlap);
         Assert.AreEqual(3, result.Segments.Count);
         Assert.AreEqual(0, result.Segments[0].Lane);
-        Assert.AreEqual(1, result.Segments[1].Lane);
+        Assert.AreEqual(0, result.Segments[1].Lane);
         Assert.AreEqual(0, result.Segments[2].Lane);
-        Assert.AreEqual(8, result.Segments[0].BoxHeight, 1e-9);
-        Assert.AreEqual(8, result.Segments[1].BoxHeight, 1e-9);
-        Assert.AreEqual(8, result.Segments[2].BoxHeight, 1e-9);
+        Assert.AreEqual(18, result.Segments[0].BoxHeight, 1e-9);
+        Assert.AreEqual(18, result.Segments[1].BoxHeight, 1e-9);
+        Assert.AreEqual(18, result.Segments[2].BoxHeight, 1e-9);
         Assert.AreEqual(43, result.Segments[0].BoxY, 1e-9);
-        Assert.AreEqual(53, result.Segments[1].BoxY, 1e-9);
+        Assert.AreEqual(43, result.Segments[1].BoxY, 1e-9);
         Assert.AreEqual(43, result.Segments[2].BoxY, 1e-9);
-        Assert.IsFalse(result.Segments[0].ShowLabel);
-        Assert.IsFalse(result.Segments[1].ShowLabel);
-        Assert.IsFalse(result.Segments[2].ShowLabel);
+        Assert.IsTrue(result.Segments[0].ShowLabel);
+        Assert.IsTrue(result.Segments[1].ShowLabel);
+        Assert.AreEqual(1, result.Segments[0].GenerationIndex);
+        Assert.AreEqual(2, result.Segments[1].GenerationIndex);
+        Assert.AreEqual(2, result.Segments[1].ColorSlot);
     }
 
     [TestMethod]
@@ -303,24 +309,36 @@ public sealed class TimelineLayoutTests
     }
 
     [TestMethod]
-    public void HitTestWithOverlapUsesLaneBoundsAndReverseDrawOrder()
+    public void HitTestWithOverlapPrefersSelectedThenNewestGeneration()
     {
         SegmentRange[] segments =
         [
-            new SegmentRange(0, 30, 0),
-            new SegmentRange(10, 20, 1),
-            new SegmentRange(40, 50, 2),
+            new SegmentRange(0, 30, 0, false, 1, 1),
+            new SegmentRange(10, 20, 1, false, 5, 2),
+            new SegmentRange(40, 50, 2, false, 2, 3),
         ];
         TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
 
-        // 同一点同时落在 index0 与 index1 的 X 范围，Y 只落在 lane1 时命中 index1
-        Assert.AreEqual(1, result.HitSegment(250, 57));
-        // Y 只落在 lane0 时命中 index0（尽管 index1 在列表更后、绘制更靠上）
-        Assert.AreEqual(0, result.HitSegment(250, 45));
+        // 同一点同时落在 gen1 与 gen5 的 X 范围：命中生成序号更大的（最新创建）
+        Assert.AreEqual(1, result.HitSegment(250, 52));
+        Assert.AreEqual(1, result.HitSegment(250, 45));
         Assert.AreEqual(-1, result.HitSegment(250, 40));
         Assert.AreEqual(-1, result.HitSegment(250, 65));
         Assert.AreEqual(-1, result.HitSegment(600, 45));
         Assert.AreEqual(2, result.HitSegment(700, 45));
+
+        // 旧片段被选中时优先命中选中片段
+        SegmentRange[] withSelected =
+        [
+            new SegmentRange(0, 30, 0, true, 1, 1),
+            new SegmentRange(10, 40, 1, false, 5, 2),
+        ];
+        TimelineLayoutResult selectedResult = Compute(FitView(), NoStrip(), segments: withSelected);
+        Assert.AreEqual(0, selectedResult.HitSegment(250, 52));
+        Assert.AreEqual(0, selectedResult.HitSegment(50, 52));
+        // 选中片段未覆盖、但未选中片段覆盖的位置仍命中未选中片段
+        Assert.AreEqual(1, selectedResult.HitSegment(600, 52));
+        Assert.AreEqual(-1, selectedResult.HitSegment(700, 52));
     }
 
     [TestMethod]
@@ -509,6 +527,71 @@ public sealed class TimelineLayoutTests
         Assert.AreEqual(7, result.Segments[0].LabelIndex);
         Assert.AreEqual(1, result.Segments[1].SegmentIndex);
         Assert.AreEqual(9, result.Segments[1].LabelIndex);
+    }
+
+    [TestMethod]
+    public void WaveformBandStacksBelowStripAtHeight96AndFillsBandAlone()
+    {
+        TimelineLayoutResult both = Compute(
+            FitView(),
+            FullStrip(0, 60),
+            height: 96,
+            showThumbnails: true,
+            showWaveform: true);
+        Assert.IsTrue(both.ShowStrip);
+        Assert.IsTrue(both.ShowWaveform);
+        Assert.AreEqual(44, both.StripHeight, 1e-9);
+        Assert.AreEqual(22, both.WaveformHeight, 1e-9);
+        Assert.AreEqual(48, both.WaveformY, 1e-9);
+        Assert.AreEqual(68, both.SegmentAreaHeight, 1e-9);
+        Assert.AreEqual(85, both.TrackY, 1e-9);
+        Assert.AreEqual(12, both.WaveformX, 1e-9);
+        Assert.AreEqual(976, both.WaveformWidth, 1e-9);
+
+        TimelineLayoutResult waveOnly = Compute(
+            FitView(),
+            NoStrip(),
+            height: 68,
+            showThumbnails: true,
+            showWaveform: true);
+        Assert.IsFalse(waveOnly.ShowStrip);
+        Assert.IsTrue(waveOnly.ShowWaveform);
+        Assert.AreEqual(44, waveOnly.WaveformHeight, 1e-9);
+        Assert.AreEqual(2, waveOnly.WaveformY, 1e-9);
+        Assert.AreEqual(44, waveOnly.SegmentAreaHeight, 1e-9);
+        Assert.AreEqual(57, waveOnly.TrackY, 1e-9);
+    }
+
+    [TestMethod]
+    public void DisabledThumbnailsHideStripAndCollapseBandSpace()
+    {
+        SegmentRange[] segments = [new SegmentRange(0, 60, 1, false, 1, 1)];
+        TimelineLayoutResult hidden = Compute(
+            FitView(),
+            FullStrip(0, 60),
+            height: 68,
+            segments: segments,
+            showThumbnails: false,
+            showWaveform: false);
+        Assert.IsFalse(hidden.ShowStrip);
+        Assert.IsFalse(hidden.ShowFullStrip);
+        Assert.IsFalse(hidden.ShowWaveform);
+        Assert.AreEqual(36, hidden.TrackY, 1e-9);
+        Assert.AreEqual(27, hidden.SegmentAreaY, 1e-9);
+        Assert.AreEqual(18, hidden.SegmentAreaHeight, 1e-9);
+        Assert.AreEqual(0, hidden.StripHeight, 1e-9);
+        Assert.AreEqual(0, hidden.WaveformHeight, 1e-9);
+
+        TimelineLayoutResult waveOnly = Compute(
+            FitView(),
+            FullStrip(0, 60),
+            height: 50,
+            showThumbnails: false,
+            showWaveform: true);
+        Assert.IsFalse(waveOnly.ShowStrip);
+        Assert.IsTrue(waveOnly.ShowWaveform);
+        Assert.AreEqual(26, waveOnly.WaveformHeight, 1e-9);
+        Assert.AreEqual(39, waveOnly.TrackY, 1e-9);
     }
 
     [TestMethod]

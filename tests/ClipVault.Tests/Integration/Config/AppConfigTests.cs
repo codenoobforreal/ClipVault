@@ -93,6 +93,8 @@ public sealed class AppConfigTests
         Assert.AreEqual(AppConfig.DefaultSeekStepSeconds, cfg.SeekStepSeconds);
         Assert.AreEqual(AppConfig.DefaultVolumePercent, cfg.VolumePercent);
         Assert.IsFalse(cfg.Muted);
+        Assert.IsTrue(cfg.ShowThumbnails);
+        Assert.IsTrue(cfg.ShowWaveform);
         // 媒体层默认参数必须与 AppConfig（唯一来源）一致
         var defaults = new AppConfig();
         Assert.AreEqual(ClipVault.Media.KeyframeSession.WindowRadiusSeconds, (double)defaults.KeyframeWindowSeconds);
@@ -130,6 +132,23 @@ public sealed class AppConfigTests
             var clone = cfg.Clone();
             Assert.AreEqual(cfg.VolumePercent, clone.VolumePercent);
             Assert.AreEqual(cfg.Muted, clone.Muted);
+
+            // 剪辑台显示开关：camelCase 往返、旧配置缺字段默认开启、Clone 复制
+            var toggles = new AppConfig { ShowThumbnails = false, ShowWaveform = false };
+            Assert.IsTrue(toggles.TrySave(path));
+            string toggleJson = File.ReadAllText(path);
+            StringAssert.Contains(toggleJson, "\"showThumbnails\": false");
+            StringAssert.Contains(toggleJson, "\"showWaveform\": false");
+            var toggleLoaded = AppConfig.LoadOrCreate(path);
+            Assert.IsFalse(toggleLoaded.ShowThumbnails);
+            Assert.IsFalse(toggleLoaded.ShowWaveform);
+            var toggleClone = toggleLoaded.Clone();
+            Assert.IsFalse(toggleClone.ShowThumbnails);
+            Assert.IsFalse(toggleClone.ShowWaveform);
+            File.WriteAllText(path, "{\"defaultQuality\":\"source\"}");
+            var legacy = AppConfig.LoadOrCreate(path);
+            Assert.IsTrue(legacy.ShowThumbnails);
+            Assert.IsTrue(legacy.ShowWaveform);
         }
         finally
         {

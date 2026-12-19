@@ -137,8 +137,10 @@
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0" Width="3" Height="26" CornerRadius="1.5" Background="{ThemeResource AccentBrush}"
-                                                            Opacity="{x:Bind SelectionBarOpacity, Mode=OneTime}" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="0" Width="4" Height="26" CornerRadius="2" VerticalAlignment="Center"
+                                                            Tag="{x:Bind ColorSlot, Mode=OneTime}"
+                                                            Loaded="OnSegmentColorBarLoaded"
+                                                            DataContextChanged="OnSegmentColorBarDataContextChanged" />
                                                     <Border Grid.Column="1" Width="26" Height="26" CornerRadius="13"
                                                             Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}"
                                                             BorderThickness="1" VerticalAlignment="Center"
@@ -233,7 +235,7 @@
                                     </Grid.ColumnDefinitions>
                                     <Button x:Name="SetStartButton" AutomationProperties.AutomationId="SetStartButton" Grid.Column="0" Padding="8,6"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="按钮始终调整选中片段的起点（吸附关键帧，可向左扩展）。快捷键 I：片段内调整，片段外新建"
+                                            ToolTipService.ToolTip="按钮始终调整选中片段的起点（吸附关键帧，可向左扩展）。快捷键 I：选中片段时只调整该片段，未选中时新建"
                                             Click="OnEditSetStartClick">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
@@ -246,7 +248,7 @@
                                     </Button>
                                     <Button x:Name="SetEndButton" AutomationProperties.AutomationId="SetEndButton" Grid.Column="1" Padding="8,6"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="在播放头位置设置终点（吸附关键帧或片尾）。选中片段时调整其终点；已有待定起点时完成新片段"
+                                            ToolTipService.ToolTip="在播放头位置设置终点（吸附关键帧或片尾）。选中片段时只调整该片段；未选中且有待定起点时完成新片段"
                                             Click="OnEditSetEndClick">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
@@ -285,7 +287,7 @@
                                     </Grid.ColumnDefinitions>
                                     <Button x:Name="ClearSelectionButton" AutomationProperties.AutomationId="ClearSelectionButton" Grid.Column="0" Padding="6,4"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="取消选中并丢弃待定起点（Esc）；之后在片段外按 I 新建片段"
+                                            ToolTipService.ToolTip="取消选中并丢弃待定起点（Esc）；之后按 I / O 新建片段"
                                             Click="OnEditClearSelectionClick">
                                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
@@ -299,7 +301,7 @@
                                     </Button>
                                     <Button x:Name="RemoveSegmentButton" AutomationProperties.AutomationId="RemoveSegmentButton" Grid.Column="1" Padding="6,4"
                                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="删除选中的片段（Delete），可撤销一次"
+                                            ToolTipService.ToolTip="删除选中的片段（Delete），可撤销（Ctrl+Z）"
                                             Click="OnEditRemoveSegmentClick">
                                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
@@ -315,19 +317,27 @@
                                             ToolTipService.ToolTip="清空全部片段（多于 1 段会二次确认）" Click="OnEditClearSegmentsClick" />
                                 </Grid>
 
-                                <!-- 就地反馈（InfoBar；删除后可撤销） -->
+                                <!-- 多步撤销 / 重做（覆盖新增、调整、删除、分割、重排、清空） -->
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="EditUndoButton" AutomationProperties.AutomationId="EditUndoButton" Grid.Column="0"
+                                            Content="撤销 (Ctrl+Z)" Padding="6,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                            AutomationProperties.Name="撤销" Click="OnEditUndoClick" />
+                                    <Button x:Name="EditRedoButton" AutomationProperties.AutomationId="EditRedoButton" Grid.Column="1"
+                                            Content="重做 (Ctrl+Y)" Padding="6,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                            AutomationProperties.Name="重做" Click="OnEditRedoClick" />
+                                </Grid>
+
+                                <!-- 就地反馈（InfoBar） -->
                                 <InfoBar x:Name="EditInfoBar" AutomationProperties.AutomationId="EditInfoBar" IsOpen="False" IsClosable="False"
-                                         Severity="Informational" Message="" HorizontalAlignment="Stretch">
-                                    <InfoBar.ActionButton>
-                                        <Button x:Name="EditUndoButton" AutomationProperties.AutomationId="EditUndoButton" Content="撤销删除 (Ctrl+Z)"
-                                                ToolTipService.ToolTip="撤销上一次删除（Ctrl+Z）"
-                                                Padding="10,4" Visibility="Collapsed" Click="OnEditUndoDeleteClick" />
-                                    </InfoBar.ActionButton>
-                                </InfoBar>
+                                         Severity="Informational" Message="" HorizontalAlignment="Stretch" />
 
                                 <!-- 快捷键提示 -->
                                 <TextBlock Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
-                                           Text="I：片段内调整起点，片段外新建（可重叠，Esc 后按 I 也可在重叠处新建）；O 设终点。按钮「设为起点/终点」始终调整选中片段。Ctrl+Z 撤销删除，S 在光标处分割。列表左侧数字为排列位置（导出顺序），卡片标题为生成序号；拖拽右侧手柄排序，或按开始时间重排。时间轴：Ctrl+滚轮 缩放，Shift+滚轮 平移。" />
+                                           Text="I / O：选中片段时只调整该片段起止；Esc 取消选中后按 I 设起点、O 设终点新建片段（允许重叠）。Ctrl+Z 撤销，Ctrl+Y 重做；S 在光标处分割；Delete 删除选中。列表左侧数字为排列位置（导出顺序），卡片标题为生成序号；色条与时间轴按生成序号配色；拖拽右侧手柄排序，或按开始时间重排。时间轴：Ctrl+滚轮 缩放，Shift+滚轮 平移。" />
 
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
 
@@ -369,6 +379,8 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
@@ -392,7 +404,15 @@
                                     Height="26" ToolTipService.ToolTip="恢复整片适配（1×）" Click="OnTimelineFitClick" />
                             <TextBlock Grid.Column="5" Text="Ctrl+滚轮 缩放 · Shift+滚轮 平移" Foreground="{ThemeResource Text.Tertiary}"
                                        Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                            <ScrollBar x:Name="TimelineScrollBar" AutomationProperties.AutomationId="TimelineScrollBar" Grid.Column="7"
+                            <ToggleButton x:Name="ThumbToggle" AutomationProperties.AutomationId="ThumbToggle" Grid.Column="6" Content="缩略图"
+                                          Height="26" Padding="8,2" VerticalAlignment="Center"
+                                          ToolTipService.ToolTip="显示/隐藏时间轴缩略图条（立即写入 config.json；关闭后不抽帧、不占轨道空间）"
+                                          Click="OnThumbnailToggleClick" />
+                            <ToggleButton x:Name="WaveToggle" AutomationProperties.AutomationId="WaveToggle" Grid.Column="7" Content="声波"
+                                          Height="26" Padding="8,2" VerticalAlignment="Center"
+                                          ToolTipService.ToolTip="显示/隐藏时间轴声波图（立即写入 config.json；无音轨显示无音频）"
+                                          Click="OnWaveformToggleClick" />
+                            <ScrollBar x:Name="TimelineScrollBar" AutomationProperties.AutomationId="TimelineScrollBar" Grid.Column="9"
                                        Orientation="Horizontal" Width="180" Height="12" Minimum="0" Maximum="1"
                                        SmallChange="0.05" LargeChange="0.2" VerticalAlignment="Center"
                                        ToolTipService.ToolTip="拖动平移可视窗口" ValueChanged="OnTimelineScrollBarChanged" />

@@ -1,4 +1,5 @@
 using ClipVault.Editing;
+using ClipVault.Media;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
@@ -40,14 +41,15 @@ public sealed partial class TimelineCanvas : UserControl
     private Color _keyframeColor;
     private Color _knobColor;
     private Color _knobRingColor;
-    private Color _segmentFillColor;
-    private Color _segmentSelectedFillColor;
-    private Color _segmentOutlineColor;
+    private Color[] _segmentColors = Array.Empty<Color>();
+    private Color _segmentSelectedOutlineColor;
     private Color _stripBackColor;
     private Color _stripKeyframeColor;
     private Color _playheadColor;
     private Color _draftColor;
     private Color _labelColor;
+    private Color _waveformColor;
+    private Color _waveformLabelColor;
     private float _cornerRadius = 4f;
 
     private double _duration;
@@ -56,6 +58,10 @@ public sealed partial class TimelineCanvas : UserControl
     private IReadOnlyList<double> _keyframes = Array.Empty<double>();
     private bool _showKeyframes;
     private IReadOnlyList<SegmentRange>? _segments;
+    private bool _showThumbnails = true;
+    private bool _showWaveform;
+    private WaveformData? _waveform;
+    private string _waveformPlaceholder = "";
     private CanvasBitmap? _strip;
     private CanvasBitmap?[]? _stripFrames;
     private int _stripFramesReady;
@@ -108,14 +114,20 @@ public sealed partial class TimelineCanvas : UserControl
         _keyframeColor = ColorOf(tokens, "Accent.Muted");
         _knobColor = ColorOf(tokens, "Playhead");
         _knobRingColor = ColorOf(tokens, "Accent.Light");
-        _segmentFillColor = ColorOf(tokens, "Timeline.SegmentFill");
-        _segmentSelectedFillColor = ColorOf(tokens, "Timeline.SegmentFillSelected");
-        _segmentOutlineColor = ColorOf(tokens, "Accent.Deep");
+        var segmentColors = new Color[SegmentPalette.ColorCount];
+        for (int i = 0; i < segmentColors.Length; i++)
+        {
+            segmentColors[i] = ColorOf(tokens, $"Timeline.SegmentColor.{i + 1}");
+        }
+        _segmentColors = segmentColors;
+        _segmentSelectedOutlineColor = ColorOf(tokens, "Timeline.SegmentSelectedOutline");
         _stripBackColor = ColorOf(tokens, "Bg.Deep");
         _stripKeyframeColor = ColorOf(tokens, "Timeline.StripKeyframe");
         _playheadColor = ColorOf(tokens, "Timeline.Playhead");
         _draftColor = ColorOf(tokens, "Accent.Light");
         _labelColor = ColorOf(tokens, "Text.Primary");
+        _waveformColor = ColorOf(tokens, "Timeline.Waveform");
+        _waveformLabelColor = ColorOf(tokens, "Text.Tertiary");
         _cornerRadius = 4f;
         if (tokens.TryGetValue("ControlCornerRadius", out object? corner) && corner is CornerRadius cr && cr.TopLeft > 0)
         {
@@ -210,6 +222,62 @@ public sealed partial class TimelineCanvas : UserControl
             _draftStart = v;
             Invalidate();
         }
+    }
+
+    /// <summary>是否显示缩略图条（关闭后布局不保留缩略图带区）。</summary>
+    public bool ShowThumbnails
+    {
+        get => _showThumbnails;
+        set
+        {
+            if (_showThumbnails == value) return;
+            _showThumbnails = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>是否显示声波带（与缩略图条独立开关）。</summary>
+    public bool ShowWaveform
+    {
+        get => _showWaveform;
+        set
+        {
+            if (_showWaveform == value) return;
+            _showWaveform = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>声波峰值数据；为 null 时按 <see cref="WaveformPlaceholder"/> 绘制占位文案。</summary>
+    public WaveformData? Waveform
+    {
+        get => _waveform;
+        set
+        {
+            _waveform = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>声波带占位文案（无数据时显示，如「声波图加载中…」「无音频」）。</summary>
+    public string WaveformPlaceholder
+    {
+        get => _waveformPlaceholder;
+        set
+        {
+            string next = value ?? "";
+            if (_waveformPlaceholder == next) return;
+            _waveformPlaceholder = next;
+            Invalidate();
+        }
+    }
+
+    /// <summary>清空声波数据与占位文案（退出剪辑台/换片时调用）。</summary>
+    public void ClearWaveform()
+    {
+        _waveform = null;
+        _waveformPlaceholder = "";
+        Invalidate();
     }
 
     /// <summary>整片缩略图条是否已完整加载（缓存条或全部帧拼好）；渐进生成过程中为 false。</summary>
@@ -427,6 +495,8 @@ public sealed partial class TimelineCanvas : UserControl
             Keyframes = _keyframes,
             ShowKeyframes = _showKeyframes,
             DraftStart = _draftStart,
+            ShowThumbnails = _showThumbnails,
+            ShowWaveform = _showWaveform,
         });
     }
 
@@ -462,6 +532,7 @@ public sealed partial class TimelineCanvas : UserControl
             return;
         }
 
+        bool hasBands = layout.ShowStrip || layout.ShowWaveform;
         if (layout.ShowStrip)
         {
             // 缩略图条背景 + 图像（按时间映射到视口，只绘制落在缩略图条区域内的部分）
@@ -494,15 +565,24 @@ public sealed partial class TimelineCanvas : UserControl
                 DrawPartialStrip(ds, layout, partialFrames);
             }
             ds.DrawRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _trackColor, 1f);
+        }
 
-            // 片段区间叠加到缩略图条（重叠错层 + 选中高亮/手柄 + 序号标签）
+        if (layout.ShowWaveform)
+        {
+            DrawWaveformBand(ds, layout);
+        }
+
+        if (hasBands)
+        {
+            // 片段区间叠加到媒体带区（缩略图带 + 声波带）：单轨直接重叠，选中置顶，按色位着色
             DrawSegments(ds, layout);
             DrawDraftMarker(ds, layout);
 
-            // 关键帧刻度（仅剪辑台，叠在缩略图条底部）：布局只保留可视范围并按像素间距抽稀
+            // 关键帧刻度（仅剪辑台，叠在媒体带区底部）：布局只保留可视范围并按像素间距抽稀
             if (_showKeyframes)
             {
-                DrawKeyframeTicks(ds, layout, stripY + stripH - 6f, stripY + stripH, _stripKeyframeColor, 1f);
+                float bandBottom = (float)(layout.SegmentAreaY + layout.SegmentAreaHeight);
+                DrawKeyframeTicks(ds, layout, bandBottom - 6f, bandBottom, _stripKeyframeColor, 1f);
             }
         }
 
@@ -510,7 +590,7 @@ public sealed partial class TimelineCanvas : UserControl
         ds.FillRoundedRectangle(trackX, cy - trackH / 2, trackW, trackH, trackRadius, trackRadius,
             _hover || _dragging ? _hoverTrackColor : _trackColor);
 
-        if (!layout.ShowStrip)
+        if (!hasBands)
         {
             DrawSegments(ds, layout);
             DrawDraftMarker(ds, layout);
@@ -530,10 +610,11 @@ public sealed partial class TimelineCanvas : UserControl
             {
                 ds.FillRoundedRectangle(trackX, cy - trackH / 2, fillW, trackH, trackRadius, trackRadius, _progressColor);
             }
-            if (layout.ShowStrip)
+            if (hasBands)
             {
-                float stripY = (float)layout.StripY;
-                ds.DrawLine(px, stripY, px, stripY + (float)layout.StripHeight, _playheadColor, 1.2f);
+                float bandTop = (float)layout.SegmentAreaY;
+                float bandHeight = (float)layout.SegmentAreaHeight;
+                ds.DrawLine(px, bandTop, px, bandTop + bandHeight, _playheadColor, 1.2f);
             }
             ds.FillCircle(px, cy, 9f, _knobRingColor);
             ds.FillCircle(px, cy, 6f, _knobColor);
@@ -588,7 +669,11 @@ public sealed partial class TimelineCanvas : UserControl
         CanvasTextFormat? labelFormat = null;
         try
         {
-            foreach (TimelineSegmentBox box in layout.Segments)
+            // 单轨直接重叠：未选中按生成序号升序叠放，选中片段置顶
+            foreach (TimelineSegmentBox box in layout.Segments
+                         .OrderBy(b => b.IsSelected)
+                         .ThenBy(b => b.GenerationIndex)
+                         .ThenBy(b => b.SegmentIndex))
             {
                 if (!box.Visible) continue;
                 float fx = (float)box.BoxX;
@@ -596,21 +681,23 @@ public sealed partial class TimelineCanvas : UserControl
                 float fw = (float)box.BoxWidth;
                 float fh = (float)box.BoxHeight;
                 float radius = Math.Min(_cornerRadius, fh / 2f);
-                ds.FillRoundedRectangle(fx, fy, fw, fh, radius, radius,
-                    box.IsSelected ? _segmentSelectedFillColor : _segmentFillColor);
-                ds.DrawRoundedRectangle(fx, fy, fw, fh, radius, radius,
-                    _segmentOutlineColor, box.IsSelected ? 2.2f : 1.2f);
+                Color color = SegmentColorOf(box.ColorSlot);
+                byte fillAlpha = (byte)(box.IsSelected ? 104 : 56);
+                Color fill = Color.FromArgb(fillAlpha, color.R, color.G, color.B);
+                Color outline = box.IsSelected ? _segmentSelectedOutlineColor : color;
+                ds.FillRoundedRectangle(fx, fy, fw, fh, radius, radius, fill);
+                ds.DrawRoundedRectangle(fx, fy, fw, fh, radius, radius, outline, box.IsSelected ? 2.2f : 1.4f);
 
                 if (box.IsSelected)
                 {
                     // 选中片段两端手柄（仅在端点落在视口内时画，贴边收敛）
                     if (box.StartHandleX is double startX)
                     {
-                        ds.FillRoundedRectangle((float)startX, fy, 3f, fh, 1.5f, 1.5f, _knobRingColor);
+                        ds.FillRoundedRectangle((float)startX, fy, 3f, fh, 1.5f, 1.5f, _segmentSelectedOutlineColor);
                     }
                     if (box.EndHandleX is double endX)
                     {
-                        ds.FillRoundedRectangle((float)endX, fy, 3f, fh, 1.5f, 1.5f, _knobRingColor);
+                        ds.FillRoundedRectangle((float)endX, fy, 3f, fh, 1.5f, 1.5f, _segmentSelectedOutlineColor);
                     }
                 }
 
@@ -632,6 +719,66 @@ public sealed partial class TimelineCanvas : UserControl
         {
             labelFormat?.Dispose();
         }
+    }
+
+    private Color SegmentColorOf(int slot)
+    {
+        if (_segmentColors.Length == 0) return _knobRingColor;
+        int idx = ((slot - 1) % _segmentColors.Length + _segmentColors.Length) % _segmentColors.Length;
+        return _segmentColors[idx];
+    }
+
+    /// <summary>绘制声波带：按时间把峰值映射到像素列画竖线；无数据时绘制占位文案。</summary>
+    private void DrawWaveformBand(CanvasDrawingSession ds, TimelineLayoutResult layout)
+    {
+        float x = (float)layout.WaveformX;
+        float y = (float)layout.WaveformY;
+        float w = (float)layout.WaveformWidth;
+        float h = (float)layout.WaveformHeight;
+        ds.FillRoundedRectangle(x, y, w, h, _cornerRadius, _cornerRadius, _stripBackColor);
+        WaveformData? wave = _waveform;
+        if (wave is { HasPeaks: true } && wave.PeaksPerSecond > 0)
+        {
+            float mid = y + h / 2f;
+            float maxAmp = Math.Max(1f, h / 2f - 1f);
+            byte[] peaks = wave.Peaks;
+            double duration = wave.DurationSeconds > 0 ? wave.DurationSeconds : layout.XToSeconds(x + w);
+            int columns = (int)Math.Ceiling(w);
+            using (ds.CreateLayer(1f, new Rect(x, y, w, h)))
+            {
+                for (int px = 0; px < columns; px++)
+                {
+                    float sx = x + px + 0.5f;
+                    double t = layout.XToSeconds(sx);
+                    if (t < 0 || t > duration) continue;
+                    double fidx = t * wave.PeaksPerSecond;
+                    int i0 = (int)Math.Floor(fidx);
+                    if (i0 < 0) i0 = 0;
+                    if (i0 >= peaks.Length) continue;
+                    int i1 = Math.Min(peaks.Length - 1, i0 + 1);
+                    double frac = fidx - i0;
+                    double amp = (peaks[i0] * (1 - frac) + peaks[i1] * frac) / 255.0;
+                    float half = (float)(amp * maxAmp);
+                    if (half < 0.7f) half = peaks[i0] > 0 ? 0.7f : 0f;
+                    if (half > 0f)
+                    {
+                        ds.DrawLine(sx, mid - half, sx, mid + half, _waveformColor, 1f);
+                    }
+                }
+            }
+        }
+        else if (_waveformPlaceholder.Length > 0)
+        {
+            using var format = new CanvasTextFormat
+            {
+                FontSize = 11f,
+                FontFamily = "Segoe UI",
+                HorizontalAlignment = CanvasHorizontalAlignment.Center,
+                VerticalAlignment = CanvasVerticalAlignment.Center,
+            };
+            ds.DrawText(_waveformPlaceholder, new Rect(x, y, w, h), _waveformLabelColor, format);
+        }
+        ds.DrawRoundedRectangle(x, y, w, h, _cornerRadius, _cornerRadius, _trackColor, 1f);
     }
 
     private void DrawDraftMarker(CanvasDrawingSession ds, TimelineLayoutResult layout)

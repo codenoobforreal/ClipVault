@@ -32,11 +32,11 @@ public sealed class ClipSegment
     /// <summary>卡片副标题：时长（两位小数）。</summary>
     public string DurationText => DurationSeconds.ToString("0.00", CultureInfo.InvariantCulture) + "s";
 
-    /// <summary>界面选中标记（集合重建时由工作台写入；模板据此绘制左侧强调竖条）。</summary>
+    /// <summary>界面选中标记（集合重建时由工作台写入）。</summary>
     public bool IsSelected { get; set; }
 
-    /// <summary>选中强调竖条的不透明度（XAML Opacity 绑定用）。</summary>
-    public double SelectionBarOpacity => IsSelected ? 1 : 0;
+    /// <summary>配色色位（1..10，由工作台按 <see cref="SegmentPalette"/> 计算；卡片左侧色条与时间轴共用）。</summary>
+    public int ColorSlot { get; set; } = 1;
 
     public static string FormatSeconds(double seconds)
     {
@@ -45,8 +45,17 @@ public sealed class ClipSegment
     }
 }
 
-/// <summary>时间轴上叠加显示的片段区间（供 TimelineCanvas 绘制）；IsSelected 用于高亮当前选中片段。</summary>
-public readonly record struct SegmentRange(double Start, double End, int Index, bool IsSelected = false);
+/// <summary>
+/// 时间轴上叠加显示的片段区间（供 TimelineCanvas 绘制）：Index 为标签数字，IsSelected 高亮当前选中片段，
+/// GenerationIndex 用于重叠命中优先级（最新创建者优先）与兜底配色，ColorSlot 为 1..10 色位。
+/// </summary>
+public readonly record struct SegmentRange(
+    double Start,
+    double End,
+    int Index,
+    bool IsSelected = false,
+    int GenerationIndex = 0,
+    int ColorSlot = 1);
 
 /// <summary>FFmpeg -progress 进度回报（单段裁剪与多段合并共用，Fraction 为整体进度）。</summary>
 public sealed class EditProgress

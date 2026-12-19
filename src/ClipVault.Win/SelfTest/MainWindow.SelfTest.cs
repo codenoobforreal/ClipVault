@@ -231,6 +231,9 @@ public sealed partial class MainWindow
             case VirtualKey.Z:
                 OnCtrlZ();
                 break;
+            case VirtualKey.Y:
+                OnCtrlY();
+                break;
         }
     }
 

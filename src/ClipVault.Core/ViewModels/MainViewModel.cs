@@ -47,7 +47,10 @@ public sealed class MainViewModel : ObservableObject
     private bool _isExporting;
     private ClipSegment? _selectedSegment;
     private EditFeedbackSeverity _editMessageSeverity;
-    private bool _canUndoDelete;
+    private bool _canUndo;
+    private bool _canRedo;
+    private string _undoLabel = "撤销 (Ctrl+Z)";
+    private string _redoLabel = "重做 (Ctrl+Y)";
     private string _editModeText = "";
     private double _volumePercent = 100;
     private bool _isMuted;
@@ -299,11 +302,32 @@ public sealed class MainViewModel : ObservableObject
         private set => Set(ref _editMessageSeverity, value);
     }
 
-    /// <summary>是否可撤销上一次删除（仅一级撤销，其他片段操作会使其失效）。</summary>
-    public bool CanUndoDelete
+    /// <summary>是否可撤销上一步片段操作（多步快照栈，深度上限由 EditWorkspace 控制）。</summary>
+    public bool CanUndo
     {
-        get => _canUndoDelete;
-        set => Set(ref _canUndoDelete, value);
+        get => _canUndo;
+        set => Set(ref _canUndo, value);
+    }
+
+    /// <summary>是否可重做被撤销的操作（新的片段操作会清空重做栈）。</summary>
+    public bool CanRedo
+    {
+        get => _canRedo;
+        set => Set(ref _canRedo, value);
+    }
+
+    /// <summary>撤销按钮文案：显示下一步将撤销的操作描述；栈空时为快捷键提示。</summary>
+    public string UndoLabel
+    {
+        get => _undoLabel;
+        set => Set(ref _undoLabel, value);
+    }
+
+    /// <summary>重做按钮文案：显示下一步将重做的操作描述；栈空时为快捷键提示。</summary>
+    public string RedoLabel
+    {
+        get => _redoLabel;
+        set => Set(ref _redoLabel, value);
     }
 
     // ---- 反馈三通道（单一入口，避免同一消息写多处） ----

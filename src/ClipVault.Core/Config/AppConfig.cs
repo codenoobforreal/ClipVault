@@ -61,6 +61,12 @@ public sealed class AppConfig
     /// <summary>监听静音开关；重新启动后保留。</summary>
     public bool Muted { get; set; }
 
+    /// <summary>剪辑台时间轴是否显示缩略图条（关闭后不启动抽帧且不占轨道空间；已有缓存保留）。</summary>
+    public bool ShowThumbnails { get; set; } = true;
+
+    /// <summary>剪辑台时间轴是否显示声波图（无音轨时显示「无音频」；关闭后不启动解码且不占轨道空间）。</summary>
+    public bool ShowWaveform { get; set; } = true;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -100,6 +106,8 @@ public sealed class AppConfig
         SeekStepSeconds = SeekStepSeconds,
         VolumePercent = VolumePercent,
         Muted = Muted,
+        ShowThumbnails = ShowThumbnails,
+        ShowWaveform = ShowWaveform,
     };
 
     private static string? NullIfBlank(string? value)
