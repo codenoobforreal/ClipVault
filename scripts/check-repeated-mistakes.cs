@@ -42,6 +42,7 @@
 //  39. scripts/gate.cs disables dotnet CLI telemetry for all child processes (Environment.SetEnvironmentVariable("DOTNET_CLI_TELEMETRY_OPTOUT", "1")) so timed steps do not flake on a ~10s network telemetry timeout. [both trees]
 //  40. M4 selftest report.AddCheck count must equal control_clipvault.cs ExpectedChecks["m4"]; release-time zip verification fails on drift — sync the expected value when the scenario legitimately changes, or revert the selftest edit. [both trees]
 //  41. Selftest evidence detail must be built from snapshot locals: the detail argument of report.AddCheck(name, passed, detail) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs and src/ClipVault.Core/Verification/*.cs must not read mutable window/VM/timeline/player members or live LibraryWorkspace/LibraryViewModel variables (_vm, _player, _source, _edit, _mediaInfo, _keyframeSession, Timeline, EditPanel, controls, player, vm, lvm, ws...); copy the message/range/index/selection/count into locals at assertion/action time, then build the detail string from those locals (later actions or resets otherwise leave detail printing stale state). [both trees]
+//  42. Markdown docs and release notes must not contain mechanical identifier corruption from a bad find/replace inserting r before n (e.g. dotnet/run/Windows/WinUI/InfoBar/config.json/licenses/Version/runtime/agent/EndToEnd corrupted that way; v0.4.0 and v0.5.0 shipped corrupted strings); fix the spelling to the real command/type/path. [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
@@ -70,7 +71,7 @@ const string VideoFormatsFile = CoreSrc + "/Media/VideoFormats.cs";
 const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 const int CommitCount = 20;
-const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, and selftest-evidence-snapshot rules intact";
+const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, and doc-identifier-corruption rules intact";
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 string? gitRef = null, commitMsgPath = null;
@@ -175,6 +176,7 @@ try
         CheckGateTelemetry(root, gitRef),
         CheckExpectedChecksSync(root, gitRef),
         CheckSelftestEvidenceSnapshot(root, gitRef),
+        CheckMarkdownIdentifierCorruption(root, gitRef),
     })
     {
         errors.AddRange(list);
@@ -1319,7 +1321,77 @@ static List<string> CheckDpiScaledResize(string root, string? gitRef) => Collect
     }
 });
 
+// --------------------------------------------------------------------------- rule 42
+
+static List<string> CheckMarkdownIdentifierCorruption(string root, string? gitRef) => Collect(e =>
+{
+    // 只列历史事故实际出现过的机械替换损坏 token；正常英文单词里的 rn 不误报。
+    var corruptedRe = new Regex(
+        @"(?i)(?:m4-io-check\.jsorn|cornfig\.jsorn|operncurrerntirnsystemplayer|systemopernlaurncheroverride|" +
+        @"systemplayer\.opern|app_versiorn|rurntime|dotrnet|wirndows|wirnui|irnfobar|erndtoernd|licernses|" +
+        @"versiorn|currernt|laurncher|agernt|\.jsorn\b|\bcornfig\b|\birnfo|\bopern\b|\brurn\b)",
+        RegexOptions.CultureInvariant);
+    foreach (var (rel, text) in ListedTextFiles(root, gitRef, ".md", []))
+    {
+        foreach (var (lineno, line) in Numbered(text))
+        {
+            foreach (Match m in corruptedRe.Matches(line))
+            {
+                e.Add($"{rel}:{lineno}: 文档标识符 '{m.Value}' 疑似机械替换把 n 写成了 rn；改回正确拼写 '{DocCorruptionFix(m.Value)}'（发布说明与文档不得保留损坏的命令、类名或路径）");
+            }
+        }
+    }
+});
+
+static string DocCorruptionFix(string token)
+{
+    string key = token.ToLowerInvariant();
+    return key switch
+    {
+        "m4-io-check.jsorn" => "m4-io-check.json",
+        "cornfig.jsorn" => "config.json",
+        "operncurrerntirnsystemplayer" => "OpenCurrentInSystemPlayer",
+        "systemopernlaurncheroverride" => "SystemOpenLauncherOverride",
+        "systemplayer.opern" => "SystemPlayer.Open",
+        "app_versiorn" => "app_version",
+        "rurntime" => "runtime",
+        "dotrnet" => "dotnet",
+        "wirndows" => "Windows",
+        "wirnui" => "WinUI",
+        "irnfobar" => "InfoBar",
+        "erndtoernd" => "EndToEnd",
+        "licernses" => "licenses",
+        "versiorn" => "Version",
+        "currernt" => "Current",
+        "laurncher" => "launcher",
+        "agernt" => "agent",
+        ".jsorn" => ".json",
+        "jsorn" => "json",
+        "cornfig" => "config",
+        "irnfo" => "Info",
+        "opern" => "Open",
+        "rurn" => "run",
+        _ => token,
+    };
+}
+
 // --------------------------------------------------------------------------- inputs
+
+static IEnumerable<(string Rel, string Text)> ListedTextFiles(string root, string? gitRef, string extension, string[] prefixes)
+{
+    IEnumerable<string> names = gitRef is not null
+        ? GitTree(root, gitRef, null)
+        : SplitLines(RunGit(root, ["ls-files", "--cached", "--others", "--exclude-standard"], throwOnError: false));
+    foreach (var rel in names)
+    {
+        if (rel.Length == 0 || InObjBinRel(rel) || !rel.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) continue;
+        if (prefixes.Length > 0 && !prefixes.Any(p => rel.StartsWith(p, StringComparison.Ordinal))) continue;
+        string text = gitRef is not null
+            ? RunGit(root, ["show", $"{gitRef}:{rel}"])
+            : File.ReadAllText(Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar)));
+        yield return (rel, text);
+    }
+}
 
 static IEnumerable<(string Rel, string Text)> SourceFiles(string root, string? gitRef, string[]? patterns = null)
 {
