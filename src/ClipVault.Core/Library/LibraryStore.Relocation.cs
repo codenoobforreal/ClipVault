@@ -31,11 +31,14 @@ public sealed class RelocationResult
 
 public sealed partial class LibraryStore
 {
-    /// <summary>
-    /// 扫描重定位（完整操作）：刷新文件状态 → 取丢失条目 → 扫描目录（null 表示媒体库历史目录），
-    /// 先按文件大小筛候选，再比对内容指纹，命中后把丢失条目重新关联到移动/改名后的原片，
-    /// 结束后再刷新状态并返回结果与剩余缺失数。
-    /// </summary>
+    private static readonly EnumerationOptions ScanOptions = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        ReturnSpecialDirectories = false,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+    };
+
     public RelocationResult RelocateMissing(
         IEnumerable<string>? directories = null,
         IReadOnlyCollection<long>? onlyEntryIds = null,
@@ -44,39 +47,48 @@ public sealed partial class LibraryStore
     {
         var sw = Stopwatch.StartNew();
         var result = new RelocationResult();
-
-        RefreshFileStatuses();
-        var missing = GetMissingEntries(onlyEntryIds);
-        if (missing.Count == 0)
+        RelocationResult Finish(bool refresh)
         {
+            if (refresh) RefreshFileStatuses();
             result.MissingRemaining = CountMissing();
-            sw.Stop();
             result.ElapsedMs = sw.ElapsedMilliseconds;
             return result;
         }
+        RefreshFileStatuses();
+        var missing = GetMissingEntries(onlyEntryIds);
+        if (missing.Count == 0) return Finish(false);
 
         // 按文件大小分桶：只有大小相同的候选才计算内容指纹
-        var bySize = new Dictionary<long, List<LibraryEntry>>();
-        foreach (var e in missing)
-        {
-            if (e.FileSize <= 0 || string.IsNullOrWhiteSpace(e.Fingerprint)) continue;
-            if (!bySize.TryGetValue(e.FileSize, out var list))
-            {
-                list = new List<LibraryEntry>();
-                bySize[e.FileSize] = list;
-            }
-            list.Add(e);
-        }
-
+        var bySize = missing
+            .Where(e => e.FileSize > 0 && !string.IsNullOrWhiteSpace(e.Fingerprint))
+            .GroupBy(e => e.FileSize)
+            .ToDictionary(g => g.Key, g => g.ToList());
         var dirs = (directories ?? GetHistoricalDirectories())
             .Where(d => !string.IsNullOrWhiteSpace(d))
-            .Select(d => { try { return Path.GetFullPath(d); } catch { return ""; } })
+            .Select(d =>
+            {
+                try
+                {
+                    return Path.GetFullPath(d);
+                }
+                catch
+                {
+                    return "";
+                }
+            })
             .Where(d => d.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int remainingEntries = bySize.Values.Sum(l => l.Count);
+        void Report(string dir)
+            => progress?.Report(new RelocationProgress
+            {
+                CurrentDirectory = dir,
+                ScannedFiles = result.ScannedFiles,
+                SizeCandidates = result.SizeCandidates,
+                Relocated = result.Relocated.Count,
+            });
 
         foreach (var dir in dirs)
         {
@@ -87,123 +99,88 @@ public sealed partial class LibraryStore
                 continue;
             }
             result.ScannedDirectories.Add(dir);
-
             IEnumerable<string> files;
             try
             {
-                var opts = new EnumerationOptions
-                {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    ReturnSpecialDirectories = false,
-                    AttributesToSkip = FileAttributes.ReparsePoint,
-                };
-                files = Directory.EnumerateFiles(dir, "*", opts);
+                files = Directory.EnumerateFiles(dir, "*", ScanOptions);
             }
             catch (Exception ex)
             {
                 result.Errors.Add($"无法扫描目录 {dir}：{ex.Message}");
                 continue;
             }
-
-            IEnumerator<string>? enumerator = null;
-            try
+            using var enumerator = files.GetEnumerator();
+            while (true)
             {
-                enumerator = files.GetEnumerator();
-                while (true)
+                ct.ThrowIfCancellationRequested();
+                bool moved = false;
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    bool moved;
-                    try
-                    {
-                        moved = enumerator.MoveNext();
-                    }
-                    catch (Exception ex)
-                    {
-                        result.Errors.Add($"扫描中断（{dir}）：{ex.Message}");
-                        break;
-                    }
-                    if (!moved) break;
-
-                    var file = enumerator.Current;
-                    if (!seenFiles.Add(file)) continue;
-                    result.ScannedFiles++;
-
-                    long len;
-                    try { len = new FileInfo(file).Length; }
-                    catch { continue; }
-
-                    if (!bySize.TryGetValue(len, out var candidates) || candidates.Count == 0)
-                    {
-                        if ((result.ScannedFiles & 0xFF) == 0)
-                            progress?.Report(new RelocationProgress
-                            {
-                                CurrentDirectory = dir,
-                                ScannedFiles = result.ScannedFiles,
-                                SizeCandidates = result.SizeCandidates,
-                                Relocated = result.Relocated.Count,
-                            });
-                        continue;
-                    }
-
-                    result.SizeCandidates++;
-                    string fp;
-                    try
-                    {
-                        fp = Media.Fingerprint.ComputeQuick(file, ct);
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        result.Errors.Add($"读取失败 {file}：{ex.Message}");
-                        continue;
-                    }
-
-                    var hit = candidates.FirstOrDefault(c =>
-                        string.Equals(c.Fingerprint, fp, StringComparison.OrdinalIgnoreCase));
-                    if (hit == null) continue;
-
-                    try
-                    {
-                        RelocateEntry(hit.Id, file);
-                        result.Relocated.Add(new RelocationItem
-                        {
-                            EntryId = hit.Id,
-                            OldPath = hit.FilePath,
-                            NewPath = file,
-                            Title = hit.TitleDisplay,
-                        });
-                        candidates.Remove(hit);
-                        remainingEntries--;
-                    }
-                    catch (Exception ex)
-                    {
-                        result.Errors.Add($"更新条目 {hit.Id} 失败：{ex.Message}");
-                    }
-
-                    progress?.Report(new RelocationProgress
-                    {
-                        CurrentDirectory = dir,
-                        ScannedFiles = result.ScannedFiles,
-                        SizeCandidates = result.SizeCandidates,
-                        Relocated = result.Relocated.Count,
-                    });
-
-                    if (remainingEntries <= 0) break;
+                    moved = enumerator.MoveNext();
                 }
-            }
-            finally
-            {
-                enumerator?.Dispose();
-            }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"扫描中断（{dir}）：{ex.Message}");
+                }
+                if (!moved) break;
 
+                var file = enumerator.Current;
+                if (!seenFiles.Add(file)) continue;
+                result.ScannedFiles++;
+                long len;
+                try
+                {
+                    len = new FileInfo(file).Length;
+                }
+                catch
+                {
+                    continue;
+                }
+                if (!bySize.TryGetValue(len, out var candidates) || candidates.Count == 0)
+                {
+                    if ((result.ScannedFiles & 0xFF) == 0) Report(dir);
+                    continue;
+                }
+                result.SizeCandidates++;
+                string? fp = null;
+                try
+                {
+                    fp = Media.Fingerprint.ComputeQuick(file, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"读取失败 {file}：{ex.Message}");
+                }
+                if (fp == null) continue;
+                var hit = candidates.FirstOrDefault(c => string.Equals(c.Fingerprint, fp, StringComparison.OrdinalIgnoreCase));
+                if (hit == null) continue;
+                try
+                {
+                    RelocateEntry(hit.Id, file);
+                    result.Relocated.Add(new RelocationItem
+                    {
+                        EntryId = hit.Id,
+                        OldPath = hit.FilePath,
+                        NewPath = file,
+                        Title = hit.TitleDisplay,
+                    });
+                    candidates.Remove(hit);
+                    remainingEntries--;
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"更新条目 {hit.Id} 失败：{ex.Message}");
+                }
+                Report(dir);
+                if (remainingEntries <= 0) break;
+            }
             if (remainingEntries <= 0) break;
         }
 
-        RefreshFileStatuses();
-        result.MissingRemaining = CountMissing();
-        sw.Stop();
-        result.ElapsedMs = sw.ElapsedMilliseconds;
-        return result;
+        return Finish(true);
     }
 }

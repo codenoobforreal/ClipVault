@@ -1,16 +1,11 @@
 using System.Globalization;
 using ClipVault.Config;
-using ClipVault.Win.Native;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 
 namespace ClipVault.Win.Views;
 
-/// <summary>
-/// 应用设置对话框：独立顶层窗口，编辑 AppConfig 副本。
-/// 数值字段越界自动收敛到合法范围，非整数就地报错不关闭；点保存返回新配置，取消/关窗返回 null。
-/// </summary>
 public sealed partial class SettingsDialog : Window
 {
     private readonly Func<int> _clearCache;
@@ -25,7 +20,6 @@ public sealed partial class SettingsDialog : Window
         CacheCountTextBlock.Text = $"当前缓存 {cacheCount} 条";
     }
 
-    /// <summary>范围提示由 AppConfig 常量生成（与校验共用唯一来源，改范围不会让界面文案漂移）。</summary>
     private void SetRangeLabels()
     {
         SeekStepLabel.Text = $"←/→ 快进步长（秒，{AppConfig.MinSeekStepSeconds}–{AppConfig.MaxSeekStepSeconds}）";
@@ -38,50 +32,25 @@ public sealed partial class SettingsDialog : Window
     private void Populate(AppConfig cfg)
     {
         cfg.Normalize();
-        for (int i = 0; i < DefaultQualityBox.Items.Count; i++)
-        {
-            if (DefaultQualityBox.Items[i] is ComboBoxItem { Tag: string key } && key == cfg.DefaultQuality)
-            {
-                DefaultQualityBox.SelectedIndex = i;
-                break;
-            }
-        }
-        SeekStepBox.Text = Text(cfg.SeekStepSeconds);
-        ShowThumbnailsCheck.IsChecked = cfg.ShowThumbnails;
-        ShowWaveformCheck.IsChecked = cfg.ShowWaveform;
-        KeyframeWindowBox.Text = Text(cfg.KeyframeWindowSeconds);
-        KeyframeThreadsBox.Text = Text(cfg.KeyframeThreads);
-        KeyframeCacheCapacityBox.Text = Text(cfg.KeyframeCacheCapacity);
-        KeyframeCacheTtlBox.Text = Text(cfg.KeyframeCacheTtlDays);
-        FfmpegPathBox.Text = cfg.FfmpegPath ?? "";
-        FfprobePathBox.Text = cfg.FfprobePath ?? "";
-        LibmpvPathBox.Text = cfg.LibmpvPath ?? "";
+        int match = Enumerable.Range(0, DefaultQualityBox.Items.Count).FirstOrDefault(i =>
+            DefaultQualityBox.Items[i] is ComboBoxItem { Tag: string key } && key == cfg.DefaultQuality, -1);
+        if (match >= 0) DefaultQualityBox.SelectedIndex = match;
+        (SeekStepBox.Text, KeyframeWindowBox.Text, KeyframeThreadsBox.Text, KeyframeCacheCapacityBox.Text, KeyframeCacheTtlBox.Text) =
+            (Text(cfg.SeekStepSeconds), Text(cfg.KeyframeWindowSeconds), Text(cfg.KeyframeThreads), Text(cfg.KeyframeCacheCapacity), Text(cfg.KeyframeCacheTtlDays));
+        (ShowThumbnailsCheck.IsChecked, ShowWaveformCheck.IsChecked) = (cfg.ShowThumbnails, cfg.ShowWaveform);
+        (FfmpegPathBox.Text, FfprobePathBox.Text, LibmpvPathBox.Text) = (cfg.FfmpegPath ?? "", cfg.FfprobePath ?? "", cfg.LibmpvPath ?? "");
     }
 
     private static string Text(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-    private void OnSaveClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        Submit();
-    }
-
-    private void OnCancelClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        Close();
-    }
+    private void OnSaveClick(object sender, RoutedEventArgs e) => Submit();
+    private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
 
     private void OnClearCacheClick(object sender, RoutedEventArgs e)
     {
-        _ = sender;
-        _ = e;
         try
         {
-            int remaining = _clearCache();
-            CacheCountTextBlock.Text = $"当前缓存 {remaining} 条（已清理）";
+            CacheCountTextBlock.Text = $"当前缓存 {_clearCache()} 条（已清理）";
         }
         catch (Exception ex)
         {
@@ -91,17 +60,10 @@ public sealed partial class SettingsDialog : Window
 
     private void OnEnterKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        _ = sender;
         Submit();
         args.Handled = true;
     }
-
-    private void OnEscapeKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
-    {
-        _ = sender;
-        args.Handled = true;
-        Close();
-    }
+    private void OnEscapeKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) => DialogUtil.CloseHandled(this, args);
 
     private void Submit()
     {
@@ -110,9 +72,7 @@ public sealed partial class SettingsDialog : Window
             || !TryReadInt(KeyframeThreadsBox, AppConfig.MinKeyframeThreads, AppConfig.MaxKeyframeThreads, "解析线程数", out int threads)
             || !TryReadInt(KeyframeCacheCapacityBox, AppConfig.MinKeyframeCacheCapacity, AppConfig.MaxKeyframeCacheCapacity, "缓存条数上限", out int capacity)
             || !TryReadInt(KeyframeCacheTtlBox, AppConfig.MinKeyframeCacheTtlDays, AppConfig.MaxKeyframeCacheTtlDays, "缓存保留天数", out int ttl))
-        {
             return;
-        }
         var cfg = new AppConfig
         {
             FfmpegPath = FfmpegPathBox.Text,
@@ -134,17 +94,15 @@ public sealed partial class SettingsDialog : Window
 
     private bool TryReadInt(TextBox box, int min, int max, string label, out int value)
     {
-        string raw = (box.Text ?? "").Trim();
-        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+        if (int.TryParse((box.Text ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
         {
-            ShowError(label + "必须是整数");
-            value = min;
-            box.Focus(FocusState.Programmatic);
-            return false;
+            box.Text = Text(value = Math.Clamp(parsed, min, max));
+            return true;
         }
-        value = Math.Clamp(parsed, min, max);
-        box.Text = Text(value);
-        return true;
+        ShowError(label + "必须是整数");
+        value = min;
+        box.Focus(FocusState.Programmatic);
+        return false;
     }
 
     private void ShowError(string message)
@@ -153,50 +111,7 @@ public sealed partial class SettingsDialog : Window
         ErrorTextBlock.Visibility = Visibility.Visible;
     }
 
-    public static async Task<AppConfig?> ShowAsync(nint ownerHwnd, AppConfig current, int cacheCount, Func<int> clearCache)
-    {
-        if (ownerHwnd == nint.Zero)
-        {
-            return null;
-        }
-        var dlg = new SettingsDialog(current, cacheCount, clearCache);
-        var tcs = new TaskCompletionSource<AppConfig?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool ownerDisabled = false;
-        dlg.Closed += (_, _) =>
-        {
-            if (ownerDisabled)
-            {
-                Win32.EnableWindow(ownerHwnd, true);
-                ownerDisabled = false;
-            }
-            tcs.TrySetResult(dlg._result);
-        };
-        DialogUtil.PositionOverOwner(dlg, ownerHwnd, 640, 760);
-        try
-        {
-            // 模态化宿主：对话框打开期间禁止宿主交互，避免重复打开设置窗口
-            Win32.EnableWindow(ownerHwnd, false);
-            ownerDisabled = true;
-            dlg.Activate();
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("settings dialog failed: " + ex.Message);
-            if (ownerDisabled)
-            {
-                Win32.EnableWindow(ownerHwnd, true);
-                ownerDisabled = false;
-            }
-            try
-            {
-                dlg.Close();
-            }
-            catch
-            {
-                // 激活前窗口尚未建立时忽略
-            }
-            tcs.TrySetResult(null);
-        }
-        return await tcs.Task;
-    }
+    public static Task<AppConfig?> ShowAsync(nint ownerHwnd, AppConfig current, int cacheCount, Func<int> clearCache) =>
+        DialogUtil.ShowModalAsync<SettingsDialog, AppConfig?>(ownerHwnd, () => new SettingsDialog(current, cacheCount, clearCache),
+            dlg => dlg._result, null, 640, 760, "settings dialog");
 }

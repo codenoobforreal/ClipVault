@@ -22,7 +22,6 @@ public sealed class BackupManifest
 public sealed class BackupPerson
 {
     public string Name { get; set; } = "";
-    /// <summary>actor / director。</summary>
     public string Role { get; set; } = "";
 }
 
@@ -30,7 +29,6 @@ public sealed class BackupEntry
 {
     public string Code { get; set; } = "";
     public string Title { get; set; } = "";
-
     public double DurationSeconds { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
@@ -44,7 +42,6 @@ public sealed class BackupEntry
     public long BitRate { get; set; }
     public long FileSize { get; set; }
     public string Container { get; set; } = "";
-
     public string FilePath { get; set; } = "";
     public string Fingerprint { get; set; } = "";
     public string FileStatus { get; set; } = "";
@@ -55,7 +52,6 @@ public sealed class BackupEntry
     public bool TitleIsPlaceholder { get; set; }
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
-
     public List<string> Actors { get; set; } = new();
     public List<string> Directors { get; set; } = new();
     public List<string> Categories { get; set; } = new();

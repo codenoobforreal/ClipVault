@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using ClipVault.Library;
 
 namespace ClipVault.Tests;
@@ -9,10 +10,7 @@ namespace ClipVault.Tests;
 public sealed class EntryQueryTests
 {
     [TestMethod]
-    public void DefaultQueryIsEmpty()
-    {
-        Assert.IsTrue(new EntryQuery().IsEmpty);
-    }
+    public void DefaultQueryIsEmpty() => Assert.IsTrue(new EntryQuery().IsEmpty);
 
     [TestMethod]
     [DataRow("keyword", "M1-UT-001")]
@@ -30,22 +28,8 @@ public sealed class EntryQueryTests
     public void AnyNonEmptyFilterMakesQueryNonEmpty(string field, string value)
     {
         var query = new EntryQuery();
-        switch (field)
-        {
-            case "keyword": query.Keyword = value; break;
-            case "code": query.Code = value; break;
-            case "actor": query.Actor = value; break;
-            case "director": query.Director = value; break;
-            case "category": query.Category = value; break;
-            case "minDuration": query.MinDuration = double.Parse(value, CultureInfo.InvariantCulture); break;
-            case "maxDuration": query.MaxDuration = double.Parse(value, CultureInfo.InvariantCulture); break;
-            case "resolution": query.Resolution = value; break;
-            case "videoCodec": query.VideoCodec = value; break;
-            case "audioCodec": query.AudioCodec = value; break;
-            case "fileStatus": query.FileStatus = value; break;
-            case "entryFlag": query.EntryFlag = value; break;
-            default: Assert.Fail("未知筛选字段：" + field); break;
-        }
+        var property = typeof(EntryQuery).GetProperty(field, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)!;
+        property.SetValue(query, property.PropertyType == typeof(double?) ? double.Parse(value, CultureInfo.InvariantCulture) : value);
         Assert.IsFalse(query.IsEmpty);
     }
 
@@ -53,8 +37,7 @@ public sealed class EntryQueryTests
     [DataRow("")]
     [DataRow("   ")]
     public void WhitespaceOnlyTextFiltersKeepQueryEmpty(string value)
-    {
-        var query = new EntryQuery
+        => Assert.IsTrue(new EntryQuery
         {
             Keyword = value,
             Code = value,
@@ -66,7 +49,5 @@ public sealed class EntryQueryTests
             AudioCodec = value,
             FileStatus = value,
             EntryFlag = value,
-        };
-        Assert.IsTrue(query.IsEmpty);
-    }
+        }.IsEmpty);
 }

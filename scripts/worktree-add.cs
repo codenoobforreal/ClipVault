@@ -1,15 +1,11 @@
 #!/usr/bin/env dotnet
-// 创建或检出特性工作树并自动链接主工作树的本地资产（runtime、testdata）：
-//   dotnet run scripts/worktree-add.cs -- <分支名> [--base <起点ref>] [--path <目录>] [--no-link]
-//   分支已存在时直接检出该分支并链接资产；不存在时从 --base（默认 HEAD）新建再链接。
-//
-// 默认目录：主工作树内的 .artifacts/worktrees/<分支名（/ 替换为 -）>（git 忽略、沙箱可写）。
+// 创建或检出特性工作树并自动链接主工作树的本地资产（runtime、testdata）；分支已存在时检出并链接，不存在时从 --base（默认 HEAD）新建再链接：
+//   dotnet run scripts/worktree-add.cs -- <分支名> [--base <起点ref>] [--path <目录>] [--no-link]。默认目录：<主工作树>/.artifacts/worktrees/<分支名，/ 替换为 ->。
 
 using System.Diagnostics;
 using System.Text;
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
-
 string? branch = null;
 string? baseRef = null;
 string? pathOpt = null;
@@ -22,11 +18,19 @@ for (int i = 0; i < args.Length; i++)
             PrintUsage();
             return 0;
         case "--base":
-            if (i + 1 >= args.Length) { Console.Error.WriteLine("[worktree-add] --base 缺少起点 ref"); return 2; }
+            if (i + 1 >= args.Length)
+            {
+                Console.Error.WriteLine("[worktree-add] --base 缺少起点 ref");
+                return 2;
+            }
             baseRef = args[++i];
             break;
         case "--path":
-            if (i + 1 >= args.Length) { Console.Error.WriteLine("[worktree-add] --path 缺少目录"); return 2; }
+            if (i + 1 >= args.Length)
+            {
+                Console.Error.WriteLine("[worktree-add] --path 缺少目录");
+                return 2;
+            }
             pathOpt = args[++i];
             break;
         case "--no-link":
@@ -42,30 +46,24 @@ for (int i = 0; i < args.Length; i++)
             break;
     }
 }
-
 if (string.IsNullOrWhiteSpace(branch))
 {
     PrintUsage();
     return 2;
 }
-
 string currentDir = Environment.CurrentDirectory;
 if (!TryFindMainRoot(currentDir, out string mainRoot, out string gitError))
 {
     Console.Error.WriteLine($"[worktree-add] 无法读取 git worktree 列表：{gitError}");
     return 2;
 }
-
-string safeBranch = branch.Replace('/', '-').Replace('\\', '-');
-string targetDir = pathOpt is not null
-    ? Path.GetFullPath(Path.Combine(currentDir, pathOpt))
-    : Path.GetFullPath(Path.Combine(mainRoot, ".artifacts", "worktrees", safeBranch));
+string targetDir = pathOpt is not null ? Path.GetFullPath(Path.Combine(currentDir, pathOpt))
+    : Path.GetFullPath(Path.Combine(mainRoot, ".artifacts", "worktrees", branch.Replace('/', '-').Replace('\\', '-')));
 if (Directory.Exists(targetDir) || File.Exists(targetDir))
 {
     Console.Error.WriteLine($"[worktree-add] 目标目录已存在：{targetDir}");
     return 2;
 }
-
 bool branchExists = Run("git", ["-C", mainRoot, "show-ref", "--verify", "--quiet", $"refs/heads/{branch}"]).ExitCode == 0;
 if (branchExists && !string.IsNullOrWhiteSpace(baseRef))
 {
@@ -75,14 +73,11 @@ if (branchExists && !string.IsNullOrWhiteSpace(baseRef))
 var addArgs = new List<string> { "-C", mainRoot, "worktree", "add" };
 if (branchExists)
 {
-    addArgs.Add(targetDir);
-    addArgs.Add(branch);
+    addArgs.AddRange([targetDir, branch]);
 }
 else
 {
-    addArgs.Add("-b");
-    addArgs.Add(branch);
-    addArgs.Add(targetDir);
+    addArgs.AddRange(["-b", branch, targetDir]);
     if (!string.IsNullOrWhiteSpace(baseRef)) addArgs.Add(baseRef);
 }
 var add = Run("git", addArgs);
@@ -91,20 +86,15 @@ if (add.StdErr.Length > 0) Console.Error.Write(add.StdErr);
 if (add.ExitCode != 0)
 {
     Console.Error.WriteLine($"[worktree-add] git worktree add 失败（退出码 {add.ExitCode}）");
-    return add.ExitCode == 0 ? 1 : add.ExitCode;
+    return add.ExitCode;
 }
-
 if (!noLink)
 {
     string linkScript = Path.Combine(mainRoot, "scripts", "link-assets.cs");
-    if (!File.Exists(linkScript))
+    if (!File.Exists(linkScript) && FindRepoRoot(currentDir) is { } currentRoot)
     {
-        string? currentRoot = FindRepoRoot(currentDir);
-        if (currentRoot != null)
-        {
-            string localScript = Path.Combine(currentRoot, "scripts", "link-assets.cs");
-            if (File.Exists(localScript)) linkScript = localScript;
-        }
+        string localScript = Path.Combine(currentRoot, "scripts", "link-assets.cs");
+        if (File.Exists(localScript)) linkScript = localScript;
     }
     if (!File.Exists(linkScript))
     {
@@ -118,12 +108,10 @@ if (!noLink)
     if (link.ExitCode != 0)
     {
         Console.Error.WriteLine($"[worktree-add] 资产链接失败（退出码 {link.ExitCode}）；可手动运行 link-assets.cs 后重试");
-        return link.ExitCode == 0 ? 1 : link.ExitCode;
+        return link.ExitCode;
     }
 }
-
-// 预建 .artifacts，门禁日志重定向等直接可用；各工作树证据独立，长期证据归档到主工作树。
-Directory.CreateDirectory(Path.Combine(targetDir, ".artifacts"));
+Directory.CreateDirectory(Path.Combine(targetDir, ".artifacts")); // 预建 .artifacts；各工作树证据独立，长期证据归档到主工作树
 Console.WriteLine($"[worktree-add] 已创建工作树：{targetDir}（分支 {branch}，{(branchExists ? "检出已有分支" : "新建分支")}）");
 Console.WriteLine($"[worktree-add] 下一步：cd \"{targetDir}\" && dotnet test tests/ClipVault.Tests/ClipVault.Tests.csproj -c Debug");
 return 0;
@@ -139,14 +127,11 @@ static void PrintUsage()
 
 static string? FindRepoRoot(string start)
 {
-    string dir = Path.GetFullPath(start);
-    for (var d = new DirectoryInfo(dir); d != null; d = d.Parent)
+    for (var dir = new DirectoryInfo(Path.GetFullPath(start)); dir is not null; dir = dir.Parent)
     {
-        if (File.Exists(Path.Combine(d.FullName, "AGENTS.md")) &&
-            File.Exists(Path.Combine(d.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
-        {
-            return d.FullName;
-        }
+        if (File.Exists(Path.Combine(dir.FullName, "AGENTS.md"))
+            && File.Exists(Path.Combine(dir.FullName, "src", "ClipVault.Win", "ClipVault.Win.csproj")))
+            return dir.FullName;
     }
     return null;
 }
@@ -154,22 +139,19 @@ static string? FindRepoRoot(string start)
 static bool TryFindMainRoot(string currentDir, out string mainRoot, out string error)
 {
     var res = Run("git", ["-C", currentDir, "worktree", "list", "--porcelain"]);
+    mainRoot = "";
     if (res.ExitCode != 0)
     {
-        mainRoot = "";
         error = FirstLine(res.StdErr, res.StdOut);
         return false;
     }
-    var list = new List<string>();
-    foreach (string raw in res.StdOut.Split('\n'))
-    {
-        string line = raw.Trim();
-        if (line.StartsWith("worktree ", StringComparison.Ordinal))
-            list.Add(Path.GetFullPath(line["worktree ".Length..]));
-    }
+    var list = res.StdOut.Split('\n')
+        .Select(l => l.Trim())
+        .Where(l => l.StartsWith("worktree ", StringComparison.Ordinal))
+        .Select(l => Path.GetFullPath(l["worktree ".Length..]))
+        .ToList();
     if (list.Count == 0)
     {
-        mainRoot = "";
         error = "git worktree list 未返回工作树";
         return false;
     }
@@ -178,12 +160,7 @@ static bool TryFindMainRoot(string currentDir, out string mainRoot, out string e
     return true;
 }
 
-static string FirstLine(string a, string b)
-{
-    string text = string.IsNullOrWhiteSpace(a) ? b : a;
-    int nl = text.IndexOf('\n');
-    return (nl >= 0 ? text[..nl] : text).Trim();
-}
+static string FirstLine(string a, string b) => (string.IsNullOrWhiteSpace(a) ? b : a).Split('\n')[0].Trim();
 
 static (int ExitCode, string StdOut, string StdErr) Run(string exe, IReadOnlyList<string> arguments)
 {

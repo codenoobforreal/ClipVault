@@ -9,9 +9,4 @@ MSTest 单框架，层由 `TestCategory` 标记；命令与门禁见 README、cs
 | `EndToEnd` | 驱动 Core.Verification 无窗口流程，需要真实 ffmpeg/libmpv/testdata | 缺资源直接失败带修复提示，不跳过；默认过滤排除，显式用 e2e runsettings 运行；命令行 `--filter` 与默认过滤按 AND 组合，不能靠它选出该层 |
 | UI 真实窗口 | 应用 `--selftest*` 与 `--phase1-validate`，由外部 helper 驱动 | 不进 `tests/ClipVault.Tests`（只引用 `ClipVault.Core`）；冒烟场景见 `scripts/gate.cs` |
 
-判断边界：
-
-- 能换假 adapter/替身测的归 Integration；需要真实进程或测试片才归 EndToEnd。
-- 进程内 WinUI 3 控件测试只在需要大量控件组合并替换 libmpv/选择器时考虑；当前 UI 层留在应用自测。
-- 隔离失败改独立 GUID 目录或显式清理，不引入全局串行开关。
-- 改分层同步本表与测试配置。
+判断边界：能换假 adapter/替身测的归 Integration；需要真实进程或测试片才归 EndToEnd。进程内 WinUI 3 控件测试只在需要大量控件组合并替换 libmpv/选择器时考虑，当前 UI 层留在应用自测。隔离失败改独立 GUID 目录或显式清理，不引入全局串行开关；改分层同步本表与测试配置。

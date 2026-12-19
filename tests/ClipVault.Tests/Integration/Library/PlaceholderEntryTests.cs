@@ -1,7 +1,6 @@
 using ClipVault.Backup;
 using ClipVault.Library;
 using ClipVault.Media;
-using ClipVault.Verification;
 using Microsoft.Data.Sqlite;
 
 namespace ClipVault.Tests;
@@ -24,17 +23,14 @@ public sealed class PlaceholderEntryTests
         Assert.IsTrue(first.TitleIsPlaceholder);
         Assert.AreEqual(LibraryStore.StatusPending, first.FileStatus);
         Assert.IsFalse(first.HasOriginalFile);
-
         var known = store.CreateManual("KNOWN-1", "已知电影", ["演员甲"], ["导演甲"], ["剧情"]);
         Assert.AreEqual("已知电影", known.Title);
         Assert.IsFalse(known.TitleIsPlaceholder);
         CollectionAssert.AreEqual(ExpectedActor, known.Actors);
         CollectionAssert.AreEqual(ExpectedDirector, known.Directors);
         CollectionAssert.AreEqual(ExpectedCategory, known.Categories);
-
         store.UpdateMetadata(first.Id, "", first.Title, [], [], []);
         Assert.IsTrue(store.GetById(first.Id)!.TitleIsPlaceholder, "保存原占位标题时保持待补全标记");
-
         Assert.IsTrue(store.Delete(first.Id));
         var second = store.CreateManual("", "", [], [], []);
         Assert.AreEqual(PlaceholderTitle.Format(2), second.Title, "删除条目后编号不得回收");
@@ -45,13 +41,11 @@ public sealed class PlaceholderEntryTests
     public void PlaceholderNumberExpandsBeyondThreeDigits()
     {
         var store = TestPaths.NewStore("placeholder");
-        using (var conn = new SqliteConnection($"Data Source={store.DbPath}"))
-        {
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE entry_numbering SET next_value=1000 WHERE name='placeholder'";
-            cmd.ExecuteNonQuery();
-        }
+        using var conn = new SqliteConnection($"Data Source={store.DbPath}");
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE entry_numbering SET next_value=1000 WHERE name='placeholder'";
+        cmd.ExecuteNonQuery();
         var entry = store.CreateManual("", "", [], [], []);
         Assert.AreEqual("未知视频1000", entry.Title);
         Assert.AreEqual("未知视频1001", store.CreateManual("", "", [], [], []).Title);
@@ -63,8 +57,7 @@ public sealed class PlaceholderEntryTests
         var store = TestPaths.NewStore("placeholder");
         string garbled = "\u00e5\u00bd\u00b1\u00e5\u00bd\u00a2.mp4";
         string path = Path.Combine(Path.GetDirectoryName(store.DbPath)!, garbled);
-        File.WriteAllBytes(path, new byte[] { 1, 2, 3, 4, 5 });
-
+        File.WriteAllBytes(path, [1, 2, 3, 4, 5]);
         var result = store.Ingest(path, null, Fingerprint.ComputeQuick(path));
         var entry = result.Entry;
         Assert.IsTrue(result.Created);
@@ -72,7 +65,6 @@ public sealed class PlaceholderEntryTests
         Assert.IsTrue(entry.TitleIsPlaceholder);
         Assert.AreEqual(garbled, entry.OriginalFileName);
         Assert.AreEqual(LibraryStore.StatusOnline, entry.FileStatus);
-
         store.UpdateMetadata(entry.Id, "", "真实标题", [], [], []);
         var renamed = store.GetById(entry.Id)!;
         Assert.AreEqual("真实标题", renamed.Title);
@@ -92,10 +84,9 @@ public sealed class PlaceholderEntryTests
             Path = path,
             Duration = 2.5,
             Size = 4096,
-            Video = new VideoStreamInfo { Width = 1280, Height = 720, Fps = 30, Codec = "h264" },
+            Video = new VideoStreamInfo { Width = 1280, Height = 720, Fps = 30, Codec = "h264" }
         };
         string fp = Fingerprint.ComputeQuick(path);
-
         store.LinkFile(pending.Id, path, info, fp);
         var linked = store.GetById(pending.Id)!;
         Assert.AreEqual(LibraryStore.StatusOnline, linked.FileStatus);
@@ -103,18 +94,9 @@ public sealed class PlaceholderEntryTests
         Assert.AreEqual(1280, linked.Width);
         Assert.AreEqual("linked.mp4", linked.OriginalFileName);
         Assert.AreEqual(PlaceholderTitle.Format(1), linked.Title, "关联原片不覆盖已有占位标题");
-
         var other = store.CreateManual("", "", [], [], []);
-        bool duplicateRejected = false;
-        try
-        {
-            store.LinkFile(other.Id, path, info, fp);
-        }
-        catch (InvalidOperationException)
-        {
-            duplicateRejected = true;
-        }
-        Assert.IsTrue(duplicateRejected, "同一原片不得关联到两个条目");
+        // 同一原片不得关联到两个条目
+        Assert.ThrowsExactly<InvalidOperationException>(() => store.LinkFile(other.Id, path, info, fp));
     }
 
     [TestMethod]
@@ -122,9 +104,8 @@ public sealed class PlaceholderEntryTests
     {
         var source = TestPaths.NewStore("placeholder");
         var pending = source.CreateManual("", "无原片电影", ["演员甲"], ["导演甲"], ["剧情"]);
-        var archive = Path.Combine(Path.GetDirectoryName(source.DbPath)!, "pending.mblib");
+        string archive = Path.Combine(Path.GetDirectoryName(source.DbPath)!, "pending.mblib");
         BackupService.Export(source, archive);
-
         var target = TestPaths.NewStore("placeholder");
         var import = BackupService.Import(target, archive, ImportMode.Replace);
         Assert.AreEqual(1, import.Created);
@@ -133,7 +114,6 @@ public sealed class PlaceholderEntryTests
         Assert.AreEqual(LibraryStore.StatusPending, restored.FileStatus);
         Assert.IsFalse(restored.TitleIsPlaceholder);
         CollectionAssert.AreEqual(ExpectedDirector, restored.Directors);
-
         Assert.AreEqual(PlaceholderTitle.Format(1), target.CreateManual("", "", [], [], []).Title);
     }
 
@@ -146,18 +126,15 @@ public sealed class PlaceholderEntryTests
         string path = Path.Combine(Path.GetDirectoryName(store.DbPath)!, "online.mp4");
         File.WriteAllBytes(path, new byte[1024]);
         store.Ingest(path, null, Fingerprint.ComputeQuick(path));
-
         var placeholder = store.Search(new EntryQuery { EntryFlag = "placeholder" });
         Assert.AreEqual(1, placeholder.TotalCount);
         Assert.AreEqual(untitled.Id, placeholder.Entries.Single().Id);
-
         var pending = store.Search(new EntryQuery { EntryFlag = "pending" });
         Assert.AreEqual(2, pending.TotalCount);
         Assert.AreEqual(2, pending.PendingCount);
         Assert.AreEqual(0, pending.OnlineCount);
         Assert.AreEqual(0, pending.MissingCount);
         Assert.IsTrue(pending.Entries.Any(e => e.Id == titled.Id));
-
         var all = store.Search(new EntryQuery());
         Assert.AreEqual(3, all.TotalCount);
         Assert.AreEqual(2, all.PendingCount);
@@ -183,7 +160,6 @@ public sealed class PlaceholderEntryTests
         source.CreateManual("", "", [], [], []);
         string archive = Path.Combine(Path.GetDirectoryName(source.DbPath)!, "placeholder.mblib");
         BackupService.Export(source, archive);
-
         var target = TestPaths.NewStore("placeholder");
         var result = BackupService.Import(target, archive, ImportMode.Replace);
         Assert.AreEqual(1, result.Created);

@@ -3,10 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace ClipVault.Playback;
 
-/// <summary>
-/// libmpv 播控封装：wid 原生子窗口嵌入 + 硬解（hwdec=auto-safe）+ 属性观测事件循环。
-/// 事件在专用事件线程触发；属性字段（Position / IsPaused / CurrentPath 等）可在任意线程读取。
-/// </summary>
+// libmpv 播控封装：wid 原生子窗口嵌入 + 硬解（hwdec=auto-safe）+ 属性观测事件循环；事件在专用事件线程触发，属性可在任意线程读取。
 public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
 {
     private IntPtr _ctx;
@@ -15,16 +12,14 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     private readonly object _logGate = new();
     private readonly Queue<string> _logTail = new();
     private bool _disposed;
-
-    // 观测属性 reply_userdata
-    private const ulong IdTimePos = 1;
-    private const ulong IdDuration = 2;
-    private const ulong IdPause = 3;
-    private const ulong IdEof = 4;
-    private const ulong IdHwdec = 5;
-    private const ulong IdVideoCodec = 6;
-    private const ulong IdDwidth = 7;
-    private const ulong IdDheight = 8;
+    private const ulong IdTimePos = 1,
+        IdDuration = 2,
+        IdPause = 3,
+        IdEof = 4,
+        IdHwdec = 5,
+        IdVideoCodec = 6,
+        IdDwidth = 7,
+        IdDheight = 8;
 
     public event Action<string>? FileLoaded;
     public event Action<string>? FileLoadFailed;
@@ -48,57 +43,51 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     public string VideoCodec { get; private set; } = "";
     public long VideoWidth { get; private set; }
     public long VideoHeight { get; private set; }
-
-    /// <summary>监听音量（0–100），仅影响应用内播放，不改变导出音轨。</summary>
-    public int Volume { get; private set; } = 100;
-
-    /// <summary>监听静音开关。</summary>
-    public bool IsMuted { get; private set; }
+    public int Volume { get; private set; } = 100; // 监听音量 0–100，仅影响应用内播放，不改变导出音轨
+    public bool IsMuted { get; private set; } // 监听静音开关
 
     public void Initialize(IntPtr wid)
     {
         if (_ctx != IntPtr.Zero) throw new InvalidOperationException("MpvPlayer 已初始化");
         if (wid == IntPtr.Zero) throw new ArgumentException("wid 不能为空", nameof(wid));
-
         ulong api = MpvNative.mpv_client_api_version();
         ApiVersionText = $"{api >> 16}.{api & 0xFFFF}";
-        if ((api >> 16) != 2)
-            throw new InvalidOperationException($"libmpv client API 版本不兼容：{ApiVersionText}（需要 2.x）");
-
+        if ((api >> 16) != 2) throw new InvalidOperationException($"libmpv client API 版本不兼容：{ApiVersionText}（需要 2.x）");
         _ctx = MpvNative.mpv_create();
         if (_ctx == IntPtr.Zero) throw new InvalidOperationException("mpv_create 失败");
-
-        // wid 必须在 initialize 之前设置
+        // wid 必须在 initialize 之前设置；绿色应用不读用户 mpv 配置/脚本，保证嵌入行为确定
         Check(MpvNative.mpv_set_option_string(_ctx, "wid", wid.ToInt64().ToString(CultureInfo.InvariantCulture)), "wid");
-
-        // 绿色应用：不读取用户 mpv 配置与脚本，保证嵌入行为确定
-        TrySetOption("config", "no");
-        TrySetOption("load-scripts", "no");
-        TrySetOption("vo", "gpu");
-        TrySetOption("hwdec", "auto-safe");
-        TrySetOption("keep-open", "yes");
-        TrySetOption("keep-open-pause", "yes");
-        TrySetOption("idle", "yes");
-        TrySetOption("osc", "no");
-        TrySetOption("osd-level", "0");
-        TrySetOption("input-default-bindings", "no");
-        TrySetOption("input-vo-keyboard", "no");
-        TrySetOption("terminal", "no");
-
+        foreach (var (name, value) in new[]
+        {
+            ("config", "no"),
+            ("load-scripts", "no"),
+            ("vo", "gpu"),
+            ("hwdec", "auto-safe"),
+            ("keep-open", "yes"),
+            ("keep-open-pause", "yes"),
+            ("idle", "yes"),
+            ("osc", "no"),
+            ("osd-level", "0"),
+            ("input-default-bindings", "no"),
+            ("input-vo-keyboard", "no"),
+            ("terminal", "no"),
+        })
+            TrySetOption(name, value);
         Check(MpvNative.mpv_initialize(_ctx), "mpv_initialize");
-
         int rcLog = MpvNative.mpv_request_log_messages(_ctx, "info");
         if (rcLog < 0) DiagLog.Write("mpv_request_log_messages failed: " + MpvNative.ErrorString(rcLog));
-
-        Observe(IdTimePos, "time-pos", MpvNative.MPV_FORMAT_DOUBLE);
-        Observe(IdDuration, "duration", MpvNative.MPV_FORMAT_DOUBLE);
-        Observe(IdPause, "pause", MpvNative.MPV_FORMAT_FLAG);
-        Observe(IdEof, "eof-reached", MpvNative.MPV_FORMAT_FLAG);
-        Observe(IdHwdec, "hwdec-current", MpvNative.MPV_FORMAT_STRING);
-        Observe(IdVideoCodec, "video-codec", MpvNative.MPV_FORMAT_STRING);
-        Observe(IdDwidth, "dwidth", MpvNative.MPV_FORMAT_INT64);
-        Observe(IdDheight, "dheight", MpvNative.MPV_FORMAT_INT64);
-
+        foreach (var (id, name, format) in new[]
+        {
+            (IdTimePos, "time-pos", MpvNative.MPV_FORMAT_DOUBLE),
+            (IdDuration, "duration", MpvNative.MPV_FORMAT_DOUBLE),
+            (IdPause, "pause", MpvNative.MPV_FORMAT_FLAG),
+            (IdEof, "eof-reached", MpvNative.MPV_FORMAT_FLAG),
+            (IdHwdec, "hwdec-current", MpvNative.MPV_FORMAT_STRING),
+            (IdVideoCodec, "video-codec", MpvNative.MPV_FORMAT_STRING),
+            (IdDwidth, "dwidth", MpvNative.MPV_FORMAT_INT64),
+            (IdDheight, "dheight", MpvNative.MPV_FORMAT_INT64),
+        })
+            Observe(id, name, format);
         _stopRequested = false;
         _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "mpv-events" };
         _eventThread.Start();
@@ -112,7 +101,6 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     }
 
     public void SeekExact(double seconds) => Seek(seconds, keyframe: false);
-
     public void SeekKeyframe(double seconds) => Seek(seconds, keyframe: true);
 
     private void Seek(double seconds, bool keyframe)
@@ -122,33 +110,24 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
         CommandAsync("seek", seconds.ToString("0.###", CultureInfo.InvariantCulture), keyframe ? "absolute+keyframes" : "absolute+exact");
     }
 
-    public void SetPaused(bool paused)
-    {
-        var ctx = _ctx;
-        if (ctx == IntPtr.Zero) return;
-        int rc = MpvNative.mpv_set_property_string(ctx, "pause", paused ? "yes" : "no");
-        if (rc < 0) DiagLog.Write("set pause failed: " + MpvNative.ErrorString(rc));
-    }
-
-    /// <summary>设置监听音量（0–100）：直接写 mpv volume 属性，立即生效。</summary>
+    public void SetPaused(bool paused) => SetPropertyString("pause", paused ? "yes" : "no", "pause");
     public void SetVolume(int volume)
     {
-        volume = Math.Clamp(volume, 0, 100);
-        Volume = volume;
-        var ctx = _ctx;
-        if (ctx == IntPtr.Zero) return;
-        int rc = MpvNative.mpv_set_property_string(ctx, "volume", volume.ToString(CultureInfo.InvariantCulture));
-        if (rc < 0) DiagLog.Write("set volume failed: " + MpvNative.ErrorString(rc));
+        Volume = Math.Clamp(volume, 0, 100);
+        SetPropertyString("volume", Volume.ToString(CultureInfo.InvariantCulture), "volume");
     }
 
-    /// <summary>设置监听静音：mpv mute 属性，保留原音量值。</summary>
     public void SetMute(bool muted)
     {
         IsMuted = muted;
-        var ctx = _ctx;
-        if (ctx == IntPtr.Zero) return;
-        int rc = MpvNative.mpv_set_property_string(ctx, "mute", muted ? "yes" : "no");
-        if (rc < 0) DiagLog.Write("set mute failed: " + MpvNative.ErrorString(rc));
+        SetPropertyString("mute", muted ? "yes" : "no", "mute");
+    }
+
+    private void SetPropertyString(string name, string value, string what)
+    {
+        if (_ctx == IntPtr.Zero) return;
+        int rc = MpvNative.mpv_set_property_string(_ctx, name, value);
+        if (rc < 0) DiagLog.Write($"set {what} failed: {MpvNative.ErrorString(rc)}");
     }
 
     public void Stop()
@@ -159,13 +138,11 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
 
     public string? GetPropertyString(string name)
     {
-        var ctx = _ctx;
-        if (ctx == IntPtr.Zero) return null;
+        if (_ctx == IntPtr.Zero) return null;
         IntPtr p = IntPtr.Zero;
         try
         {
-            int rc = MpvNative.mpv_get_property_stringptr(ctx, name, MpvNative.MPV_FORMAT_STRING, ref p);
-            if (rc < 0) return null;
+            if (MpvNative.mpv_get_property_stringptr(_ctx, name, MpvNative.MPV_FORMAT_STRING, ref p) < 0) return null;
             return p == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(p);
         }
         finally
@@ -178,8 +155,9 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     {
         lock (_logGate)
         {
-            if (_logTail.Count == 0) return Array.Empty<string>();
-            return _logTail.Skip(Math.Max(0, _logTail.Count - max)).ToArray();
+            return _logTail.Count == 0
+                ? Array.Empty<string>()
+                : _logTail.Skip(Math.Max(0, _logTail.Count - max)).ToArray();
         }
     }
 
@@ -189,7 +167,6 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
         _disposed = true;
         var ctx = _ctx;
         if (ctx == IntPtr.Zero) return;
-
         _stopRequested = true;
         try
         {
@@ -197,9 +174,8 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
         }
         catch
         {
-            // 忽略
+            /* 忽略 */
         }
-
         bool joined = _eventThread == null || _eventThread.Join(2500);
         _ctx = IntPtr.Zero;
         if (joined)
@@ -221,13 +197,8 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
 
     private void ResetPlaybackFields()
     {
-        Position = 0;
-        Duration = 0;
-        EofReached = false;
-        VideoWidth = 0;
-        VideoHeight = 0;
-        VideoCodec = "";
-        HwdecCurrent = "";
+        (Position, Duration, EofReached, VideoWidth, VideoHeight, VideoCodec, HwdecCurrent) =
+            (0, 0, false, 0, 0, "", "");
     }
 
     private void TrySetOption(string name, string value)
@@ -251,26 +222,20 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     {
         var ctx = _ctx;
         if (ctx == IntPtr.Zero) return;
-
-        int n = args.Length;
-        var strings = new IntPtr[n];
-        var arrayPtr = Marshal.AllocHGlobal(IntPtr.Size * (n + 1));
+        var strings = new IntPtr[args.Length];
+        var arrayPtr = Marshal.AllocHGlobal(IntPtr.Size * (args.Length + 1));
         try
         {
-            for (int i = 0; i < n; i++)
-            {
-                strings[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
-                Marshal.WriteIntPtr(arrayPtr, i * IntPtr.Size, strings[i]);
-            }
-            Marshal.WriteIntPtr(arrayPtr, n * IntPtr.Size, IntPtr.Zero);
+            for (int i = 0; i < args.Length; i++)
+                Marshal.WriteIntPtr(arrayPtr, i * IntPtr.Size, strings[i] = Marshal.StringToCoTaskMemUTF8(args[i]));
+            Marshal.WriteIntPtr(arrayPtr, args.Length * IntPtr.Size, IntPtr.Zero);
             int rc = MpvNative.mpv_command_async(ctx, 0, arrayPtr);
             if (rc < 0) DiagLog.Write($"mpv command [{string.Join(' ', args)}] failed: {MpvNative.ErrorString(rc)}");
             // mpv_command_async 内部已拷贝参数，可立即释放
         }
         finally
         {
-            foreach (var s in strings)
-                if (s != IntPtr.Zero) Marshal.FreeCoTaskMem(s);
+            foreach (var s in strings) if (s != IntPtr.Zero) Marshal.FreeCoTaskMem(s);
             Marshal.FreeHGlobal(arrayPtr);
         }
     }
@@ -283,37 +248,29 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
             IntPtr evPtr = MpvNative.mpv_wait_event(ctx, 0.05);
             var ev = Marshal.PtrToStructure<MpvNative.MpvEvent>(evPtr);
             if (ev.EventId == MpvNative.MPV_EVENT_NONE) continue;
-
             switch (ev.EventId)
             {
                 case MpvNative.MPV_EVENT_SHUTDOWN:
                     _stopRequested = true;
                     break;
-
                 case MpvNative.MPV_EVENT_FILE_LOADED:
                     FileLoaded?.Invoke(CurrentPath);
                     break;
-
                 case MpvNative.MPV_EVENT_END_FILE:
-                    if (ev.Data != IntPtr.Zero)
-                    {
-                        var end = Marshal.PtrToStructure<MpvNative.MpvEventEndFile>(ev.Data);
-                        if (end.Reason == MpvNative.MPV_END_FILE_REASON_ERROR && end.Error != 0)
-                            FileLoadFailed?.Invoke(MpvNative.ErrorString(end.Error));
-                    }
+                    if (ev.Data != IntPtr.Zero
+                        && Marshal.PtrToStructure<MpvNative.MpvEventEndFile>(ev.Data) is var end
+                        && end.Reason == MpvNative.MPV_END_FILE_REASON_ERROR
+                        && end.Error != 0)
+                        FileLoadFailed?.Invoke(MpvNative.ErrorString(end.Error));
                     break;
-
                 case MpvNative.MPV_EVENT_LOG_MESSAGE:
                     HandleLog(ev.Data);
                     break;
-
                 case MpvNative.MPV_EVENT_PROPERTY_CHANGE:
                     HandleProperty(ev.Data);
                     break;
-
                 case MpvNative.MPV_EVENT_COMMAND_REPLY:
-                    if (ev.Error < 0)
-                        DiagLog.Write("mpv command reply error: " + MpvNative.ErrorString(ev.Error));
+                    if (ev.Error < 0) DiagLog.Write("mpv command reply error: " + MpvNative.ErrorString(ev.Error));
                     break;
             }
         }
@@ -326,14 +283,12 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
         string level = msg.Level == IntPtr.Zero ? "?" : Marshal.PtrToStringUTF8(msg.Level) ?? "?";
         string text = msg.Text == IntPtr.Zero ? "" : (Marshal.PtrToStringUTF8(msg.Text) ?? "").TrimEnd('\n');
         if (text.Length == 0) return;
-
         string line = $"[{level}] {text}";
         lock (_logGate)
         {
             _logTail.Enqueue(line);
             while (_logTail.Count > 400) _logTail.Dequeue();
         }
-
         // fatal=0 error=1 warn=2 info=3 v=4 debug=5 trace=6
         if (msg.LogLevel <= 2)
         {
@@ -347,106 +302,73 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
         if (data == IntPtr.Zero) return;
         var prop = Marshal.PtrToStructure<MpvNative.MpvEventProperty>(data);
         string name = prop.Name == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(prop.Name) ?? "";
-
         switch (name)
         {
-            case "time-pos":
-                if (prop.Format == MpvNative.MPV_FORMAT_DOUBLE && prop.Data != IntPtr.Zero)
+            case "time-pos" when ReadDoubleProp(prop) is { } pos:
+                PositionChanged?.Invoke(Position = double.IsNaN(pos) ? 0 : pos);
+                break;
+            case "duration" when ReadDoubleProp(prop) is { } dur:
+                if (!double.IsNaN(dur) && dur > 0)
                 {
-                    double v = Marshal.PtrToStructure<double>(prop.Data);
-                    Position = double.IsNaN(v) ? 0 : v;
-                    PositionChanged?.Invoke(Position);
+                    Duration = dur;
+                    DurationChanged?.Invoke(dur);
                 }
                 break;
-
-            case "duration":
-                if (prop.Format == MpvNative.MPV_FORMAT_DOUBLE && prop.Data != IntPtr.Zero)
+            case "pause" when ReadFlagProp(prop) is { } paused:
+                if (paused != IsPaused)
                 {
-                    double v = Marshal.PtrToStructure<double>(prop.Data);
-                    if (!double.IsNaN(v) && v > 0)
-                    {
-                        Duration = v;
-                        DurationChanged?.Invoke(v);
-                    }
+                    IsPaused = paused;
+                    PausedChanged?.Invoke(paused);
                 }
                 break;
-
-            case "pause":
-                if (prop.Format == MpvNative.MPV_FORMAT_FLAG && prop.Data != IntPtr.Zero)
+            case "eof-reached" when ReadFlagProp(prop) is { } eof:
+                if (eof != EofReached)
                 {
-                    bool paused = Marshal.ReadInt32(prop.Data) != 0;
-                    if (paused != IsPaused)
-                    {
-                        IsPaused = paused;
-                        PausedChanged?.Invoke(paused);
-                    }
+                    EofReached = eof;
+                    EofChanged?.Invoke(eof);
                 }
                 break;
-
-            case "eof-reached":
-                if (prop.Format == MpvNative.MPV_FORMAT_FLAG && prop.Data != IntPtr.Zero)
-                {
-                    bool eof = Marshal.ReadInt32(prop.Data) != 0;
-                    if (eof != EofReached)
-                    {
-                        EofReached = eof;
-                        EofChanged?.Invoke(eof);
-                    }
-                }
-                break;
-
             case "hwdec-current":
+                if (ReadStringProp(prop) is var hs && hs != HwdecCurrent)
                 {
-                    var s = ReadStringProp(prop);
-                    if (s != HwdecCurrent)
-                    {
-                        HwdecCurrent = s;
-                        HwdecChanged?.Invoke(s);
-                    }
-                    break;
-                }
-
-            case "video-codec":
-                {
-                    var s = ReadStringProp(prop);
-                    if (s != VideoCodec)
-                    {
-                        VideoCodec = s;
-                        VideoCodecChanged?.Invoke(s);
-                    }
-                    break;
-                }
-
-            case "dwidth":
-                if (prop.Format == MpvNative.MPV_FORMAT_INT64 && prop.Data != IntPtr.Zero)
-                {
-                    long w = Marshal.ReadInt64(prop.Data);
-                    if (w != VideoWidth)
-                    {
-                        VideoWidth = w;
-                        DimensionsChanged?.Invoke(w);
-                    }
+                    HwdecCurrent = hs;
+                    HwdecChanged?.Invoke(hs);
                 }
                 break;
-
-            case "dheight":
-                if (prop.Format == MpvNative.MPV_FORMAT_INT64 && prop.Data != IntPtr.Zero)
+            case "video-codec":
+                if (ReadStringProp(prop) is var cs && cs != VideoCodec)
                 {
-                    long h = Marshal.ReadInt64(prop.Data);
-                    if (h != VideoHeight)
-                    {
-                        VideoHeight = h;
-                        DimensionsChanged?.Invoke(h);
-                    }
+                    VideoCodec = cs;
+                    VideoCodecChanged?.Invoke(cs);
+                }
+                break;
+            case "dwidth" when ReadInt64Prop(prop) is { } w:
+                if (w != VideoWidth)
+                {
+                    VideoWidth = w;
+                    DimensionsChanged?.Invoke(w);
+                }
+                break;
+            case "dheight" when ReadInt64Prop(prop) is { } h:
+                if (h != VideoHeight)
+                {
+                    VideoHeight = h;
+                    DimensionsChanged?.Invoke(h);
                 }
                 break;
         }
     }
 
-    private static string ReadStringProp(MpvNative.MpvEventProperty prop)
-    {
-        if (prop.Format != MpvNative.MPV_FORMAT_STRING || prop.Data == IntPtr.Zero) return "";
-        IntPtr strPtr = Marshal.ReadIntPtr(prop.Data);
-        return strPtr == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(strPtr) ?? "";
-    }
+    private static double? ReadDoubleProp(MpvNative.MpvEventProperty prop) =>
+        prop.Format == MpvNative.MPV_FORMAT_DOUBLE && prop.Data != IntPtr.Zero ? Marshal.PtrToStructure<double>(prop.Data) : null;
+    private static bool? ReadFlagProp(MpvNative.MpvEventProperty prop) =>
+        prop.Format == MpvNative.MPV_FORMAT_FLAG && prop.Data != IntPtr.Zero ? Marshal.ReadInt32(prop.Data) != 0 : null;
+    private static long? ReadInt64Prop(MpvNative.MpvEventProperty prop) =>
+        prop.Format == MpvNative.MPV_FORMAT_INT64 && prop.Data != IntPtr.Zero ? Marshal.ReadInt64(prop.Data) : null;
+    private static string ReadStringProp(MpvNative.MpvEventProperty prop) =>
+        prop.Format != MpvNative.MPV_FORMAT_STRING || prop.Data == IntPtr.Zero
+            ? ""
+            : Marshal.PtrToStructure<IntPtr>(prop.Data) is var strPtr && strPtr != IntPtr.Zero
+                ? Marshal.PtrToStringUTF8(strPtr) ?? ""
+                : "";
 }

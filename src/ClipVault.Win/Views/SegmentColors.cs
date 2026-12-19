@@ -12,16 +12,12 @@ public static class SegmentColors
         int wrapped = ((slot - 1) % SegmentPalette.ColorCount + SegmentPalette.ColorCount) % SegmentPalette.ColorCount + 1;
         try
         {
-            if (Application.Current?.Resources.TryGetValue($"Timeline.SegmentColor.{wrapped}", out object? value) == true
-                && value is Brush brush)
-            {
-                return brush;
-            }
+            return Application.Current?.Resources.TryGetValue($"Timeline.SegmentColor.{wrapped}", out object? value) == true
+                && value is Brush brush ? brush : null;
         }
         catch
         {
-            // 应用资源尚未就绪时保持默认背景
+            return null; // 应用资源尚未就绪时保持默认背景
         }
-        return null;
     }
 }

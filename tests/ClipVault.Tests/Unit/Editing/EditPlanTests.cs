@@ -8,13 +8,6 @@ namespace ClipVault.Tests;
 public sealed class EditPlanTests
 {
     private static readonly double[] Keyframes = [0.0, 2.0, 4.0, 10.0];
-    private static readonly int[] ExpectedIndices = [1, 2];
-    private static readonly int[] ThreeIndices = [1, 2, 3];
-    private static readonly int[] Generation13 = [1, 3];
-    private static readonly int[] Generation312 = [3, 1, 2];
-    private static readonly int[] IndicesFour = [1, 2, 3, 4];
-    private static readonly int[] Generation2341 = [2, 3, 4, 1];
-    private static readonly int[] Generation132 = [1, 3, 2];
     private const double Duration = 12.0;
 
     [TestMethod]
@@ -22,148 +15,91 @@ public sealed class EditPlanTests
     {
         var plan = Planned();
         plan.TryAddSegment(0.0, 2.0, out var previous, out _);
-        Assert.AreEqual(1, previous!.GenerationIndex);
+        Eq((1, previous!.GenerationIndex));
         plan.Begin(@"C:\videos\next.mp4", 30);
-        Assert.AreEqual(@"C:\videos\next.mp4", plan.OriginalPath);
-        Assert.AreEqual(30, plan.Duration);
-        Assert.AreEqual(0, plan.Keyframes.Count);
-        Assert.AreEqual(0, plan.SegmentCount);
+        Eq((@"C:\videos\next.mp4", plan.OriginalPath), (30.0, plan.Duration), (0, plan.Keyframes.Count), (0, plan.SegmentCount));
         Assert.IsFalse(plan.HasSegments);
-
-        // 新会话生成序号从 1 重新开始
-        plan.SetKeyframes(Keyframes);
-        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out var first, out _));
-        Assert.AreEqual(1, first!.GenerationIndex);
-        Assert.AreEqual(1, first.Index);
+        plan.SetKeyframes(Keyframes); // 新会话生成序号从 1 重新开始
+        Eq((1, Add(plan, 2.0, 4.0).GenerationIndex), (1, plan.Segments[0].Index));
     }
 
     [TestMethod]
     public void TryAddSegmentValidatesSnapsEndToDurationAndNumbersSequentially()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddSegment(2.0, 11.995, out var first, out var error), error);
-        Assert.IsNotNull(first);
-        Assert.AreEqual(Duration, first!.EndSeconds, 1e-9);
-        Assert.AreEqual(1, first.Index);
-        Assert.AreEqual(1, first.GenerationIndex);
-
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out var second, out error), error);
-        Assert.AreEqual(2, second!.Index);
-        Assert.AreEqual(2, second.GenerationIndex);
-        Assert.AreEqual(2, plan.SegmentCount);
-        Assert.AreEqual(16.0, plan.TotalDurationSeconds, 1e-9);
-
-        Assert.IsFalse(plan.TryAddSegment(2.5, 10.0, out var rejected, out error));
-        Assert.IsNull(rejected);
-        StringAssert.Contains(error, "不在关键帧");
-        Assert.AreEqual(2, plan.SegmentCount);
+        var first = Add(plan, 2.0, 11.995);
+        Close((Duration, first.EndSeconds));
+        Eq((1, first.Index), (1, first.GenerationIndex));
+        var second = Add(plan, 4.0, 10.0);
+        Eq((2, second.Index), (2, second.GenerationIndex), (2, plan.SegmentCount));
+        Close((16.0, plan.TotalDurationSeconds));
+        RejectsAdd(plan, 2.5, 10.0, "不在关键帧");
+        Eq((2, plan.SegmentCount));
     }
 
     [TestMethod]
     public void RemoveAtRenumbersAndIgnoresOutOfRange()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out _, out _));
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out _, out _));
-        Assert.IsTrue(plan.TryAddSegment(10.0, 12.0, out _, out _));
-
+        AddAll(plan, (2.0, 4.0), (4.0, 10.0), (10.0, 12.0));
         Assert.IsTrue(plan.RemoveAt(1));
-        Assert.AreEqual(2, plan.SegmentCount);
-        CollectionAssert.AreEqual(ExpectedIndices, plan.Segments.Select(s => s.Index).ToArray());
-        CollectionAssert.AreEqual(Generation13, plan.Segments.Select(s => s.GenerationIndex).ToArray());
-        Assert.AreEqual(2.0, plan.Segments[0].StartSeconds);
-        Assert.AreEqual(10.0, plan.Segments[1].StartSeconds);
-        Assert.IsFalse(plan.RemoveAt(-1));
-        Assert.IsFalse(plan.RemoveAt(5));
+        Eq((2, plan.SegmentCount), (2.0, plan.Segments[0].StartSeconds), (10.0, plan.Segments[1].StartSeconds));
+        AssertLayout(plan, [1, 2], [1, 3]);
+        Eq((false, plan.RemoveAt(-1)), (false, plan.RemoveAt(5)));
     }
 
     [TestMethod]
     public void GenerationIndexIsMonotonicNeverReusedAndUnaffectedByClear()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out var g1, out _));
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out var g2, out _));
-        Assert.IsTrue(plan.TryAddSegment(10.0, 12.0, out var g3, out _));
-        Assert.AreEqual(1, g1!.GenerationIndex);
-        Assert.AreEqual(2, g2!.GenerationIndex);
-        Assert.AreEqual(3, g3!.GenerationIndex);
-
-        // 删除中间段后新增：不回填空号
+        var segs = AddAll(plan, (2.0, 4.0), (4.0, 10.0), (10.0, 12.0));
+        Eq((1, segs[0].GenerationIndex), (2, segs[1].GenerationIndex), (3, segs[2].GenerationIndex));
         Assert.IsTrue(plan.RemoveAt(1));
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out var g4, out _));
-        Assert.AreEqual(4, g4!.GenerationIndex);
-        Assert.AreEqual(3, g4.Index);
-
-        // 撤销删除式插回保留原生成序号，且不降低历史最大值
-        plan.InsertAt(1, new ClipSegment { SourcePath = "a.mp4", StartSeconds = 4, EndSeconds = 10, GenerationIndex = 2 });
-        Assert.AreEqual(2, plan.Segments[1].GenerationIndex);
-        Assert.AreEqual(4, plan.Segments[3].GenerationIndex);
-        Assert.IsTrue(plan.TryAddSegment(10.0, 12.0, out var g5, out _));
-        Assert.AreEqual(5, g5!.GenerationIndex);
-
-        // 清空（同一会话）不重置历史最大值
+        var g4 = Add(plan, 4.0, 10.0); // 删除中间段后新增：不回填空号
+        Eq((4, g4.GenerationIndex), (3, g4.Index));
+        plan.InsertAt(1, Segment(4, 10, generation: 2)); // 撤销删除式插回保留原生成序号，且不降低历史最大值
+        Eq((2, plan.Segments[1].GenerationIndex), (4, plan.Segments[3].GenerationIndex), (5, Add(plan, 10.0, 12.0).GenerationIndex));
         plan.Clear();
-        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out var g6, out _));
-        Assert.AreEqual(6, g6!.GenerationIndex);
+        Eq((6, Add(plan, 2.0, 4.0).GenerationIndex)); // 清空（同一会话）不重置历史最大值
     }
 
     [TestMethod]
     public void GenerationOverflowRefusesAddAndSplitWithoutReuse()
     {
         var plan = Planned();
-        // 通过插回占位片段把历史最大值抬到 int.MaxValue
-        plan.InsertAt(0, new ClipSegment { SourcePath = "a.mp4", StartSeconds = 0, EndSeconds = 10, GenerationIndex = int.MaxValue });
-        Assert.IsFalse(plan.TryAddSegment(10.0, 12.0, out var rejected, out string addError));
-        Assert.IsNull(rejected);
-        StringAssert.Contains(addError, "上限");
-
+        plan.InsertAt(0, Segment(0, 10, generation: int.MaxValue)); // 通过插回占位片段把历史最大值抬到 int.MaxValue
+        RejectsAdd(plan, 10.0, 12.0, "上限");
         int countBefore = plan.SegmentCount;
-        Assert.IsFalse(plan.TrySplitSegment(0, 2.0, out var split, out string splitError));
-        Assert.IsNull(split);
-        StringAssert.Contains(splitError, "上限");
-        Assert.AreEqual(countBefore, plan.SegmentCount);
-        Assert.AreEqual(int.MaxValue, plan.Segments[0].GenerationIndex);
+        RejectsSplit(plan, 0, 2.0, "上限");
+        Eq((countBefore, plan.SegmentCount), (int.MaxValue, plan.Segments[0].GenerationIndex));
     }
 
     [TestMethod]
     public void AddPlannedSegmentsRenumbersAndSnapshotIsIndependent()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddPlannedSegment(new ClipSegment { SourcePath = "a.mp4", StartSeconds = 2, EndSeconds = 4, Index = 99 }, out _));
-        Assert.IsTrue(plan.TryAddPlannedSegment(new ClipSegment { SourcePath = "b.mp4", StartSeconds = 4, EndSeconds = 10, Index = 99 }, out _));
-
+        Assert.IsTrue(plan.TryAddPlannedSegment(Segment(2, 4, index: 99), out _));
+        Assert.IsTrue(plan.TryAddPlannedSegment(Segment(4, 10, index: 99, path: "b.mp4"), out _));
         var snapshot = plan.Snapshot();
-        CollectionAssert.AreEqual(ExpectedIndices, snapshot.Select(s => s.Index).ToArray());
-        CollectionAssert.AreEqual(ExpectedIndices, snapshot.Select(s => s.GenerationIndex).ToArray());
+        Eq((1, snapshot[0].Index), (2, snapshot[1].Index), (1, snapshot[0].GenerationIndex), (2, snapshot[1].GenerationIndex));
         snapshot[0].EndSeconds = 99;
         plan.Clear();
-        Assert.AreEqual(0, plan.SegmentCount);
-        Assert.AreEqual(99, snapshot[0].EndSeconds);
+        Eq((0, plan.SegmentCount), (99.0, snapshot[0].EndSeconds));
     }
 
     [TestMethod]
     public void MoveSegmentChangesOnlyArrangementOrderAndIgnoresInvalidPositions()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out var a, out _));
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out var b, out _));
-        Assert.IsTrue(plan.TryAddSegment(10.0, 12.0, out var c, out _));
-
-        // 把末尾移到开头：排列序号重算，生成序号不变
-        Assert.IsTrue(plan.MoveSegment(2, 0));
-        CollectionAssert.AreEqual(new[] { c, a, b }, plan.Segments.ToArray());
-        CollectionAssert.AreEqual(ThreeIndices, plan.Segments.Select(s => s.Index).ToArray());
-        CollectionAssert.AreEqual(Generation312, plan.Segments.Select(s => s.GenerationIndex).ToArray());
-
-        // 把开头移到末尾
-        Assert.IsTrue(plan.MoveSegment(0, 2));
-        CollectionAssert.AreEqual(new[] { a, b, c }, plan.Segments.ToArray());
-        CollectionAssert.AreEqual(ThreeIndices, plan.Segments.Select(s => s.Index).ToArray());
-
-        Assert.IsFalse(plan.MoveSegment(1, 1));
-        Assert.IsFalse(plan.MoveSegment(-1, 0));
-        Assert.IsFalse(plan.MoveSegment(0, 3));
-        CollectionAssert.AreEqual(new[] { a, b, c }, plan.Segments.ToArray());
+        var segs = AddAll(plan, (2.0, 4.0), (4.0, 10.0), (10.0, 12.0));
+        Assert.IsTrue(plan.MoveSegment(2, 0)); // 把末尾移到开头：排列序号重算，生成序号不变
+        Same((segs[2], plan.Segments[0]), (segs[0], plan.Segments[1]), (segs[1], plan.Segments[2]));
+        AssertLayout(plan, [1, 2, 3], [3, 1, 2]);
+        Assert.IsTrue(plan.MoveSegment(0, 2)); // 把开头移到末尾
+        Same((segs[0], plan.Segments[0]), (segs[1], plan.Segments[1]), (segs[2], plan.Segments[2]));
+        AssertSeq(plan.Segments.Select(s => s.Index), 1, 2, 3);
+        Eq((false, plan.MoveSegment(1, 1)), (false, plan.MoveSegment(-1, 0)), (false, plan.MoveSegment(0, 3)));
+        Same((segs[0], plan.Segments[0]), (segs[1], plan.Segments[1]), (segs[2], plan.Segments[2]));
     }
 
     [TestMethod]
@@ -171,88 +107,48 @@ public sealed class EditPlanTests
     {
         var plan = Planned();
         plan.SetKeyframes([0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
-        // 先乱序添加：[8,10] g1、[2,6] g2、[2,4] g3（允许重叠）、[4,10] g4
-        Assert.IsTrue(plan.TryAddSegment(8.0, 10.0, out var g1, out _));
-        Assert.IsTrue(plan.TryAddSegment(2.0, 6.0, out var g2, out _));
-        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out var g3, out _));
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out var g4, out _));
-
+        var segs = AddAll(plan, (8.0, 10.0), (2.0, 6.0), (2.0, 4.0), (4.0, 10.0)); // 先乱序添加：[8,10] g1、[2,6] g2、[2,4] g3（允许重叠）、[4,10] g4
         Assert.IsTrue(plan.SortByStartTime());
-        CollectionAssert.AreEqual(new[] { g2, g3, g4, g1 }, plan.Segments.ToArray());
-        CollectionAssert.AreEqual(IndicesFour, plan.Segments.Select(s => s.Index).ToArray());
-        CollectionAssert.AreEqual(Generation2341, plan.Segments.Select(s => s.GenerationIndex).ToArray());
+        Same((segs[1], plan.Segments[0]), (segs[2], plan.Segments[1]), (segs[3], plan.Segments[2]), (segs[0], plan.Segments[3]));
+        AssertLayout(plan, [1, 2, 3, 4], [2, 3, 4, 1]);
         Assert.IsFalse(plan.SortByStartTime());
-
-        // 快照保持当前排列顺序与生成序号
-        var snapshot = plan.Snapshot();
-        Assert.AreEqual(2, snapshot[0].GenerationIndex);
-        Assert.AreEqual(1, snapshot[3].GenerationIndex);
+        var snapshot = plan.Snapshot(); // 快照保持当前排列顺序与生成序号
+        Eq((2, snapshot[0].GenerationIndex), (1, snapshot[3].GenerationIndex));
     }
 
     [TestMethod]
     public void TrySplitSegmentKeepsLeftGenerationAllocatesRightAndValidatesBoundsAndKeyframes()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddSegment(0.0, 12.0, out var original, out _));
-        Assert.AreEqual(1, original!.GenerationIndex);
-
+        var original = Add(plan, 0.0, 12.0);
+        Eq((1, original.GenerationIndex));
         // 非关键帧、边界与越界均被拒绝，且不消耗生成序号
-        Assert.IsFalse(plan.TrySplitSegment(0, 2.5, out var badKf, out string kfError));
-        Assert.IsNull(badKf);
-        StringAssert.Contains(kfError, "不在关键帧");
-        Assert.IsFalse(plan.TrySplitSegment(0, 0.0, out _, out string startError));
-        StringAssert.Contains(startError, "内部");
-        Assert.IsFalse(plan.TrySplitSegment(0, 12.0, out _, out string endError));
-        StringAssert.Contains(endError, "内部");
-        Assert.IsFalse(plan.TrySplitSegment(5, 2.0, out _, out string rangeError));
-        StringAssert.Contains(rangeError, "片段不存在");
-        Assert.AreEqual(1, plan.SegmentCount);
-
-        // 合法分割：前半保留生成序号 1，后半新生成序号 2 紧随其后
-        Assert.IsTrue(plan.TrySplitSegment(0, 4.0, out var right, out string splitError), splitError);
+        RejectsSplit(plan, 0, 2.5, "不在关键帧");
+        RejectsSplit(plan, 0, 0.0, "内部");
+        RejectsSplit(plan, 0, 12.0, "内部");
+        RejectsSplit(plan, 5, 2.0, "片段不存在");
+        Eq((1, plan.SegmentCount));
+        Assert.IsTrue(plan.TrySplitSegment(0, 4.0, out var right, out string splitError), splitError); // 合法分割：前半保留生成序号 1，后半新生成序号 2 紧随其后
         Assert.IsNotNull(right);
-        Assert.AreEqual(2, plan.SegmentCount);
-        Assert.AreSame(original, plan.Segments[0]);
-        Assert.AreEqual(1, plan.Segments[0].GenerationIndex);
-        Assert.AreEqual(1, plan.Segments[0].Index);
-        Assert.AreEqual(0.0, plan.Segments[0].StartSeconds, 1e-9);
-        Assert.AreEqual(4.0, plan.Segments[0].EndSeconds, 1e-9);
-        Assert.AreSame(right, plan.Segments[1]);
-        Assert.AreEqual(2, right!.GenerationIndex);
-        Assert.AreEqual(2, right.Index);
-        Assert.AreEqual(4.0, right.StartSeconds, 1e-9);
-        Assert.AreEqual(12.0, right.EndSeconds, 1e-9);
-
-        // 再次分割前半段（关键帧 2.0）：前半 g1、新 g3、原后半 g2 顺延到位置 3
-        Assert.IsTrue(plan.TrySplitSegment(0, 2.0, out var middle, out _));
-        Assert.AreEqual(3, plan.SegmentCount);
-        Assert.AreEqual(0.0, plan.Segments[0].StartSeconds, 1e-9);
-        Assert.AreEqual(2.0, plan.Segments[0].EndSeconds, 1e-9);
-        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds, 1e-9);
-        Assert.AreEqual(4.0, plan.Segments[1].EndSeconds, 1e-9);
-        Assert.AreEqual(4.0, plan.Segments[2].StartSeconds, 1e-9);
-        Assert.AreEqual(12.0, plan.Segments[2].EndSeconds, 1e-9);
-        CollectionAssert.AreEqual(Generation132, plan.Segments.Select(s => s.GenerationIndex).ToArray());
-        CollectionAssert.AreEqual(ThreeIndices, plan.Segments.Select(s => s.Index).ToArray());
-        Assert.AreEqual(3, middle!.GenerationIndex);
-        Assert.AreEqual(2, plan.Segments[2].GenerationIndex);
+        Eq((2, plan.SegmentCount), (1, plan.Segments[0].GenerationIndex), (1, plan.Segments[0].Index), (2, right!.GenerationIndex), (2, right.Index));
+        Same((original, plan.Segments[0]), (right, plan.Segments[1]));
+        Close((0.0, plan.Segments[0].StartSeconds), (4.0, plan.Segments[0].EndSeconds), (4.0, right.StartSeconds), (12.0, right.EndSeconds));
+        Assert.IsTrue(plan.TrySplitSegment(0, 2.0, out var middle, out _)); // 再次分割前半段（关键帧 2.0）：前半 g1、新 g3、原后半 g2 顺延到位置 3
+        Eq((3, plan.SegmentCount), (3, middle!.GenerationIndex), (2, plan.Segments[2].GenerationIndex));
+        Close((0.0, plan.Segments[0].StartSeconds), (2.0, plan.Segments[0].EndSeconds), (2.0, plan.Segments[1].StartSeconds), (4.0, plan.Segments[1].EndSeconds),
+            (4.0, plan.Segments[2].StartSeconds), (12.0, plan.Segments[2].EndSeconds));
+        AssertLayout(plan, [1, 2, 3], [1, 3, 2]);
     }
 
     [TestMethod]
     public void EnsureExportableRejectsMissingContextSegmentsAndInvalidCuts()
     {
-        var fresh = new EditPlan();
-        StringAssert.Contains(ThrowsEnsureExportable(fresh), "请先进入剪辑台");
-
-        var empty = Planned();
-        StringAssert.Contains(ThrowsEnsureExportable(empty), "没有可导出的片段");
-
+        Contains((ThrowsEnsureExportable(new EditPlan()), "请先进入剪辑台"), (ThrowsEnsureExportable(Planned()), "没有可导出的片段"));
         var invalid = Planned();
-        Assert.IsTrue(invalid.TryAddPlannedSegment(new ClipSegment { SourcePath = "a.mp4", StartSeconds = 2.5, EndSeconds = 4 }, out _));
-        StringAssert.Contains(ThrowsEnsureExportable(invalid), "片段 1 裁剪点非法");
-
+        Assert.IsTrue(invalid.TryAddPlannedSegment(Segment(2.5, 4), out _));
+        Contains((ThrowsEnsureExportable(invalid), "片段 1 裁剪点非法"));
         var valid = Planned();
-        Assert.IsTrue(valid.TryAddSegment(2.0, 12.0, out _, out _));
+        Add(valid, 2.0, 12.0);
         valid.EnsureExportable();
     }
 
@@ -260,73 +156,42 @@ public sealed class EditPlanTests
     public void SnapStartAndEndHandleNegativeNanAndMissingKeyframes()
     {
         var plan = Planned();
-        Assert.AreEqual(0.0, plan.SnapStart(-5)!.Value.Time, 1e-9);
-        Assert.AreEqual(0.0, plan.SnapStart(double.NaN)!.Value.Time, 1e-9);
-        Assert.AreEqual(0.0, plan.SnapEnd(double.NaN)!.Value.Time, 1e-9);
-
+        Close((0.0, plan.SnapStart(-5)!.Value.Time), (0.0, plan.SnapStart(double.NaN)!.Value.Time), (0.0, plan.SnapEnd(double.NaN)!.Value.Time));
         plan.SetKeyframes([]);
-        Assert.IsNull(plan.SnapStart(1));
-        Assert.IsNull(plan.SnapEnd(1));
+        Null(plan.SnapStart(1), plan.SnapEnd(1));
     }
 
     [TestMethod]
     public void TryUpdateSegmentValidatesAllowsOverlapAndNormalizesEnd()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddSegment(0.0, 12.0, out _, out _));
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out _, out _));
-
-        // 允许与已有片段重叠；终点近片尾规范化为时长
-        Assert.IsTrue(plan.TryUpdateSegment(1, 2.0, 11.995, out var updateError), updateError);
-        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds, 1e-9);
-        Assert.AreEqual(Duration, plan.Segments[1].EndSeconds, 1e-9);
-
-        // 起点必须早于终点
-        Assert.IsFalse(plan.TryUpdateSegment(1, 6.0, 6.0, out var orderError));
-        StringAssert.Contains(orderError, "起点必须早于终点");
-        Assert.IsFalse(plan.TryUpdateSegment(1, 8.0, 4.0, out var inverseError));
-        StringAssert.Contains(inverseError, "起点必须早于终点");
-        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds, 1e-9);
-        Assert.AreEqual(Duration, plan.Segments[1].EndSeconds, 1e-9);
-
-        // 非关键帧起点 / 终点被拒绝
-        Assert.IsFalse(plan.TryUpdateSegment(1, 2.5, 10.0, out var kfStartError));
-        StringAssert.Contains(kfStartError, "不在关键帧上");
-        Assert.IsFalse(plan.TryUpdateSegment(1, 2.0, 5.5, out var kfEndError));
-        StringAssert.Contains(kfEndError, "终点");
-        StringAssert.Contains(kfEndError, "不在关键帧上");
-
-        // 越界下标
-        Assert.IsFalse(plan.TryUpdateSegment(-1, 0.0, 2.0, out var rangeError));
-        StringAssert.Contains(rangeError, "片段不存在");
-        Assert.IsFalse(plan.TryUpdateSegment(5, 0.0, 2.0, out _));
-        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds, 1e-9);
-        Assert.AreEqual(Duration, plan.Segments[1].EndSeconds, 1e-9);
+        AddAll(plan, (0.0, 12.0), (4.0, 10.0));
+        Assert.IsTrue(plan.TryUpdateSegment(1, 2.0, 11.995, out var updateError), updateError); // 允许与已有片段重叠；终点近片尾规范化为时长
+        Close((2.0, plan.Segments[1].StartSeconds), (Duration, plan.Segments[1].EndSeconds));
+        RejectsUpdate(plan, 1, 6.0, 6.0, "起点必须早于终点");
+        RejectsUpdate(plan, 1, 8.0, 4.0, "起点必须早于终点"); // 起点必须早于终点
+        Close((2.0, plan.Segments[1].StartSeconds), (Duration, plan.Segments[1].EndSeconds));
+        RejectsUpdate(plan, 1, 2.5, 10.0, "不在关键帧上");
+        RejectsUpdate(plan, 1, 2.0, 5.5, "终点", "不在关键帧上"); // 非关键帧起点 / 终点被拒绝
+        RejectsUpdate(plan, -1, 0.0, 2.0, "片段不存在");
+        Assert.IsFalse(plan.TryUpdateSegment(5, 0.0, 2.0, out _)); // 越界下标
+        Close((2.0, plan.Segments[1].StartSeconds), (Duration, plan.Segments[1].EndSeconds));
     }
 
     [TestMethod]
     public void InsertAtRestoresPositionAndRenumbers()
     {
         var plan = Planned();
-        Assert.IsTrue(plan.TryAddSegment(2.0, 4.0, out _, out _));
-        Assert.IsTrue(plan.TryAddSegment(4.0, 10.0, out _, out _));
-        Assert.IsTrue(plan.TryAddSegment(10.0, 12.0, out _, out _));
+        AddAll(plan, (2.0, 4.0), (4.0, 10.0), (10.0, 12.0));
         Assert.IsTrue(plan.RemoveAt(1));
-
-        plan.InsertAt(1, new ClipSegment { SourcePath = "a.mp4", StartSeconds = 4, EndSeconds = 10, Index = 99, GenerationIndex = 2 });
-        CollectionAssert.AreEqual(ThreeIndices, plan.Segments.Select(s => s.Index).ToArray());
-        Assert.AreEqual(2.0, plan.Segments[0].StartSeconds);
-        Assert.AreEqual(4.0, plan.Segments[1].StartSeconds);
-        Assert.AreEqual(10.0, plan.Segments[1].EndSeconds);
-        Assert.AreEqual(10.0, plan.Segments[2].StartSeconds);
-
+        plan.InsertAt(1, Segment(4, 10, index: 99, generation: 2));
+        AssertSeq(plan.Segments.Select(s => s.Index), 1, 2, 3);
+        Eq((2.0, plan.Segments[0].StartSeconds), (4.0, plan.Segments[1].StartSeconds), (10.0, plan.Segments[1].EndSeconds), (10.0, plan.Segments[2].StartSeconds));
         plan.Clear();
-        plan.InsertAt(99, new ClipSegment { SourcePath = "b.mp4", StartSeconds = 2, EndSeconds = 4, Index = 7, GenerationIndex = 5 });
-        plan.InsertAt(-5, new ClipSegment { SourcePath = "c.mp4", StartSeconds = 0, EndSeconds = 2, Index = 7, GenerationIndex = 6 });
-        Assert.AreEqual(2, plan.SegmentCount);
-        Assert.AreEqual(0.0, plan.Segments[0].StartSeconds);
-        Assert.AreEqual(2.0, plan.Segments[1].StartSeconds);
-        CollectionAssert.AreEqual(ExpectedIndices, plan.Segments.Select(s => s.Index).ToArray());
+        plan.InsertAt(99, Segment(2, 4, index: 7, generation: 5, path: "b.mp4"));
+        plan.InsertAt(-5, Segment(0, 2, index: 7, generation: 6, path: "c.mp4"));
+        Eq((2, plan.SegmentCount), (0.0, plan.Segments[0].StartSeconds), (2.0, plan.Segments[1].StartSeconds));
+        AssertSeq(plan.Segments.Select(s => s.Index), 1, 2);
     }
 
     private static EditPlan Planned()
@@ -337,16 +202,70 @@ public sealed class EditPlanTests
         return plan;
     }
 
-    private static string ThrowsEnsureExportable(EditPlan plan)
+    private static ClipSegment Add(EditPlan plan, double start, double end)
     {
-        try
-        {
-            plan.EnsureExportable();
-            return "";
-        }
-        catch (InvalidOperationException ex)
-        {
-            return ex.Message;
-        }
+        Assert.IsTrue(plan.TryAddSegment(start, end, out var segment, out var error), error);
+        Assert.IsNotNull(segment);
+        return segment!;
     }
+
+    private static ClipSegment[] AddAll(EditPlan plan, params (double Start, double End)[] ranges)
+        => ranges.Select(r => Add(plan, r.Start, r.End)).ToArray();
+
+    private static ClipSegment Segment(double start, double end, int index = 0, int generation = 0, string path = "a.mp4")
+        => new()
+        {
+            SourcePath = path,
+            StartSeconds = start,
+            EndSeconds = end,
+            Index = index,
+            GenerationIndex = generation,
+        };
+
+    private static string ThrowsEnsureExportable(EditPlan plan)
+        => Assert.ThrowsExactly<InvalidOperationException>(plan.EnsureExportable).Message;
+
+    private static void RejectsAdd(EditPlan plan, double start, double end, string expectedError)
+    {
+        Assert.IsFalse(plan.TryAddSegment(start, end, out var segment, out string error));
+        Null(segment);
+        StringAssert.Contains(error, expectedError);
+    }
+
+    private static void RejectsSplit(EditPlan plan, int index, double time, string expectedError)
+    {
+        Assert.IsFalse(plan.TrySplitSegment(index, time, out var segment, out string error));
+        Null(segment);
+        StringAssert.Contains(error, expectedError);
+    }
+
+    private static void RejectsUpdate(EditPlan plan, int index, double start, double end, params string[] fragments)
+    {
+        Assert.IsFalse(plan.TryUpdateSegment(index, start, end, out string error));
+        Array.ForEach(fragments, f => StringAssert.Contains(error, f));
+    }
+
+    private static void AssertLayout(EditPlan plan, int[] indices, int[] generations)
+    {
+        AssertSeq(plan.Segments.Select(s => s.Index), indices);
+        AssertSeq(plan.Segments.Select(s => s.GenerationIndex), generations);
+    }
+
+    private static void AssertSeq<T>(IEnumerable<T> actual, params T[] expected)
+        => CollectionAssert.AreEqual(expected, actual.ToArray());
+
+    private static void Eq(params (object? Expected, object? Actual)[] pairs)
+        => Array.ForEach(pairs, p => Assert.AreEqual(p.Expected, p.Actual));
+
+    private static void Close(params (double Expected, double Actual)[] pairs)
+        => Array.ForEach(pairs, p => Assert.AreEqual(p.Expected, p.Actual, 1e-9));
+
+    private static void Same(params (object? Expected, object? Actual)[] pairs)
+        => Array.ForEach(pairs, p => Assert.AreSame(p.Expected, p.Actual));
+
+    private static void Null(params object?[] values)
+        => Array.ForEach(values, v => Assert.IsNull(v));
+
+    private static void Contains(params (string Actual, string Fragment)[] checks)
+        => Array.ForEach(checks, c => StringAssert.Contains(c.Actual, c.Fragment));
 }

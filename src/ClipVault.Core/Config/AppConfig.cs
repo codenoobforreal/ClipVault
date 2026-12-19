@@ -3,10 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace ClipVault.Config;
 
-/// <summary>
-/// 根目录 config.json：自定义工具路径、默认预览画质、快进步长与关键帧解析/缓存参数。
-/// 所有数值字段在读入与保存时收敛到合法范围（<see cref="Normalize"/>），缺失字段取默认值。
-/// </summary>
+/// <summary>根目录 config.json：工具路径、预览画质、快进步长与关键帧解析/缓存参数；数值字段读写时经 Normalize 收敛，缺失取默认值。</summary>
 public sealed class AppConfig
 {
     public const int MinKeyframeWindowSeconds = 1;
@@ -28,43 +25,20 @@ public sealed class AppConfig
     public const int MaxVolumePercent = 100;
     public const int DefaultVolumePercent = 100;
 
-    /// <summary>自定义 ffmpeg.exe 路径；为空时使用 runtime/ffmpeg/ 或 PATH。</summary>
     public string? FfmpegPath { get; set; }
-
-    /// <summary>自定义 ffprobe.exe 路径。</summary>
     public string? FfprobePath { get; set; }
-
-    /// <summary>自定义 libmpv-2.dll 路径。</summary>
     public string? LibmpvPath { get; set; }
-
-    /// <summary>默认预览画质：source / 1080p / 720p / 480p。</summary>
     public string DefaultQuality { get; set; } = "source";
-
-    /// <summary>关键帧优先窗口半径（秒）：播放头前后各解析这么多。</summary>
     public int KeyframeWindowSeconds { get; set; } = DefaultKeyframeWindowSeconds;
-
-    /// <summary>关键帧扫描线程数（ffprobe -threads）。</summary>
     public int KeyframeThreads { get; set; } = DefaultKeyframeThreads;
-
-    /// <summary>关键帧缓存条数上限（超出按最近使用淘汰）。</summary>
     public int KeyframeCacheCapacity { get; set; } = DefaultKeyframeCacheCapacity;
-
-    /// <summary>关键帧缓存保留天数（按最近使用时间滚动过期）。</summary>
     public int KeyframeCacheTtlDays { get; set; } = DefaultKeyframeCacheTtlDays;
-
-    /// <summary>←/→ 快捷键快进/快退步长（秒）。</summary>
     public int SeekStepSeconds { get; set; } = DefaultSeekStepSeconds;
-
     /// <summary>应用内监听音量（0–100）；仅影响播放与剪辑预览，不改变导出音轨。</summary>
     public int VolumePercent { get; set; } = DefaultVolumePercent;
-
-    /// <summary>监听静音开关；重新启动后保留。</summary>
     public bool Muted { get; set; }
-
-    /// <summary>剪辑台时间轴是否显示缩略图条（关闭后不启动抽帧且不占轨道空间；已有缓存保留）。</summary>
+    /// <summary>关闭后不启动抽帧/解码且不占轨道空间；已有缓存保留。</summary>
     public bool ShowThumbnails { get; set; } = true;
-
-    /// <summary>剪辑台时间轴是否显示声波图（无音轨时显示「无音频」；关闭后不启动解码且不占轨道空间）。</summary>
     public bool ShowWaveform { get; set; } = true;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -75,10 +49,8 @@ public sealed class AppConfig
         AllowTrailingCommas = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
-
     private static readonly AppJsonContext JsonContext = new(JsonOptions);
 
-    /// <summary>把越界或非法的字段收敛到合法范围/默认值（工具路径去空白，空串视为未设置）。</summary>
     public void Normalize()
     {
         FfmpegPath = NullIfBlank(FfmpegPath);
@@ -93,50 +65,21 @@ public sealed class AppConfig
         VolumePercent = Math.Clamp(VolumePercent, MinVolumePercent, MaxVolumePercent);
     }
 
-    public AppConfig Clone() => new()
-    {
-        FfmpegPath = FfmpegPath,
-        FfprobePath = FfprobePath,
-        LibmpvPath = LibmpvPath,
-        DefaultQuality = DefaultQuality,
-        KeyframeWindowSeconds = KeyframeWindowSeconds,
-        KeyframeThreads = KeyframeThreads,
-        KeyframeCacheCapacity = KeyframeCacheCapacity,
-        KeyframeCacheTtlDays = KeyframeCacheTtlDays,
-        SeekStepSeconds = SeekStepSeconds,
-        VolumePercent = VolumePercent,
-        Muted = Muted,
-        ShowThumbnails = ShowThumbnails,
-        ShowWaveform = ShowWaveform,
-    };
+    public AppConfig Clone() => (AppConfig)MemberwiseClone();
 
-    private static string? NullIfBlank(string? value)
-    {
-        var trimmed = value?.Trim();
-        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
-    }
+    private static string? NullIfBlank(string? value) => value?.Trim() is { Length: > 0 } trimmed ? trimmed : null;
 
     public static AppConfig LoadOrCreate(string path)
     {
         if (!File.Exists(path))
         {
             var created = new AppConfig();
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-                File.WriteAllText(path, JsonSerializer.Serialize(created, JsonContext.AppConfig));
-            }
-            catch
-            {
-                // 只读介质等场景忽略
-            }
+            created.TrySave(path); // 只读介质等场景忽略
             return created;
         }
-
         try
         {
-            var json = File.ReadAllText(path);
-            var cfg = JsonSerializer.Deserialize(json, JsonContext.AppConfig) ?? new AppConfig();
+            var cfg = JsonSerializer.Deserialize(File.ReadAllText(path), JsonContext.AppConfig) ?? new AppConfig();
             cfg.Normalize();
             return cfg;
         }

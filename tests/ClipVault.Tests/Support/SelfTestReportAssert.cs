@@ -13,8 +13,7 @@ internal static class SelfTestReportAssert
             return;
         }
         string details = string.Join("；", failed.Select(c => $"{c.Name}：{c.Detail}"));
-        Assert.Fail(
-            $"验证报告未通过：检查 {report.Checks.Count - failed.Count}/{report.Checks.Count}，错误 {report.Errors.Count}"
+        Assert.Fail($"验证报告未通过：检查 {report.Checks.Count - failed.Count}/{report.Checks.Count}，错误 {report.Errors.Count}"
             + (details.Length > 0 ? "。失败项：" + details : "")
             + (report.Errors.Count > 0 ? "。错误：" + string.Join(" | ", report.Errors) : ""));
     }

@@ -11,9 +11,7 @@ disable-model-invocation: true
 
 # Correct
 
-The operator keeps correcting agents in this repo for the same mistakes. Change the repo so the next agent can't make them.
-
-Assume every contributor is an agent that sees only the files it opened, copies the nearest example, and takes the shortest path that compiles. Design the repo so a change that looks right from one file is right for the whole repo.
+The operator keeps correcting agents in this repo for the same mistakes. Change the repo so the next agent can't make them. Assume every contributor is an agent that sees only the files it opened, copies the nearest example, and takes the shortest path that compiles; design the repo so a change that looks right from one file is right for the whole repo.
 
 ## Find the mistake classes
 
@@ -21,8 +19,8 @@ First, read recent commits, reverts, review comments, agent instruction files, a
 
 ## Fix each class at the highest level that works
 
-1. **Eliminate it with architecture.** Give each piece of state one owner and each task one supported way. Hide internals so the wrong import fails. Replace hand-synced lists with one source of truth. Delete old ways and dead code an agent would copy.
-2. **Enforce it with types so the bad state can't be written.** If bad code still compiles, add a lint or CI check whose error names the file, type, or function to use instead. If the pattern is already common, fail only when a change adds more.
+1. **Eliminate it with architecture.** Give each piece of state one owner and each task one supported way; hide internals so the wrong import fails; replace hand-synced lists with one source of truth; delete old ways and dead code an agent would copy.
+2. **Enforce it with types so the bad state can't be written.** If bad code still compiles, add a lint or CI check whose error names the file, type, or function to use instead; if the pattern is already common, fail only when a change adds more.
 3. **Test the behavior.** Fix or delete any test that still passes when the behavior it checks breaks, or that fails when only the internals change.
 4. **Write docs or agent rules last, only for judgment calls.** Nothing fails when an agent skips them.
 
@@ -32,16 +30,13 @@ Then fix the most frequent classes now, one commit each. Prove each new check fa
 
 ## Keep rules enforced
 
-The rule list lives only in the header of `scripts/check-repeated-mistakes.cs`; do not duplicate it in `AGENTS.md`. When the operator corrects you, fix the mistake and add or extend the check; if the rule was already there and nothing enforces it, fix it at the highest level in the same change. Drop a rule once its mistake can't happen.
-
-**Reply:** each class with its evidence, the level you picked, and why a higher level didn't work.
+The rule list lives only in the header of `scripts/check-repeated-mistakes.cs`; do not duplicate it in `AGENTS.md`. When the operator corrects you, fix the mistake and add or extend the check; if the rule was already there and nothing enforces it, fix it at the highest level in the same change. Drop a rule once its mistake can't happen. **Reply:** each class with its evidence, the level you picked, and why a higher level didn't work.
 
 ## 本仓库专有规则（ClipVault）
 
 - **证明行尾/编码类规则**：检查器不要用 `git diff` / `git status` 枚举待检文件——Git 会归一化 CRLF↔LF，只改行尾会显示无改动而假通过；要直接遍历约定路径读字节并报出行号。临时改坏用 `git checkout -- <file>` 恢复，不留探针文件。规则 20 的证明在 `main` 上临时改动（预期只报主工作树脏或分支不对）并立即还原，其他规则的证明在 linked worktree 的特性分支上做，避免两类失败混在一起。
 - **用改写前的旧提交证明规则**：证明对象被 amend/rebase 改写后，只要对象仍在对象库（`git cat-file -e <旧提交>` 可读），`dotnet run scripts/check-repeated-mistakes.cs -- --ref <旧提交>` 仍可用来证明新规则拦得住真实历史失误（即使它已不在任何分支上）；先在 linked worktree/当前树确认工作区 PASS，再用 `--ref <旧提交>` 确认报出预期错误。
-- **检查器自身是 live surface**：`scripts/**.cs` 属于 live surface，`scripts/check-repeated-mistakes.cs` 的注释、错误文案与规则描述若原样写出被禁模式会自命中（曾使工作树多报 3 行）。把被禁片段拆开写（如「git 的 worktree add」），或用字符串拼接构造匹配串；改完同时跑工作树（期望 PASS）与 `--ref <引入前提交>`（期望 FAIL）。
-- **证明 --ref 输出会截断**：检查器失败只打印有限条违规（上限见脚本），历史提交同时触发多条规则时新规则可能被截到列表外，grep 不到不代表没命中；先看首行总违规数，再按规则关键词分别 grep，必要时提高上限。
+- **检查器自身是 live surface**：`scripts/**.cs` 属于 live surface，`scripts/check-repeated-mistakes.cs` 的注释、错误文案与规则描述若原样写出被禁模式会自命中（曾使工作树多报 3 行）；把被禁片段拆开写（如「git 的 worktree add」），或用字符串拼接构造匹配串；改完同时跑工作树（期望 PASS）与 `--ref <引入前提交>`（期望 FAIL）。**证明 --ref 输出会截断**：检查器失败只打印有限条违规（上限见脚本），历史提交同时触发多条规则时新规则可能被截到列表外，grep 不到不代表没命中；先看首行总违规数，再按规则关键词分别 grep，必要时提高上限。
 - **规则作用域按类覆盖**：修复或扩展既有规则时核对所有同类层（如 `src/ClipVault.Win/SelfTest` 与 `src/ClipVault.Core/Verification`），缺口扩展现有规则而不是只治事故目录。
 - **运行时不变量的证明**：规则守护的是运行时行为（如 gate 不得改写已入库文件）时，不要只造合成坏文件；临时撤掉保护参数/隔离（如 `-p:NuGetLockFilePath=`）跑真实命令，确认新检查 FAIL 并列出被改写文件，收尾同时还原脚本与被改写的受跟踪文件（`git checkout -- <file>`），再确认 PASS。
 - **历史改写**：用 `git commit-tree <tree> -p <prev>` 链式构造新链（不碰工作区，树必然与原 tip 一致），`git diff <新> <旧> --stat` 为空并跑 gate；备份、批准与推送见 `AGENTS.md`「本地开发工作流」。为修提交语言而改写时，另查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交。

@@ -23,61 +23,28 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 
 ## 环境要求
 
-- Windows 10 或 Windows 11，x64。WinUI 3 壳以 unpackaged + `WindowsAppSDKSelfContained` 发布，无需单独安装 Windows App Runtime。
-- .NET 11 SDK（11.0.101+，STS），用于构建。
-- FFmpeg 7.1 full shared 构建（GPLv3，含 `libx264`、AAC 与常用解封装/解码器，随包文件位于 `runtime/ffmpeg/`：`ffmpeg.exe`、`ffprobe.exe` 及 `av*/sw*/postproc` 运行时 DLL）。开发运行时依次从 `config.json`、`runtime/ffmpeg/`、`PATH` 查找；打包时优先复制仓库 `runtime/ffmpeg/` 或 `FFMPEG_DIR` 指定目录。
-- libmpv 2.x 的 `libmpv-2.dll`，放在 `runtime/libmpv/win-x64/libmpv-2.dll`。该文件不入库，获取方式见 [runtime/libmpv/README.md](runtime/libmpv/README.md)。
-- 4K 原片的应用内播放依赖 GPU 硬件解码。验证环境使用 AMD Radeon RX 6500 XT，解码后端为 D3D11VA。
-- 辅助脚本零额外前置：`scripts/` 与 `.agents/` 下全部脚本都是 C# file-based app（`dotnet run <脚本>.cs -- <参数>`），只依赖上面的 .NET SDK，不需要 Python、Git Bash 或 PowerShell 脚本运行时。
+- Windows 10 或 Windows 11，x64；WinUI 3 壳以 unpackaged + `WindowsAppSDKSelfContained` 发布，无需单独安装 Windows App Runtime；构建用 .NET 11 SDK（11.0.101+，STS）。辅助脚本零额外前置：`scripts/` 与 `.agents/` 下全部脚本都是 C# file-based app（`dotnet run <脚本>.cs -- <参数>`），只依赖上面的 .NET SDK，不需要 Python、Git Bash 或 PowerShell 脚本运行时。
+- FFmpeg 7.1 full shared 构建（GPLv3，含 `libx264`、AAC 与常用解封装/解码器，随包文件位于 `runtime/ffmpeg/`：`ffmpeg.exe`、`ffprobe.exe` 及 `av*/sw*/postproc` 运行时 DLL）；开发运行时依次从 `config.json`、`runtime/ffmpeg/`、`PATH` 查找，打包时优先复制仓库 `runtime/ffmpeg/` 或 `FFMPEG_DIR` 指定目录。libmpv 2.x 的 `libmpv-2.dll` 放在 `runtime/libmpv/win-x64/libmpv-2.dll`（不入库，获取方式见 [runtime/libmpv/README.md](runtime/libmpv/README.md)）；4K 原片应用内播放依赖 GPU 硬件解码，验证环境使用 AMD Radeon RX 6500 XT，解码后端 D3D11VA。
 
 ## 快速开始
 
 1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `dotnet run scripts/fetch-runtime.cs`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
-2. 构建 Debug 版本。
+2. 构建 Debug 版本：`dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug`。多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 在主工作树内创建 `.artifacts/worktrees/<分支名>`（git 忽略、沙箱可写）并自动链接主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链，不必复制二进制；合并后清理用 `dotnet run scripts/worktree-remove.cs -- <分支名>`。
+3. 生成测试视频：`dotnet run scripts/make-testdata.cs`。脚本需要带 libx264 和 libx265 的 FFmpeg；`testdata/*.mp4` 不入库，脚本生成两个 4K 测试片：`testdata/clip_4k_h264.mp4`（12 秒，H.264 High，AAC）和 `testdata/clip_4k_hevc10.mp4`（8 秒，HEVC Main10，无音频）。
+4. 打开应用或直接打开一个视频：启动到媒体库 `src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe`；打开视频（自动入库并进入播放器）`src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe testdata/clip_4k_h264.mp4`。
 
-   多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 在主工作树内创建 `.artifacts/worktrees/<分支名>`（git 忽略、沙箱可写）并自动链接主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链，不必复制二进制。合并后清理用 `dotnet run scripts/worktree-remove.cs -- <分支名>`。
-
-   ```bash
-   dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug
-   ```
-
-3. 生成测试视频。脚本需要带 libx264 和 libx265 的 FFmpeg。`testdata/*.mp4` 不入库。
-
-   ```bash
-   dotnet run scripts/make-testdata.cs
-   ```
-
-   脚本生成两个 4K 测试片：`testdata/clip_4k_h264.mp4`（12 秒，H.264 High，AAC）和 `testdata/clip_4k_hevc10.mp4`（8 秒，HEVC Main10，无音频）。
-
-4. 打开应用或直接打开一个视频。
-
-   ```bash
-   # 启动到媒体库
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe
-   # 打开视频：自动入库并进入播放器
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe testdata/clip_4k_h264.mp4
-   ```
-
-   不带参数启动时进入**媒体库**视图：左侧条目列表，右侧录入编号、标题、演员、导演、类别并保存，可重新探测、在应用内播放、用系统默认播放器打开或删除条目（不删除原片）。筛选栏支持关键词（FTS5 + 子串兜底）、编号、演员、导演、类别、时长区间、分辨率、视频/音频编码、文件状态组合筛选，结果分页「加载更多」。原片移动或改名后，刷新/启动会标记为丢失；点击「重定位历史目录」扫描所有条目原片所在目录，或「重定位目录…」选择目录（选中丢失条目时只重定位该条目）按大小预筛 + 内容指纹比对找回原片。工具栏「导出备份…」把媒体库导出为单文件 `.mblib`（zip：`manifest.json` + `library.json`，只含元数据、编号、内容指纹与原片路径，不含视频，也不含代理/缩略图/关键帧等本地缓存；导入时校验并拒绝夹带缓存或重复编号的归档）；「导入备份 ▾」支持合并导入（按编号/内容指纹去重并合并元数据）或清空重建媒体库，导入后新条目原片缺失时可选择目标目录自动扫描重绑定。点击「入库视频…」可多选视频入库；把视频拖入窗口或点击播放器的「打开视频」也会自动入库，已在媒体库中的原片（按路径或内容指纹识别）直接复用条目不重复创建。数据库为 `data/library.db`（SQLite，WAL，FTS5）。
-
-   「新建条目」可在没有视频文件时只录入元数据：标题留空会写入「未知视频001」形式的占位标题，编号全库递增、至少三位、溢出扩位、删除后不回收，状态为待关联。原片标题乱码/无意义时也会先入库并写占位标题，原文件名单独保留，之后在详情页改成真实标题即可。拿到文件后用详情页「关联本地文件…」回填技术参数；占位条目随 `.mblib` 一并备份还原。筛选栏「条目标记」可只看无原片或标题待补全的条目。
+   不带参数启动时进入**媒体库**视图：左侧条目列表，右侧录入编号、标题、演员、导演、类别并保存，可重新探测、在应用内播放、用系统默认播放器打开或删除条目（不删除原片）。筛选栏支持关键词（FTS5 + 子串兜底）、编号、演员、导演、类别、时长区间、分辨率、视频/音频编码、文件状态组合筛选，结果分页「加载更多」。原片移动或改名后，刷新/启动会标记为丢失；点击「重定位历史目录」扫描所有条目原片所在目录，或「重定位目录…」选择目录（选中丢失条目时只重定位该条目）按大小预筛 + 内容指纹比对找回原片。工具栏「导出备份…」把媒体库导出为单文件 `.mblib`（zip：`manifest.json` + `library.json`，只含元数据、编号、内容指纹与原片路径，不含视频，也不含代理/缩略图/关键帧等本地缓存；导入时校验并拒绝夹带缓存或重复编号的归档）；「导入备份 ▾」支持合并导入（按编号/内容指纹去重并合并元数据）或清空重建媒体库，导入后新条目原片缺失时可选择目标目录自动扫描重绑定。点击「入库视频…」可多选视频入库；把视频拖入窗口或点击播放器的「打开视频」也会自动入库，已在媒体库中的原片（按路径或内容指纹识别）直接复用条目不重复创建。数据库为 `data/library.db`（SQLite，WAL，FTS5）。「新建条目」可在没有视频文件时只录入元数据：标题留空会写入「未知视频001」形式的占位标题，编号全库递增、至少三位、溢出扩位、删除后不回收，状态为待关联；原片标题乱码/无意义时也会先入库并写占位标题，原文件名单独保留，之后在详情页改成真实标题即可；拿到文件后用详情页「关联本地文件…」回填技术参数，占位条目随 `.mblib` 一并备份还原；筛选栏「条目标记」可只看无原片或标题待补全的条目。
 
    打开视频后窗口按原片播放。工具栏的 **打开视频** 按钮和 **画质档位** 下拉框控制打开与预览档位。视频区下方是时间轴，单击任意位置会精确跳转并开始播放，拖拽会按关键帧预览，松手后精确跳转。鼠标移入视频区域显示普通箭头（播放时由 mpv 自动隐藏，暂停时保留），不再出现系统忙碌转圈。空格切换播放和暂停，← 和 → 按快进步长（默认 5 秒）后退或前进；播放控制条右侧是监听音量（静音按钮 / `M`、滑块 / `↑` `↓` 步进 5%，只影响播放与剪辑预览、不改变导出音轨，写入 `config.json`）。工具栏「设置」可调整默认画质、快进步长、关键帧窗口与线程、缓存条数与保留天数、剪辑台缩略图/声波显示开关及工具路径。播放到片尾时停在最后一帧，按钮变为「重播」、徽标追加「已播放完毕」、进度显示总时长；点击「重播」或按空格从头重新播放。播放界面不显示关键帧刻度；代理在后台静默生成并缓存（200 个 / 7 天 LRU，不影响播放）。
 
    点击工具栏 **剪辑**（或媒体库条目详情的 **剪辑**）直接进入剪辑台，无需先打开视频：空剪辑态可点「打开视频…」或把视频拖入窗口，加载完成后自动进入剪辑（关键帧、缩略图、声波与进度文案立即开始更新，无需退出重进）。进入后才启动关键帧渐进解析、缩略图条渐进生成与声波图解码（打开视频阶段不生成缩略图/声波；缩略图逐帧按输入侧快速定位抽取、后台低优先级且可取消，抽完一帧显示一帧，全部完成后拼成整片条缓存；声波由 FFmpeg 解码 PCM 计算峰值并缓存，无音轨显示「无音频」；时间轴放大后按可视区间重抽高分辨率区间条并缓存（最多 50 个视图，LRU 淘汰；等待期间不拉伸未缩放缩略图））。时间轴工具行有「缩略图」「声波」开关（设置窗口也可调整，立即写入 `config.json`；关闭后不加载、不占带区，已有缓存保留）。进入时默认生成并选中「整片」片段；在播放头按 `I` / `O`：选中片段时只调整该片段起止（起点必须早于终点，非法改点被拒绝并保留原值）；按 `Esc` 或「取消选中」取消选中后，`I` 设新片段待定起点、`O` 完成添加（允许与已有片段重叠，提交后回到未选中，可继续新建）。界面「设为起点 / 设为终点」按钮同样只调整选中片段；另有「新片段（从播放头）」按钮。所有片段变更（新增、调整起止、删除、分割、拖拽/按开始时间重排、清空）进入最多 100 步的撤销/重做栈：`Ctrl+Z` 撤销、`Ctrl+Y` 重做，面板按钮显示即将撤销/重做的操作与可用状态，撤销恢复原生成/排列序号、选中态与待定起点。剪辑台暂停时点/拖进度条只 seek 不自动播放；`Esc` 取消选中/待定起点，`Delete` 删除选中片段；`S` 或「在光标处分割片段」把光标所在片段在关键帧处一分为二（前半段保留原生成序号与选中态，后半段取新生成序号紧随其后，后续片段排列序号顺延；播放头不在片段内部、与边界重合或关键帧未就绪/未对齐时拒绝并提示）。片段列表左侧圆形数字是排列序号（导出顺序，随拖拽/重排变化），卡片标题「第 x 个片段」是生成序号（创建时分配、单调递增、不复用，撤销恢复原序号）；片段按生成序号在 10 色固定调色板中取色（与直接重叠片段撞色时顺延到下一个未占用颜色，10 色占满时复用最早重叠片段的颜色），时间轴色块、卡片左侧色条与波形带片段边界同色；重叠片段在时间轴同一轨道直接叠画（不上下错层，选中片段置顶高亮，点击优先命中选中片段，其次最新创建的片段）。拖拽卡片右侧手柄可调整顺序（显示插入指示线、列表内自动滚动），「按开始时间重排」按原片开始时间升序一次性重排（相同开始时间按生成序号）。时间轴支持 `Ctrl+滚轮` 缩放、`Shift+滚轮` 平移、下方工具行滑块 / 适应按钮与视口条拖动。片段按当前排列顺序导出，单段走无损裁剪，多段参数一致走无损合并；参数不一致时拒绝合并并反馈差异字段，提示先统一参数。剪辑中仍可切换 720p/1080p/480p 代理预览；「系统播放器打开原片」或应用内播放失败时使用系统默认播放器兜底。
 
-5. 运行自测。M5 的合成条目数用 `--selftest-m5-count N` 调整（默认值见 `--help`）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。
-
-   ```bash
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json
-   src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json
-   ```
+5. 运行自测。M5 的合成条目数用 `--selftest-m5-count N` 调整（默认值见 `--help`）。媒体库相关自测使用独立临时数据库与目录，不污染正式媒体库；M4/M5 与媒体进程自测的导出/夹具写入临时目录并在结束时清理。命令（每条均可独立执行）：
+   - `src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest.json`
+   - `src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-library testdata/clip_4k_h264.mp4 --selftest-report testdata/m1-selftest-library.json`；`src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m2 testdata/clip_4k_h264.mp4 --selftest-report testdata/m2-selftest.json`
+   - `src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m3 testdata/clip_4k_h264.mp4 --selftest-report testdata/m3-selftest.json`；`src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m4 testdata/clip_4k_h264.mp4 --selftest-report testdata/m4-selftest.json`
+   - `src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-m5 testdata/clip_4k_h264.mp4 --selftest-report testdata/m5-selftest.json`；`src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-media testdata/clip_4k_h264.mp4 --selftest-report testdata/media-process-selftest.json`
+   - `src/ClipVault.Win/bin/Debug/<TargetFramework>/win-x64/ClipVault.exe --selftest-eof testdata/clip_4k_h264.mp4 --selftest-report testdata/eof-playback-selftest.json`
 
    | 参数 | 作用 |
    |---|---|
@@ -95,20 +62,9 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
    | `--selftest-proxy-failure` | 运行失败回退检查：代理生成失败后回到原片并保持播放 |
    | `CLIPVAULT_ROOT=<目录>` | 把 `config.json`、`data/clipvault.log`、`data/library.db`、`proxies/`、`thumbs/` 等写到指定目录。工具仍从捆绑目录、配置覆盖或 PATH 查找 |
 
-6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本优先从仓库 `runtime/ffmpeg/`（其次 `FFMPEG_DIR` 或 `PATH`）复制 `ffmpeg.exe`、`ffprobe.exe` 及 shared 构建的运行时 DLL，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 复制 libmpv；应用本身以 WinUI 3 slim + NativeAOT 方式自包含发布（剔除 pdb、语言资源只保留 zh-CN / en-us，并拒绝 onnxruntime/DirectML 混入）。打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，整目录约 318 MB（应用本体约 69 MB，FFmpeg + libmpv 约 250 MB）。
+6. 打包绿色目录。产物是 `dist/ClipVault/`，整个目录复制即可运行。脚本优先从仓库 `runtime/ffmpeg/`（其次 `FFMPEG_DIR` 或 `PATH`）复制 `ffmpeg.exe`、`ffprobe.exe` 及 shared 构建的运行时 DLL，并从 `LIBMPV_DLL` 或 `runtime/libmpv/win-x64/libmpv-2.dll` 复制 libmpv；应用本身以 WinUI 3 slim + NativeAOT 方式自包含发布（剔除 pdb、语言资源只保留 zh-CN / en-us，并拒绝 onnxruntime/DirectML 混入）。打包后生成 `runtime/VERSIONS.txt`（应用/FFmpeg/libmpv/SQLite 版本与哈希）并校验必需文件与可写目录，整目录约 318 MB（应用本体约 69 MB，FFmpeg + libmpv 约 250 MB）。命令：`dotnet run scripts/pack.cs`；随后可执行 `dist/ClipVault/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-packaged.json`。
 
-   ```bash
-   dotnet run scripts/pack.cs
-   dist/ClipVault/ClipVault.exe --selftest testdata/clip_4k_h264.mp4 --selftest-report testdata/m0-selftest-packaged.json
-   ```
-
-7. 生成用户视角 zip 包（随发布流程执行，供普通用户走完整"下载 → 解压 → 运行"链路）。发布说明用 `scripts/release-note.cs` 创建/修行尾（参数见脚本 `--help`）；填写后随版本号提交。先给发布提交打 tag，再运行 `scripts/pack-zip.cs`：它复用 `pack.cs` 的绿色目录，压缩为 `dist/ClipVault-v<tag>.zip`（如 `ClipVault-v0.1.3.zip`），zip 内顶层是 `ClipVault/` 目录，解压即用。版本取当前 HEAD 上的 tag，严格等于发布 tag；HEAD 没打 tag 会报错要求先打 tag。csproj 的 `<Version>` 已漂移，不作版本依据。仅当对应 zip 不存在或失效时才重新构建压缩，否则秒级跳过；每次成功后清理旧包，`dist/` 下始终只有一个 zip。反馈问题时报 zip 文件名里的 tag 即可对上发布历史与说明。
-
-   ```bash
-   git tag -a vX.Y.Z -m "vX.Y.Z"
-   dotnet run scripts/pack-zip.cs
-   # 产物：dist/ClipVault-vX.Y.Z.zip（唯一一个，随发布更新）
-   ```
+7. 生成用户视角 zip 包（随发布流程执行，供普通用户走完整"下载 → 解压 → 运行"链路）。发布说明用 `scripts/release-note.cs` 创建/修行尾（参数见脚本 `--help`）；填写后随版本号提交。先给发布提交打 tag，再运行 `scripts/pack-zip.cs`：它复用 `pack.cs` 的绿色目录，压缩为 `dist/ClipVault-v<tag>.zip`（如 `ClipVault-v0.1.3.zip`），zip 内顶层是 `ClipVault/` 目录，解压即用。版本取当前 HEAD 上的 tag，严格等于发布 tag；HEAD 没打 tag 会报错要求先打 tag。csproj 的 `<Version>` 已漂移，不作版本依据。仅当对应 zip 不存在或失效时才重新构建压缩，否则秒级跳过；每次成功后清理旧包，`dist/` 下始终只有一个 zip。反馈问题时报 zip 文件名里的 tag 即可对上发布历史与说明。命令：`git tag -a vX.Y.Z -m "vX.Y.Z"`，然后 `dotnet run scripts/pack-zip.cs`（产物：`dist/ClipVault-vX.Y.Z.zip`，唯一一个，随发布更新）。
 
 ## 验证
 
@@ -167,10 +123,7 @@ ClipVault/
 
 ## 文档
 
-- [docs/project-summary.md](docs/project-summary.md)：需求、技术选型、架构与里程碑。
-- [AGENTS.md](AGENTS.md)：agent 命令、门禁与仓库约定。
-- [.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md)：验证命令、证据规范与特性地图。
-- `docs/` 下另有各里程碑报告、设计说明与 `docs/releases/` 发布说明。
+- [docs/project-summary.md](docs/project-summary.md)：需求、技术选型、架构与里程碑；[AGENTS.md](AGENTS.md)：agent 命令、门禁与仓库约定；[.agents/skills/verify-clipvault/SKILL.md](.agents/skills/verify-clipvault/SKILL.md)：验证命令、证据规范与特性地图；`docs/` 下另有各里程碑报告、设计说明与 `docs/releases/` 发布说明。
 
 ## 第三方组件与许可
 

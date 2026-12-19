@@ -1,87 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window
-    x:Class="ClipVault.Win.MainWindow"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:ClipVault.Win.Controls"
-    xmlns:ed="using:ClipVault.Editing"
-    xmlns:views="using:ClipVault.Win.Views"
-    Title="ClipVault · 媒体库与播放">
-    <Grid x:Name="Root" AllowDrop="True" Background="{ThemeResource Bg.Base}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
+<Window x:Class="ClipVault.Win.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:ClipVault.Win.Controls" xmlns:ed="using:ClipVault.Editing"
+        xmlns:views="using:ClipVault.Win.Views" Title="ClipVault · 媒体库与播放">
+    <Grid x:Name="Root" AllowDrop="True" Background="{ThemeResource Bg.Base}" RowDefinitions="Auto,*,Auto">
         <!-- 工具栏 -->
-        <Border x:Name="Toolbar" Grid.Row="0" Background="{ThemeResource Bg.Toolbar}"
-                BorderBrush="{ThemeResource Border.Default}" BorderThickness="0,0,0,1" Padding="16,12">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <Border x:Name="Toolbar" Grid.Row="0" Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="0,0,0,1"
+                Padding="16,12">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto">
                 <Button x:Name="OpenButton" AutomationProperties.AutomationId="OpenButton" Grid.Column="0" Content="打开视频" Padding="20,8"
                         AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+O 打开视频" Click="OnOpenClick" />
-                <Button x:Name="LibraryButton" AutomationProperties.AutomationId="LibraryButton" Grid.Column="1" Content="媒体库" Padding="16,8" Margin="12,0,0,0"
-                        AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+L 切换媒体库 / 播放器" Click="OnShowLibraryClick" />
-                <Button x:Name="EditToggleButton" AutomationProperties.AutomationId="EditToggleButton" Grid.Column="2" Content="剪辑" Padding="16,8" Margin="12,0,0,0"
-                        AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+E 剪辑" Click="OnEditToggleClick" />
+                <Button x:Name="LibraryButton" AutomationProperties.AutomationId="LibraryButton" Grid.Column="1" Content="媒体库" Padding="16,8"
+                        Margin="12,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+L 切换媒体库 / 播放器" Click="OnShowLibraryClick" />
+                <Button x:Name="EditToggleButton" AutomationProperties.AutomationId="EditToggleButton" Grid.Column="2" Content="剪辑" Padding="16,8"
+                        Margin="12,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+E 剪辑" Click="OnEditToggleClick" />
                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="20,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="画质档位" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
                     <ComboBox x:Name="QualityBox" AutomationProperties.AutomationId="QualityBox" Width="190" SelectionChanged="OnQualitySelectionChanged" />
-                    <TextBlock x:Name="ProxyStatusTextBlock" Foreground="{ThemeResource Status.Warning}"
-                               VerticalAlignment="Center" Margin="8,0,0,0" MaxWidth="280" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ProxyStatusTextBlock" Foreground="{ThemeResource Status.Warning}" VerticalAlignment="Center" Margin="8,0,0,0"
+                               MaxWidth="280" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <Button x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Grid.Column="4" Content="设置" Padding="16,8"
                         HorizontalAlignment="Right" VerticalAlignment="Center" AllowFocusOnInteraction="False"
                         ToolTipService.ToolTip="应用设置（关键帧解析、缓存、快进、工具路径）" Click="OnSettingsClick" />
-                <TextBlock x:Name="NoticeTextBlock" Grid.Column="5" Foreground="{ThemeResource Status.Danger}"
-                           VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="430" TextAlignment="Right"
-                           Visibility="Collapsed" />
+                <TextBlock x:Name="NoticeTextBlock" Grid.Column="5" Foreground="{ThemeResource Status.Danger}" VerticalAlignment="Center" TextWrapping="Wrap"
+                           MaxWidth="430" TextAlignment="Right" Visibility="Collapsed" />
             </Grid>
         </Border>
-
         <!-- 内容：播放器 / 媒体库 -->
         <Grid Grid.Row="1">
-            <Grid x:Name="PlayerRoot">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+            <Grid x:Name="PlayerRoot" RowDefinitions="*,Auto,Auto">
                 <!-- 视频区 + 剪辑台侧栏（列布局，不叠加在视频上，避免 airspace 遮挡） -->
-                <Grid Grid.Row="0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
                     <Border Grid.Column="0" Background="{ThemeResource Bg.Video}" />
-
                     <!-- 剪辑台：片段卡片列表 + I/O 起止点操作 + InfoBar 反馈（含撤销删除） + 无损裁剪/合并导出 -->
-                    <Border x:Name="EditPanel" Grid.Column="1" Width="360" Visibility="Collapsed"
-                            Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}"
-                            BorderThickness="1,0,0,0">
+                    <Border x:Name="EditPanel" Grid.Column="1" Width="360" Visibility="Collapsed" Background="{ThemeResource Bg.Panel}"
+                            BorderBrush="{ThemeResource Border.Default}" BorderThickness="1,0,0,0">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="16,12" Spacing="8">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                                <Grid ColumnDefinitions="*,Auto">
                                     <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="剪辑台" Style="{StaticResource SubtitleTextBlockStyle}"
-                                                   Foreground="{ThemeResource Text.Primary}" />
+                                        <TextBlock Text="剪辑台" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                                         <TextBlock Text="无损裁剪 · 合并 · 关键帧吸附" Foreground="{ThemeResource Text.Tertiary}"
                                                    Style="{StaticResource CaptionTextBlockStyle}" />
                                     </StackPanel>
-                                    <Button x:Name="EditExitButton" AutomationProperties.AutomationId="EditExitButton" Grid.Column="1" Content="退出" Padding="12,4"
-                                            VerticalAlignment="Top" Click="OnEditExitClick" />
+                                    <Button x:Name="EditExitButton" AutomationProperties.AutomationId="EditExitButton" Grid.Column="1" Content="退出"
+                                            Padding="12,4" VerticalAlignment="Top" Click="OnEditExitClick" />
                                 </Grid>
                                 <StackPanel Spacing="2">
                                     <TextBlock x:Name="EditSourceTextBlock" Foreground="{ThemeResource Text.Secondary}"
@@ -89,21 +52,14 @@
                                     <TextBlock x:Name="EditKeyframeTextBlock" Foreground="{ThemeResource Text.Tertiary}"
                                                Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <Button x:Name="EditOpenVideoButton" AutomationProperties.AutomationId="EditOpenVideoButton"
-                                        Content="打开视频…" Padding="10,4" HorizontalAlignment="Stretch"
-                                        ToolTipService.ToolTip="在剪辑台内打开视频（也可把视频拖入窗口），加载后自动进入剪辑"
-                                        Click="OnEditOpenVideoClick" />
+                                <Button x:Name="EditOpenVideoButton" AutomationProperties.AutomationId="EditOpenVideoButton" Content="打开视频…"
+                                        Padding="10,4" HorizontalAlignment="Stretch"
+                                        ToolTipService.ToolTip="在剪辑台内打开视频（也可把视频拖入窗口），加载后自动进入剪辑" Click="OnEditOpenVideoClick" />
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
-
                                 <!-- 片段列表 -->
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                                <Grid ColumnSpacing="8" ColumnDefinitions="*,Auto">
                                     <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="片段" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                   Foreground="{ThemeResource Text.Primary}" />
+                                        <TextBlock Text="片段" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                                         <TextBlock x:Name="SegmentCountTextBlock" Foreground="{ThemeResource Text.Tertiary}"
                                                    Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
                                     </StackPanel>
@@ -115,9 +71,8 @@
                                 <Grid x:Name="SegmentListHost">
                                     <ListView x:Name="SegmentList" AutomationProperties.AutomationId="SegmentList" MaxHeight="180"
                                               Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1"
-                                              CornerRadius="8" Padding="4" SelectionMode="Single"
-                                              ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                              SelectionChanged="OnSegmentSelectionChanged">
+                                              CornerRadius="8" Padding="4" SelectionMode="Single" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="OnSegmentSelectionChanged">
                                         <ListView.ItemContainerStyle>
                                             <Style TargetType="ListViewItem">
                                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -129,25 +84,15 @@
                                         </ListView.ItemContainerStyle>
                                         <ListView.ItemTemplate>
                                             <DataTemplate x:DataType="ed:ClipSegment">
-                                                <Grid ColumnSpacing="8" Padding="2,2">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
+                                                <Grid ColumnSpacing="8" Padding="2,2" ColumnDefinitions="Auto,Auto,*,Auto,Auto">
                                                     <Border Grid.Column="0" Width="4" Height="26" CornerRadius="2" VerticalAlignment="Center"
-                                                            Tag="{x:Bind ColorSlot, Mode=OneTime}"
-                                                            Loaded="OnSegmentColorBarLoaded"
+                                                            Tag="{x:Bind ColorSlot, Mode=OneTime}" Loaded="OnSegmentColorBarLoaded"
                                                             DataContextChanged="OnSegmentColorBarDataContextChanged" />
-                                                    <Border Grid.Column="1" Width="26" Height="26" CornerRadius="13"
-                                                            Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}"
-                                                            BorderThickness="1" VerticalAlignment="Center"
+                                                    <Border Grid.Column="1" Width="26" Height="26" CornerRadius="13" Background="{ThemeResource Bg.Toolbar}"
+                                                            BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" VerticalAlignment="Center"
                                                             ToolTipService.ToolTip="排列位置（导出顺序，随拖拽/重排变化）">
                                                         <TextBlock Text="{x:Bind Index, Mode=OneTime}" FontFamily="Consolas"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{ThemeResource Text.Secondary}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}"
                                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                     <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
@@ -155,42 +100,35 @@
                                                             <TextBlock Text="{x:Bind GenerationText, Mode=OneTime}"
                                                                        Style="{StaticResource CaptionTextBlockStyle}"
                                                                        Foreground="{ThemeResource Text.Primary}" FontWeight="SemiBold" />
-                                                            <TextBlock Text="{x:Bind DurationText, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
+                                                            <TextBlock Text="{x:Bind DurationText, Mode=OneTime}"
+                                                                       Style="{StaticResource CaptionTextBlockStyle}"
                                                                        Foreground="{ThemeResource Text.Tertiary}" />
                                                         </StackPanel>
                                                         <TextBlock Text="{x:Bind TimeRangeText, Mode=OneTime}" FontFamily="Consolas"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{ThemeResource Text.List}" />
+                                                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.List}" />
                                                     </StackPanel>
                                                     <Border Grid.Column="3" Width="24" Height="32" Background="{ThemeResource Bg.Transparent}"
-                                                            VerticalAlignment="Center" Tag="{Binding}" IsTabStop="False"
-                                                            AutomationProperties.Name="拖拽排序"
-                                                            ToolTipService.ToolTip="按住拖动调整排列顺序"
-                                                            PointerPressed="OnSegmentDragHandlePressed"
-                                                            PointerMoved="OnSegmentDragHandleMoved"
-                                                            PointerReleased="OnSegmentDragHandleReleased"
-                                                            PointerCanceled="OnSegmentDragHandleCanceled"
-                                                            PointerCaptureLost="OnSegmentDragHandleCaptureLost">
+                                                            VerticalAlignment="Center" Tag="{Binding}" IsTabStop="False" AutomationProperties.Name="拖拽排序"
+                                                            ToolTipService.ToolTip="按住拖动调整排列顺序" PointerPressed="OnSegmentDragHandlePressed"
+                                                            PointerMoved="OnSegmentDragHandleMoved" PointerReleased="OnSegmentDragHandleReleased"
+                                                            PointerCanceled="OnSegmentDragHandleCanceled" PointerCaptureLost="OnSegmentDragHandleCaptureLost">
                                                         <TextBlock Text="&#xE700;" FontFamily="Segoe MDL2 Assets"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{ThemeResource Text.Tertiary}"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
                                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                     <Button Grid.Column="4" Tag="{Binding}" Click="OnSegmentDeleteClick" Padding="6" MinWidth="28"
-                                                            AutomationProperties.AutomationId="SegmentDeleteButton"
-                                                            Background="{ThemeResource Bg.Transparent}" BorderThickness="0" VerticalAlignment="Center"
-                                                            ToolTipService.ToolTip="删除片段（Delete）" AutomationProperties.Name="删除片段">
+                                                            AutomationProperties.AutomationId="SegmentDeleteButton" Background="{ThemeResource Bg.Transparent}"
+                                                            BorderThickness="0" VerticalAlignment="Center" ToolTipService.ToolTip="删除片段（Delete）"
+                                                            AutomationProperties.Name="删除片段">
                                                         <TextBlock Text="&#xE74D;" FontFamily="Segoe MDL2 Assets"
-                                                                   Style="{StaticResource CaptionTextBlockStyle}"
-                                                                   Foreground="{ThemeResource Text.Tertiary}" />
+                                                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                                                     </Button>
                                                 </Grid>
                                             </DataTemplate>
                                         </ListView.ItemTemplate>
                                     </ListView>
                                     <Border x:Name="SegmentDropIndicator" Height="2" Background="{ThemeResource AccentBrush}" CornerRadius="1"
-                                            HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="6,0" IsHitTestVisible="False"
-                                            Visibility="Collapsed">
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="6,0" IsHitTestVisible="False" Visibility="Collapsed">
                                         <Border.RenderTransform>
                                             <TranslateTransform />
                                         </Border.RenderTransform>
@@ -198,45 +136,28 @@
                                 </Grid>
                                 <TextBlock x:Name="EditModeTextBlock" Foreground="{ThemeResource Accent.Light}"
                                            Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
-
                                 <!-- 只读起止展示（选中片段或待定草稿） -->
-                                <Grid ColumnSpacing="6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                                <Grid ColumnSpacing="6" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto">
                                     <TextBlock Grid.Column="0" Text="起点" Foreground="{ThemeResource Text.Tertiary}"
                                                Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                     <TextBlock x:Name="EditStartTextBlock" Grid.Column="1" Text="—" FontFamily="Consolas"
-                                               Style="{StaticResource BodyTextBlockStyle}"
-                                               Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" />
+                                               Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Primary}"
+                                               VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2" Text="秒" Foreground="{ThemeResource Text.Tertiary}"
                                                Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="5" Text="终点" Foreground="{ThemeResource Text.Tertiary}"
                                                Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" Margin="8,0,0,0" />
                                     <TextBlock x:Name="EditEndTextBlock" Grid.Column="6" Text="—" FontFamily="Consolas"
-                                               Style="{StaticResource BodyTextBlockStyle}"
-                                               Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" />
+                                               Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Primary}"
+                                               VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="7" Text="秒" Foreground="{ThemeResource Text.Tertiary}"
                                                Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                 </Grid>
-
                                 <!-- 起止点操作（快捷键键帽 + 鼠标等价按钮） -->
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
+                                <Grid ColumnSpacing="8" ColumnDefinitions="*,*">
                                     <Button x:Name="SetStartButton" AutomationProperties.AutomationId="SetStartButton" Grid.Column="0" Padding="8,6"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="按钮始终调整选中片段的起点（吸附关键帧，可向左扩展）。快捷键 I：选中片段时只调整该片段，未选中时新建"
-                                            Click="OnEditSetStartClick">
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnEditSetStartClick"
+                                            ToolTipService.ToolTip="按钮始终调整选中片段的起点（吸附关键帧，可向左扩展）。快捷键 I：选中片段时只调整该片段，未选中时新建">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
                                                     CornerRadius="3" Padding="5,0" VerticalAlignment="Center">
@@ -247,9 +168,8 @@
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="SetEndButton" AutomationProperties.AutomationId="SetEndButton" Grid.Column="1" Padding="8,6"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="在播放头位置设置终点（吸附关键帧或片尾）。选中片段时只调整该片段；未选中且有待定起点时完成新片段"
-                                            Click="OnEditSetEndClick">
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnEditSetEndClick"
+                                            ToolTipService.ToolTip="在播放头位置设置终点（吸附关键帧或片尾）。选中片段时只调整该片段；未选中且有待定起点时完成新片段">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
                                                     CornerRadius="3" Padding="5,0" VerticalAlignment="Center">
@@ -262,14 +182,12 @@
                                 </Grid>
                                 <Button x:Name="NewSegmentButton" AutomationProperties.AutomationId="NewSegmentButton" Padding="8,6"
                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                        ToolTipService.ToolTip="取消选中并以播放头为起点开始新片段（等价于 Esc 后按 I）"
-                                        Click="OnEditNewSegmentClick">
+                                        ToolTipService.ToolTip="取消选中并以播放头为起点开始新片段（等价于 Esc 后按 I）" Click="OnEditNewSegmentClick">
                                     <TextBlock Text="新片段（从播放头）" VerticalAlignment="Center" />
                                 </Button>
                                 <Button x:Name="SplitSegmentButton" AutomationProperties.AutomationId="SplitSegmentButton" Padding="8,6"
-                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                        ToolTipService.ToolTip="把光标所在片段在播放头位置（吸附关键帧）一分为二：前半段保留原生成序号，后半段取新生成序号"
-                                        Click="OnEditSplitClick">
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnEditSplitClick"
+                                        ToolTipService.ToolTip="把光标所在片段在播放头位置（吸附关键帧）一分为二：前半段保留原生成序号，后半段取新生成序号">
                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
                                                 CornerRadius="3" Padding="5,0" VerticalAlignment="Center">
@@ -279,16 +197,10 @@
                                         <TextBlock Text="在光标处分割片段" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
-                                <Grid ColumnSpacing="6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Button x:Name="ClearSelectionButton" AutomationProperties.AutomationId="ClearSelectionButton" Grid.Column="0" Padding="6,4"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="取消选中并丢弃待定起点（Esc）；之后按 I / O 新建片段"
-                                            Click="OnEditClearSelectionClick">
+                                <Grid ColumnSpacing="6" ColumnDefinitions="*,*,Auto">
+                                    <Button x:Name="ClearSelectionButton" AutomationProperties.AutomationId="ClearSelectionButton" Grid.Column="0"
+                                            Padding="6,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnEditClearSelectionClick"
+                                            ToolTipService.ToolTip="取消选中并丢弃待定起点（Esc）；之后按 I / O 新建片段">
                                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
                                                     CornerRadius="3" Padding="4,0" VerticalAlignment="Center">
@@ -300,9 +212,8 @@
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="RemoveSegmentButton" AutomationProperties.AutomationId="RemoveSegmentButton" Grid.Column="1" Padding="6,4"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTipService.ToolTip="删除选中的片段（Delete），可撤销（Ctrl+Z）"
-                                            Click="OnEditRemoveSegmentClick">
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnEditRemoveSegmentClick"
+                                            ToolTipService.ToolTip="删除选中的片段（Delete），可撤销（Ctrl+Z）">
                                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                             <Border Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Input}" BorderThickness="1"
                                                     CornerRadius="3" Padding="4,0" VerticalAlignment="Center">
@@ -313,16 +224,12 @@
                                                        Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="ClearSegmentsButton" AutomationProperties.AutomationId="ClearSegmentsButton" Grid.Column="2" Content="清空" Padding="10,4"
-                                            ToolTipService.ToolTip="清空全部片段（多于 1 段会二次确认）" Click="OnEditClearSegmentsClick" />
+                                    <Button x:Name="ClearSegmentsButton" AutomationProperties.AutomationId="ClearSegmentsButton" Grid.Column="2"
+                                            Content="清空" Padding="10,4" ToolTipService.ToolTip="清空全部片段（多于 1 段会二次确认）"
+                                            Click="OnEditClearSegmentsClick" />
                                 </Grid>
-
                                 <!-- 多步撤销 / 重做（覆盖新增、调整、删除、分割、重排、清空） -->
-                                <Grid ColumnSpacing="6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
+                                <Grid ColumnSpacing="6" ColumnDefinitions="*,*">
                                     <Button x:Name="EditUndoButton" AutomationProperties.AutomationId="EditUndoButton" Grid.Column="0"
                                             Content="撤销 (Ctrl+Z)" Padding="6,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                             AutomationProperties.Name="撤销" Click="OnEditUndoClick" />
@@ -330,23 +237,18 @@
                                             Content="重做 (Ctrl+Y)" Padding="6,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                             AutomationProperties.Name="重做" Click="OnEditRedoClick" />
                                 </Grid>
-
                                 <!-- 就地反馈（InfoBar） -->
                                 <InfoBar x:Name="EditInfoBar" AutomationProperties.AutomationId="EditInfoBar" IsOpen="False" IsClosable="False"
                                          Severity="Informational" Message="" HorizontalAlignment="Stretch" />
-
                                 <!-- 快捷键提示 -->
                                 <TextBlock Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap"
                                            Text="I / O：选中片段时只调整该片段起止；Esc 取消选中后按 I 设起点、O 设终点新建片段（允许重叠）。Ctrl+Z 撤销，Ctrl+Y 重做；S 在光标处分割；Delete 删除选中。列表左侧数字为排列位置（导出顺序），卡片标题为生成序号；色条与时间轴按生成序号配色；拖拽右侧手柄排序，或按开始时间重排。时间轴：Ctrl+滚轮 缩放，Shift+滚轮 平移。" />
-
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
-
                                 <!-- 导出 -->
                                 <Button x:Name="ExportButton" AutomationProperties.AutomationId="ExportButton" Content="导出片段 / 合并…" Padding="12,8"
-                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                        ToolTipService.ToolTip="Ctrl+Shift+E 导出" Click="OnEditExportClick" />
-                                <ProgressBar x:Name="ExportProgressBar" Height="6" Minimum="0" Maximum="1"
-                                             Visibility="Collapsed" />
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Ctrl+Shift+E 导出"
+                                        Click="OnEditExportClick" />
+                                <ProgressBar x:Name="ExportProgressBar" Height="6" Minimum="0" Maximum="1" Visibility="Collapsed" />
                                 <TextBlock x:Name="ExportProgressTextBlock" Foreground="{ThemeResource Text.Secondary}"
                                            Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <Button x:Name="CancelExportButton" AutomationProperties.AutomationId="CancelExportButton" Content="取消导出" Padding="12,4"
@@ -354,122 +256,84 @@
                                 <TextBlock x:Name="ExportStatusTextBlock" Foreground="{ThemeResource Text.Tertiary}"
                                            Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <Border Height="1" Background="{ThemeResource Border.Default}" />
-                                <Button x:Name="EditSystemPlayerButton" AutomationProperties.AutomationId="EditSystemPlayerButton" Content="系统播放器打开原片" Padding="12,4"
-                                        Click="OnEditSystemPlayerClick" />
+                                <Button x:Name="EditSystemPlayerButton" AutomationProperties.AutomationId="EditSystemPlayerButton"
+                                        Content="系统播放器打开原片" Padding="12,4" Click="OnEditSystemPlayerClick" />
                             </StackPanel>
                         </ScrollViewer>
                     </Border>
                 </Grid>
-
                 <!-- 时间轴（Win2D 自绘）+ 缩放工具行（仅剪辑台显示） -->
                 <Border x:Name="TimelineHost" Grid.Row="1" Background="{ThemeResource Bg.Panel}" Padding="16,10,16,6">
-                    <Grid RowSpacing="2">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <controls:TimelineCanvas x:Name="Timeline" Grid.Row="0" Height="40"
-                                                 AutomationProperties.AutomationId="Timeline"
+                    <Grid RowSpacing="2" RowDefinitions="Auto,Auto">
+                        <controls:TimelineCanvas x:Name="Timeline" Grid.Row="0" Height="40" AutomationProperties.AutomationId="Timeline"
                                                  AutomationProperties.Name="播放时间轴（方向键每步 1 秒，Home/End 到片头/片尾；Ctrl+滚轮缩放，Shift+滚轮平移）" />
-                        <Grid x:Name="TimelineZoomBar" Grid.Row="1" Visibility="Collapsed" ColumnSpacing="6" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="TimelineZoomOutButton" AutomationProperties.AutomationId="TimelineZoomOutButton" Grid.Column="0"
-                                    Width="30" Height="26" Padding="0" ToolTipService.ToolTip="缩小时间轴" Click="OnTimelineZoomOutClick">
+                        <Grid x:Name="TimelineZoomBar" Grid.Row="1" Visibility="Collapsed" ColumnSpacing="6" VerticalAlignment="Center"
+                              ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
+                            <Button x:Name="TimelineZoomOutButton" AutomationProperties.AutomationId="TimelineZoomOutButton" Grid.Column="0" Width="30"
+                                    Height="26" Padding="0" ToolTipService.ToolTip="缩小时间轴" Click="OnTimelineZoomOutClick">
                                 <TextBlock Text="&#xE71F;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource Text.Primary}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Button>
                             <Slider x:Name="TimelineZoomSlider" AutomationProperties.AutomationId="TimelineZoomSlider" Grid.Column="1" Width="140"
-                                    Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center"
-                                    ToolTipService.ToolTip="时间轴缩放（Ctrl+滚轮）" ValueChanged="OnTimelineZoomSliderChanged" />
+                                    Minimum="0" Maximum="100" StepFrequency="1" VerticalAlignment="Center" ToolTipService.ToolTip="时间轴缩放（Ctrl+滚轮）"
+                                    ValueChanged="OnTimelineZoomSliderChanged" />
                             <TextBlock x:Name="TimelineZoomTextBlock" Grid.Column="2" Text="1.0×" Width="48" FontFamily="Consolas"
-                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                       Foreground="{ThemeResource Text.Secondary}" VerticalAlignment="Center" />
-                            <Button x:Name="TimelineZoomInButton" AutomationProperties.AutomationId="TimelineZoomInButton" Grid.Column="3"
-                                    Width="30" Height="26" Padding="0" ToolTipService.ToolTip="放大时间轴" Click="OnTimelineZoomInClick">
+                                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" VerticalAlignment="Center" />
+                            <Button x:Name="TimelineZoomInButton" AutomationProperties.AutomationId="TimelineZoomInButton" Grid.Column="3" Width="30"
+                                    Height="26" Padding="0" ToolTipService.ToolTip="放大时间轴" Click="OnTimelineZoomInClick">
                                 <TextBlock Text="&#xE8A3;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource Text.Primary}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Button>
-                            <Button x:Name="TimelineFitButton" AutomationProperties.AutomationId="TimelineFitButton" Grid.Column="4" Content="适应" Padding="10,2"
-                                    Height="26" ToolTipService.ToolTip="恢复整片适配（1×）" Click="OnTimelineFitClick" />
+                            <Button x:Name="TimelineFitButton" AutomationProperties.AutomationId="TimelineFitButton" Grid.Column="4" Content="适应"
+                                    Padding="10,2" Height="26" ToolTipService.ToolTip="恢复整片适配（1×）" Click="OnTimelineFitClick" />
                             <TextBlock Grid.Column="5" Text="Ctrl+滚轮 缩放 · Shift+滚轮 平移" Foreground="{ThemeResource Text.Tertiary}"
                                        Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                            <ToggleButton x:Name="ThumbToggle" AutomationProperties.AutomationId="ThumbToggle" Grid.Column="6" Content="缩略图"
-                                          Height="26" Padding="8,2" VerticalAlignment="Center"
-                                          ToolTipService.ToolTip="显示/隐藏时间轴缩略图条（立即写入 config.json；关闭后不抽帧、不占轨道空间）"
-                                          Click="OnThumbnailToggleClick" />
-                            <ToggleButton x:Name="WaveToggle" AutomationProperties.AutomationId="WaveToggle" Grid.Column="7" Content="声波"
-                                          Height="26" Padding="8,2" VerticalAlignment="Center"
-                                          ToolTipService.ToolTip="显示/隐藏时间轴声波图（立即写入 config.json；无音轨显示无音频）"
-                                          Click="OnWaveformToggleClick" />
+                            <ToggleButton x:Name="ThumbToggle" AutomationProperties.AutomationId="ThumbToggle" Grid.Column="6" Content="缩略图" Height="26"
+                                          Padding="8,2" VerticalAlignment="Center" Click="OnThumbnailToggleClick"
+                                          ToolTipService.ToolTip="显示/隐藏时间轴缩略图条（立即写入 config.json；关闭后不抽帧、不占轨道空间）" />
+                            <ToggleButton x:Name="WaveToggle" AutomationProperties.AutomationId="WaveToggle" Grid.Column="7" Content="声波" Height="26"
+                                          Padding="8,2" VerticalAlignment="Center" Click="OnWaveformToggleClick"
+                                          ToolTipService.ToolTip="显示/隐藏时间轴声波图（立即写入 config.json；无音轨显示无音频）" />
                             <ScrollBar x:Name="TimelineScrollBar" AutomationProperties.AutomationId="TimelineScrollBar" Grid.Column="9"
-                                       Orientation="Horizontal" Width="180" Height="12" Minimum="0" Maximum="1"
-                                       SmallChange="0.05" LargeChange="0.2" VerticalAlignment="Center"
-                                       ToolTipService.ToolTip="拖动平移可视窗口" ValueChanged="OnTimelineScrollBarChanged" />
+                                       Orientation="Horizontal" Width="180" Height="12" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.2"
+                                       VerticalAlignment="Center" ToolTipService.ToolTip="拖动平移可视窗口" ValueChanged="OnTimelineScrollBarChanged" />
                         </Grid>
                     </Grid>
                 </Border>
-
                 <!-- 播控 + 当前播放源徽标 + 监听音量（播放与剪辑共用） -->
                 <Border x:Name="PlaybackBar" Grid.Row="2" Background="{ThemeResource Bg.Panel}" Padding="16,4,16,12">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
                         <Button x:Name="PlayPauseButton" AutomationProperties.AutomationId="PlayPauseButton" Grid.Column="0" Width="86" Content="播放"
                                 HorizontalContentAlignment="Center" IsEnabled="False" Click="OnPlayPauseClick"
                                 ToolTipService.ToolTip="空格 播放/暂停 · ←/→ 快退/快进 5 秒" />
                         <TextBlock x:Name="TimeTextBlock" Grid.Column="1" Text="--:-- / --:--" FontFamily="Consolas"
                                    Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" Margin="16,0,0,0"
                                    Foreground="{ThemeResource Text.Primary}" />
-                        <TextBlock x:Name="PlaybackBadgeTextBlock" Grid.Column="3" VerticalAlignment="Center"
-                                   Foreground="{ThemeResource Text.Badge}" />
+                        <TextBlock x:Name="PlaybackBadgeTextBlock" Grid.Column="3" VerticalAlignment="Center" Foreground="{ThemeResource Text.Badge}" />
                         <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="16,0,0,0" VerticalAlignment="Center">
                             <ToggleButton x:Name="MuteButton" AutomationProperties.AutomationId="MuteButton" Width="34" Height="30" Padding="0"
                                           Click="OnMuteClick" ToolTipService.ToolTip="静音 (M)" AutomationProperties.Name="静音">
-                                <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="Segoe MDL2 Assets"
-                                           Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource Text.Primary}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource BodyTextBlockStyle}"
+                                           Foreground="{ThemeResource Text.Primary}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </ToggleButton>
                             <Slider x:Name="VolumeSlider" AutomationProperties.AutomationId="VolumeSlider" Width="110" Minimum="0" Maximum="100"
                                     StepFrequency="5" VerticalAlignment="Center" AutomationProperties.Name="音量"
                                     ToolTipService.ToolTip="监听音量（↑/↓ 步进 5%，M 静音）；仅影响播放与剪辑预览，不改变导出音轨"
                                     ValueChanged="OnVolumeSliderChanged" />
-                            <TextBlock x:Name="VolumeTextBlock" Text="100%" Width="40" FontFamily="Consolas"
-                                       Style="{StaticResource CaptionTextBlockStyle}"
+                            <TextBlock x:Name="VolumeTextBlock" Text="100%" Width="40" FontFamily="Consolas" Style="{StaticResource CaptionTextBlockStyle}"
                                        Foreground="{ThemeResource Text.Secondary}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>
                 </Border>
             </Grid>
-
             <Grid x:Name="LibraryRoot" Background="{ThemeResource Bg.Base}" Visibility="Collapsed">
                 <views:LibraryView x:Name="LibraryView" />
             </Grid>
         </Grid>
-
         <!-- 状态栏 -->
-        <Border x:Name="StatusBarHost" Grid.Row="2" Background="{ThemeResource Bg.Deep}" BorderBrush="{ThemeResource Border.Subtle}"
-                BorderThickness="0,1,0,0" Padding="16,8">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <Border x:Name="StatusBarHost" Grid.Row="2" Background="{ThemeResource Bg.Deep}" BorderBrush="{ThemeResource Border.Subtle}" BorderThickness="0,1,0,0"
+                Padding="16,8">
+            <Grid ColumnDefinitions="*,Auto">
                 <TextBlock x:Name="StatusTextBlock" Grid.Column="0" Foreground="{ThemeResource Text.Muted}" Style="{StaticResource CaptionTextBlockStyle}"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <TextBlock x:Name="MediaInfoTextBlock" Grid.Column="1" Foreground="{ThemeResource Text.Muted}" Style="{StaticResource CaptionTextBlockStyle}"

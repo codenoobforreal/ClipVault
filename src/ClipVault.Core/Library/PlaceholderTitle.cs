@@ -7,9 +7,7 @@ public static class PlaceholderTitle
 {
     public const string Prefix = "未知视频";
 
-    /// <summary>000→001 起编；编号 1000 自然变成「未知视频1000」。</summary>
-    public static string Format(long number)
-        => Prefix + number.ToString("D3", CultureInfo.InvariantCulture);
+    public static string Format(long number) => Prefix + number.ToString("D3", CultureInfo.InvariantCulture);
 }
 
 /// <summary>文件名乱码识别：只做保守启发式，识别失败仍可入库，用户可随后录入标题。</summary>
@@ -19,9 +17,7 @@ internal static class TitleQuality
     internal static bool LooksGarbled(string? fileName)
     {
         var name = Path.GetFileNameWithoutExtension(fileName ?? "");
-        if (name.Length == 0) return false;
-        if (name.Contains('\uFFFD')) return true;
-
+        if (name.Length == 0 || name.Contains('\uFFFD')) return name.Length > 0;
         int suspicious = 0;
         int cjk = 0;
         int latin = 0;

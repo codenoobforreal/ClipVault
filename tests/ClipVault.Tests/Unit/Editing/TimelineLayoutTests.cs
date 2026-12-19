@@ -10,34 +10,16 @@ public sealed class TimelineLayoutTests
     private const double DefaultWidth = 1000;
     private const double DefaultHeight = 100;
 
-    private static TimelineViewSnapshot FitView()
-        => new TimelineViewSnapshot(60, 0, 60, 60, false);
+    private static TimelineViewSnapshot FitView() => new(60, 0, 60, 60, false);
+    private static TimelineViewSnapshot ZoomedView() => new(60, 20, 25, 5, true);
+    private static TimelineStripSnapshot NoStrip() => new(false, false, 0, 0, 0, 0);
+    private static TimelineStripSnapshot FullStrip(double start = 0, double end = 60) => new(true, false, start, end, 0, 0);
+    private static TimelineStripSnapshot PartialStrip(double start = 0, double end = 60) => new(false, true, 0, 0, start, end);
 
-    private static TimelineViewSnapshot ZoomedView()
-        => new TimelineViewSnapshot(60, 20, 25, 5, true);
-
-    private static TimelineStripSnapshot NoStrip()
-        => new TimelineStripSnapshot(false, false, 0, 0, 0, 0);
-
-    private static TimelineStripSnapshot FullStrip(double start = 0, double end = 60)
-        => new TimelineStripSnapshot(true, false, start, end, 0, 0);
-
-    private static TimelineStripSnapshot PartialStrip(double start = 0, double end = 60)
-        => new TimelineStripSnapshot(false, true, 0, 0, start, end);
-
-    private static TimelineLayoutResult Compute(
-        TimelineViewSnapshot view,
-        TimelineStripSnapshot strip,
-        double width = DefaultWidth,
-        double height = DefaultHeight,
-        IReadOnlyList<SegmentRange>? segments = null,
-        IReadOnlyList<double>? keyframes = null,
-        bool showKeyframes = false,
-        double draftStart = double.NaN,
-        bool showThumbnails = true,
-        bool showWaveform = false)
-    {
-        return TimelineLayout.Compute(new TimelineLayoutInput
+    private static TimelineLayoutResult Compute(TimelineViewSnapshot view, TimelineStripSnapshot strip, double width = DefaultWidth,
+        double height = DefaultHeight, IReadOnlyList<SegmentRange>? segments = null, IReadOnlyList<double>? keyframes = null,
+        bool showKeyframes = false, double draftStart = double.NaN, bool showThumbnails = true, bool showWaveform = false)
+        => TimelineLayout.Compute(new TimelineLayoutInput
         {
             Width = width,
             Height = height,
@@ -50,6 +32,24 @@ public sealed class TimelineLayoutTests
             ShowThumbnails = showThumbnails,
             ShowWaveform = showWaveform,
         });
+
+    private static void Close(params (double Expected, double Actual)[] pairs)
+        => Array.ForEach(pairs, p => Assert.AreEqual(p.Expected, p.Actual, 1e-9));
+
+    private static void Close(double tolerance, params (double Expected, double Actual)[] pairs)
+        => Array.ForEach(pairs, p => Assert.AreEqual(p.Expected, p.Actual, tolerance));
+
+    private static void Eq(params (object? Expected, object? Actual)[] pairs)
+        => Array.ForEach(pairs, p => Assert.AreEqual(p.Expected, p.Actual));
+
+    private static void Null(params object?[] values)
+        => Array.ForEach(values, v => Assert.IsNull(v));
+
+    private static void AssertTicks(IReadOnlyList<float> ticks, params double[] expected)
+    {
+        Assert.AreEqual(expected.Length, ticks.Count);
+        for (int i = 0; i < expected.Length; i++)
+            Assert.AreEqual(expected[i], ticks[i], 1e-4);
     }
 
     [TestMethod]
@@ -57,562 +57,309 @@ public sealed class TimelineLayoutTests
     {
         SegmentRange[] segments = [new SegmentRange(0, 60, 0)];
         double[] keyframes = [0, 30];
-
-        TimelineLayoutResult narrow = Compute(
-            FitView(),
-            NoStrip(),
-            width: 24,
-            height: 100,
-            segments: segments,
-            keyframes: keyframes,
-            showKeyframes: true,
-            draftStart: 30);
+        var narrow = Compute(FitView(), NoStrip(), width: 24, height: 100, segments: segments, keyframes: keyframes, showKeyframes: true, draftStart: 30);
         Assert.IsTrue(narrow.IsEmpty);
-        Assert.AreEqual(-1, narrow.HitSegment(500, 52));
-        Assert.AreEqual(0, narrow.Segments.Count);
-        Assert.AreEqual(0, narrow.KeyframeTicks.Count);
-
-        TimelineLayoutResult flat = Compute(FitView(), NoStrip(), width: 1000, height: 0);
+        Eq((0, narrow.Segments.Count), (0, narrow.KeyframeTicks.Count), (-1, narrow.HitSegment(500, 52)));
+        var flat = Compute(FitView(), NoStrip(), width: 1000, height: 0);
         Assert.IsTrue(flat.IsEmpty);
-        Assert.AreEqual(-1, flat.HitSegment(500, 52));
-        Assert.AreEqual(0, flat.Segments.Count);
-
-        TimelineLayoutResult normal = Compute(FitView(), NoStrip());
-        Assert.IsFalse(normal.IsEmpty);
+        Eq((0, flat.Segments.Count), (-1, flat.HitSegment(500, 52)));
+        Assert.IsFalse(Compute(FitView(), NoStrip()).IsEmpty);
     }
 
     [TestMethod]
     public void NoStripLayoutFitsTrackAndConvertsUnzoomedCoordinates()
     {
-        TimelineLayoutResult result = Compute(FitView(), NoStrip());
-
-        Assert.IsFalse(result.IsEmpty);
-        Assert.IsTrue(result.HasDuration);
+        var result = Compute(FitView(), NoStrip());
+        Assert.IsTrue(result.HasDuration && !result.IsEmpty);
         Assert.IsFalse(result.ShowStrip);
-        Assert.AreEqual(12, result.PadX, 1e-9);
-        Assert.AreEqual(976, result.UsableWidth, 1e-9);
-        Assert.AreEqual(12, result.TrackX, 1e-9);
-        Assert.AreEqual(976, result.TrackWidth, 1e-9);
-        Assert.AreEqual(6, result.TrackHeight, 1e-9);
-        Assert.AreEqual(52, result.TrackY, 1e-9);
-        Assert.AreEqual(43, result.SegmentAreaY, 1e-9);
-        Assert.AreEqual(18, result.SegmentAreaHeight, 1e-9);
-        Assert.AreEqual(42, result.DraftAreaY, 1e-9);
-        Assert.AreEqual(20, result.DraftAreaHeight, 1e-9);
-
-        Assert.AreEqual(12, result.SecondsToX(0), 1e-9);
-        Assert.AreEqual(500, result.SecondsToX(30), 1e-9);
-        Assert.AreEqual(988, result.SecondsToX(60), 1e-9);
-        Assert.AreEqual(0, result.XToSeconds(12), 1e-9);
-        Assert.AreEqual(30, result.XToSeconds(500), 1e-9);
-        Assert.AreEqual(60, result.XToSeconds(988), 1e-9);
-        Assert.AreEqual(0, result.XToSeconds(-100), 1e-9);
-        Assert.AreEqual(60, result.XToSeconds(2000), 1e-9);
+        Close(
+            (12, result.PadX),
+            (976, result.UsableWidth),
+            (12, result.TrackX),
+            (976, result.TrackWidth),
+            (6, result.TrackHeight),
+            (52, result.TrackY),
+            (43, result.SegmentAreaY),
+            (18, result.SegmentAreaHeight),
+            (42, result.DraftAreaY),
+            (20, result.DraftAreaHeight),
+            (12, result.SecondsToX(0)),
+            (500, result.SecondsToX(30)),
+            (988, result.SecondsToX(60)),
+            (0, result.XToSeconds(12)),
+            (30, result.XToSeconds(500)),
+            (60, result.XToSeconds(988)),
+            (0, result.XToSeconds(-100)),
+            (60, result.XToSeconds(2000)));
     }
 
     [TestMethod]
     public void FullStripLayoutScalesHeightAndHidesBelowMinimum()
     {
-        TimelineLayoutResult full = Compute(FitView(), FullStrip(0, 60));
-        Assert.IsTrue(full.ShowStrip);
-        Assert.IsTrue(full.ShowFullStrip);
+        var full = Compute(FitView(), FullStrip(0, 60));
+        Assert.IsTrue(full.ShowStrip && full.ShowFullStrip && full.StripRangeMatches);
         Assert.IsFalse(full.ShowPartialStrip);
-        Assert.IsTrue(full.StripRangeMatches);
-        Assert.AreEqual(12, full.StripX, 1e-9);
-        Assert.AreEqual(2, full.StripY, 1e-9);
-        Assert.AreEqual(976, full.StripWidth, 1e-9);
-        Assert.AreEqual(44, full.StripHeight, 1e-9);
-        Assert.AreEqual(89, full.TrackY, 1e-9);
-        Assert.AreEqual(2, full.SegmentAreaY, 1e-9);
-        Assert.AreEqual(44, full.SegmentAreaHeight, 1e-9);
-        Assert.AreEqual(2, full.DraftAreaY, 1e-9);
-        Assert.AreEqual(44, full.DraftAreaHeight, 1e-9);
-
-        TimelineLayoutResult medium = Compute(FitView(), FullStrip(0, 60), height: 50);
+        Close(
+            (12, full.StripX),
+            (2, full.StripY),
+            (976, full.StripWidth),
+            (44, full.StripHeight),
+            (89, full.TrackY),
+            (2, full.SegmentAreaY),
+            (44, full.SegmentAreaHeight),
+            (2, full.DraftAreaY),
+            (44, full.DraftAreaHeight));
+        var medium = Compute(FitView(), FullStrip(0, 60), height: 50);
         Assert.IsTrue(medium.ShowStrip);
-        Assert.AreEqual(26, medium.StripHeight, 1e-9);
-
-        TimelineLayoutResult shortLayout = Compute(FitView(), FullStrip(0, 60), height: 43);
-        Assert.IsFalse(shortLayout.ShowStrip);
-        Assert.IsFalse(shortLayout.ShowFullStrip);
-        Assert.AreEqual(23.5, shortLayout.TrackY, 1e-9);
-        Assert.AreEqual(14.5, shortLayout.SegmentAreaY, 1e-9);
+        Close((26, medium.StripHeight));
+        var shortLayout = Compute(FitView(), FullStrip(0, 60), height: 43);
+        Assert.IsFalse(shortLayout.ShowStrip || shortLayout.ShowFullStrip);
+        Close((23.5, shortLayout.TrackY), (14.5, shortLayout.SegmentAreaY));
     }
 
     [TestMethod]
     public void PartialStripShowsOnlyWithoutFullStripAndFullStripWins()
     {
-        TimelineLayoutResult partial = Compute(FitView(), PartialStrip());
-        Assert.IsTrue(partial.ShowStrip);
-        Assert.IsTrue(partial.ShowPartialStrip);
+        var partial = Compute(FitView(), PartialStrip());
+        Assert.IsTrue(partial.ShowStrip && partial.ShowPartialStrip);
         Assert.IsFalse(partial.ShowFullStrip);
-
-        TimelineLayoutResult both = Compute(
-            FitView(),
-            new TimelineStripSnapshot(true, true, 0, 60, 0, 60));
-        Assert.IsTrue(both.ShowStrip);
+        var both = Compute(FitView(), new TimelineStripSnapshot(true, true, 0, 60, 0, 60));
+        Assert.IsTrue(both.ShowStrip && both.ShowFullStrip);
         Assert.IsFalse(both.ShowPartialStrip);
-        Assert.IsTrue(both.ShowFullStrip);
-
-        TimelineLayoutResult none = Compute(
-            FitView(),
-            new TimelineStripSnapshot(false, false, 0, 60, 0, 0));
-        Assert.IsFalse(none.ShowStrip);
-        Assert.IsFalse(none.ShowFullStrip);
-        Assert.IsFalse(none.ShowPartialStrip);
+        var none = Compute(FitView(), new TimelineStripSnapshot(false, false, 0, 60, 0, 0));
+        Assert.IsFalse(none.ShowStrip || none.ShowFullStrip || none.ShowPartialStrip);
     }
 
     [TestMethod]
     public void ZoomedStripRangeMismatchHidesStripAndMovesHitBand()
     {
-        SegmentRange[] segments = [new SegmentRange(20, 25, 0)];
-
-        TimelineLayoutResult mismatched = Compute(
-            ZoomedView(),
-            FullStrip(0, 60),
-            segments: segments);
-        Assert.IsFalse(mismatched.StripRangeMatches);
-        Assert.IsFalse(mismatched.ShowStrip);
-        Assert.AreEqual(52, mismatched.TrackY, 1e-9);
-        Assert.AreEqual(-1, mismatched.HitSegment(250, 10));
-        Assert.AreEqual(0, mismatched.HitSegment(250, 52));
-
-        TimelineLayoutResult matched = Compute(
-            ZoomedView(),
-            FullStrip(20, 25),
-            segments: segments);
-        Assert.IsTrue(matched.StripRangeMatches);
-        Assert.IsTrue(matched.ShowStrip);
-        Assert.AreEqual(89, matched.TrackY, 1e-9);
-        Assert.AreEqual(0, matched.HitSegment(250, 20));
-        Assert.AreEqual(-1, matched.HitSegment(250, 52));
+        SegmentRange[] segments = [new(20, 25, 0)];
+        var mismatched = Compute(ZoomedView(), FullStrip(0, 60), segments: segments);
+        Assert.IsFalse(mismatched.StripRangeMatches || mismatched.ShowStrip);
+        Close((52, mismatched.TrackY));
+        Eq((-1, mismatched.HitSegment(250, 10)), (0, mismatched.HitSegment(250, 52)));
+        var matched = Compute(ZoomedView(), FullStrip(20, 25), segments: segments);
+        Assert.IsTrue(matched.StripRangeMatches && matched.ShowStrip);
+        Close((89, matched.TrackY));
+        Eq((0, matched.HitSegment(250, 20)), (-1, matched.HitSegment(250, 52)));
     }
 
     [TestMethod]
     public void StripRangeToleranceBoundaryMatchesAtTolerance()
     {
-        TimelineLayoutResult within = Compute(ZoomedView(), FullStrip(20.08, 25));
-        Assert.IsTrue(within.StripRangeMatches);
-        Assert.IsTrue(within.ShowStrip);
-        Assert.AreEqual(89, within.TrackY, 1e-9);
-
-        TimelineLayoutResult beyond = Compute(ZoomedView(), FullStrip(20.09, 25));
-        Assert.IsFalse(beyond.StripRangeMatches);
-        Assert.IsFalse(beyond.ShowStrip);
-        Assert.AreEqual(52, beyond.TrackY, 1e-9);
+        var within = Compute(ZoomedView(), FullStrip(20.08, 25));
+        Assert.IsTrue(within.StripRangeMatches && within.ShowStrip);
+        Close((89, within.TrackY));
+        var beyond = Compute(ZoomedView(), FullStrip(20.09, 25));
+        Assert.IsFalse(beyond.StripRangeMatches || beyond.ShowStrip);
+        Close((52, beyond.TrackY));
     }
 
     [TestMethod]
     public void ZoomedLayoutMapsSecondsAndClampsCoordinates()
     {
-        TimelineLayoutResult result = Compute(ZoomedView(), NoStrip());
-
-        Assert.AreEqual(12, result.SecondsToX(20), 1e-9);
-        Assert.AreEqual(500, result.SecondsToX(22.5), 1e-9);
-        Assert.AreEqual(988, result.SecondsToX(25), 1e-9);
-        Assert.AreEqual(22.5, result.XToSeconds(500), 1e-9);
-        Assert.AreEqual(20, result.XToSeconds(-50), 1e-9);
-        Assert.AreEqual(25, result.XToSeconds(2000), 1e-9);
-        Assert.AreEqual(-1940, result.SecondsToX(10), 1e-9);
+        var result = Compute(ZoomedView(), NoStrip());
+        Close(
+            (12, result.SecondsToX(20)),
+            (500, result.SecondsToX(22.5)),
+            (988, result.SecondsToX(25)),
+            (22.5, result.XToSeconds(500)),
+            (20, result.XToSeconds(-50)),
+            (25, result.XToSeconds(2000)),
+            (-1940, result.SecondsToX(10)));
         Assert.IsTrue(result.SecondsToX(10) < 0);
     }
 
     [TestMethod]
     public void NonOverlappingSegmentsShareSingleLaneAndClipToBand()
     {
-        SegmentRange[] segments =
-        [
-            new SegmentRange(0, 10, 0),
-            new SegmentRange(20, 30, 1),
-            new SegmentRange(70, 80, 2),
-        ];
-        TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
-
+        SegmentRange[] segments = [new(0, 10, 0), new(20, 30, 1), new(70, 80, 2)];
+        var result = Compute(FitView(), NoStrip(), segments: segments);
         Assert.IsFalse(result.HasOverlap);
         Assert.AreEqual(3, result.Segments.Count);
-
-        TimelineSegmentBox first = result.Segments[0];
-        Assert.AreEqual(0, first.SegmentIndex);
-        Assert.AreEqual(0, first.Lane);
-        Assert.IsTrue(first.Visible);
-        Assert.AreEqual(43, first.BoxY, 1e-9);
-        Assert.AreEqual(18, first.BoxHeight, 1e-9);
-        Assert.AreEqual(12, first.BoxX, 1e-9);
-        Assert.AreEqual(976.0 * 10 / 60, first.BoxWidth, 1e-6);
-
-        TimelineSegmentBox second = result.Segments[1];
-        Assert.AreEqual(1, second.SegmentIndex);
-        Assert.AreEqual(0, second.Lane);
-        Assert.IsTrue(second.Visible);
-        Assert.AreEqual(43, second.BoxY, 1e-9);
-        Assert.AreEqual(18, second.BoxHeight, 1e-9);
-        Assert.AreEqual(12 + 976.0 * 20 / 60, second.BoxX, 1e-6);
-        Assert.AreEqual(976.0 * 10 / 60, second.BoxWidth, 1e-6);
-
-        TimelineSegmentBox offscreen = result.Segments[2];
-        Assert.AreEqual(2, offscreen.SegmentIndex);
-        Assert.AreEqual(0, offscreen.Lane);
-        Assert.IsFalse(offscreen.Visible);
-        Assert.AreEqual(988, offscreen.BoxX, 1e-6);
-        Assert.AreEqual(0, offscreen.BoxWidth, 1e-6);
+        var first = result.Segments[0];
+        Eq((0, first.SegmentIndex), (0, first.Lane), (true, first.Visible));
+        Close((43, first.BoxY), (18, first.BoxHeight), (12, first.BoxX));
+        Close(1e-6, (976.0 * 10 / 60, first.BoxWidth));
+        var second = result.Segments[1];
+        Eq((1, second.SegmentIndex), (0, second.Lane), (true, second.Visible));
+        Close((43, second.BoxY), (18, second.BoxHeight));
+        Close(1e-6, (12 + 976.0 * 20 / 60, second.BoxX), (976.0 * 10 / 60, second.BoxWidth));
+        var offscreen = result.Segments[2];
+        Eq((2, offscreen.SegmentIndex), (0, offscreen.Lane), (false, offscreen.Visible));
+        Close(1e-6, (988, offscreen.BoxX), (0, offscreen.BoxWidth));
     }
 
     [TestMethod]
     public void OverlappingSegmentsShareSingleLaneDirectlyAndKeepLabels()
     {
-        SegmentRange[] segments =
-        [
-            new SegmentRange(0, 30, 0, false, 1, 1),
-            new SegmentRange(10, 20, 1, false, 2, 2),
-            new SegmentRange(40, 50, 2, false, 3, 3),
-        ];
-        TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
-
+        SegmentRange[] segments = [new(0, 30, 0, false, 1, 1), new(10, 20, 1, false, 2, 2), new(40, 50, 2, false, 3, 3)];
+        var result = Compute(FitView(), NoStrip(), segments: segments);
         Assert.IsTrue(result.HasOverlap);
         Assert.AreEqual(3, result.Segments.Count);
-        Assert.AreEqual(0, result.Segments[0].Lane);
-        Assert.AreEqual(0, result.Segments[1].Lane);
-        Assert.AreEqual(0, result.Segments[2].Lane);
-        Assert.AreEqual(18, result.Segments[0].BoxHeight, 1e-9);
-        Assert.AreEqual(18, result.Segments[1].BoxHeight, 1e-9);
-        Assert.AreEqual(18, result.Segments[2].BoxHeight, 1e-9);
-        Assert.AreEqual(43, result.Segments[0].BoxY, 1e-9);
-        Assert.AreEqual(43, result.Segments[1].BoxY, 1e-9);
-        Assert.AreEqual(43, result.Segments[2].BoxY, 1e-9);
-        Assert.IsTrue(result.Segments[0].ShowLabel);
-        Assert.IsTrue(result.Segments[1].ShowLabel);
-        Assert.AreEqual(1, result.Segments[0].GenerationIndex);
-        Assert.AreEqual(2, result.Segments[1].GenerationIndex);
-        Assert.AreEqual(2, result.Segments[1].ColorSlot);
+        var segs = result.Segments;
+        Eq((0, segs[0].Lane), (0, segs[1].Lane), (0, segs[2].Lane));
+        Close((18, segs[0].BoxHeight), (18, segs[1].BoxHeight), (18, segs[2].BoxHeight), (43, segs[0].BoxY), (43, segs[1].BoxY), (43, segs[2].BoxY));
+        Assert.IsTrue(segs[0].ShowLabel && segs[1].ShowLabel);
+        Eq((1, segs[0].GenerationIndex), (2, segs[1].GenerationIndex), (2, segs[1].ColorSlot));
     }
 
     [TestMethod]
     public void HitTestWithoutOverlapUsesDrawBoxAndVerticalPadding()
     {
-        SegmentRange[] segments =
-        [
-            new SegmentRange(0, 10, 0),
-            new SegmentRange(20, 30, 1),
-        ];
-        TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
-
-        Assert.AreEqual(0, result.HitSegment(50, 41));
-        Assert.AreEqual(0, result.HitSegment(50, 63));
-        Assert.AreEqual(-1, result.HitSegment(50, 40.9));
-        Assert.AreEqual(-1, result.HitSegment(50, 63.1));
-        Assert.AreEqual(0, result.HitSegment(12, 52));
-        Assert.AreEqual(0, result.HitSegment(174.6, 52));
-        Assert.AreEqual(-1, result.HitSegment(175, 52));
-        Assert.AreEqual(-1, result.HitSegment(11, 52));
-        Assert.AreEqual(1, result.HitSegment(400, 52));
-        Assert.AreEqual(-1, result.HitSegment(600, 52));
+        SegmentRange[] segments = [new(0, 10, 0), new(20, 30, 1)];
+        var result = Compute(FitView(), NoStrip(), segments: segments);
+        Eq(
+            (0, result.HitSegment(50, 41)),
+            (0, result.HitSegment(50, 63)),
+            (-1, result.HitSegment(50, 40.9)),
+            (-1, result.HitSegment(50, 63.1)),
+            (0, result.HitSegment(12, 52)),
+            (0, result.HitSegment(174.6, 52)),
+            (-1, result.HitSegment(175, 52)),
+            (-1, result.HitSegment(11, 52)),
+            (1, result.HitSegment(400, 52)),
+            (-1, result.HitSegment(600, 52)));
     }
 
     [TestMethod]
     public void HitTestWithOverlapPrefersSelectedThenNewestGeneration()
     {
-        SegmentRange[] segments =
-        [
-            new SegmentRange(0, 30, 0, false, 1, 1),
-            new SegmentRange(10, 20, 1, false, 5, 2),
-            new SegmentRange(40, 50, 2, false, 2, 3),
-        ];
-        TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
-
+        SegmentRange[] segments = [new(0, 30, 0, false, 1, 1), new(10, 20, 1, false, 5, 2), new(40, 50, 2, false, 2, 3)];
+        var result = Compute(FitView(), NoStrip(), segments: segments);
         // 同一点同时落在 gen1 与 gen5 的 X 范围：命中生成序号更大的（最新创建）
-        Assert.AreEqual(1, result.HitSegment(250, 52));
-        Assert.AreEqual(1, result.HitSegment(250, 45));
-        Assert.AreEqual(-1, result.HitSegment(250, 40));
-        Assert.AreEqual(-1, result.HitSegment(250, 65));
-        Assert.AreEqual(-1, result.HitSegment(600, 45));
-        Assert.AreEqual(2, result.HitSegment(700, 45));
-
-        // 旧片段被选中时优先命中选中片段
-        SegmentRange[] withSelected =
-        [
-            new SegmentRange(0, 30, 0, true, 1, 1),
-            new SegmentRange(10, 40, 1, false, 5, 2),
-        ];
-        TimelineLayoutResult selectedResult = Compute(FitView(), NoStrip(), segments: withSelected);
-        Assert.AreEqual(0, selectedResult.HitSegment(250, 52));
-        Assert.AreEqual(0, selectedResult.HitSegment(50, 52));
-        // 选中片段未覆盖、但未选中片段覆盖的位置仍命中未选中片段
-        Assert.AreEqual(1, selectedResult.HitSegment(600, 52));
-        Assert.AreEqual(-1, selectedResult.HitSegment(700, 52));
+        Eq(
+            (1, result.HitSegment(250, 52)),
+            (1, result.HitSegment(250, 45)),
+            (-1, result.HitSegment(250, 40)),
+            (-1, result.HitSegment(250, 65)),
+            (-1, result.HitSegment(600, 45)),
+            (2, result.HitSegment(700, 45)));
+        // 旧片段被选中时优先命中选中片段；选中片段未覆盖、但未选中片段覆盖的位置仍命中未选中片段
+        SegmentRange[] withSelected = [new(0, 30, 0, true, 1, 1), new(10, 40, 1, false, 5, 2)];
+        var selectedResult = Compute(FitView(), NoStrip(), segments: withSelected);
+        Eq(
+            (0, selectedResult.HitSegment(250, 52)),
+            (0, selectedResult.HitSegment(50, 52)),
+            (1, selectedResult.HitSegment(600, 52)),
+            (-1, selectedResult.HitSegment(700, 52)));
     }
 
     [TestMethod]
     public void KeyframeTicksEmptyWhenHiddenOrMissing()
-    {
-        double[] keyframes = [0, 2, 4, 6, 8, 10];
-
-        TimelineLayoutResult hidden = Compute(
-            FitView(),
-            NoStrip(),
-            keyframes: keyframes,
-            showKeyframes: false);
-        Assert.AreEqual(0, hidden.KeyframeTicks.Count);
-
-        TimelineLayoutResult missing = Compute(FitView(), NoStrip(), showKeyframes: true);
-        Assert.AreEqual(0, missing.KeyframeTicks.Count);
-    }
+        => Eq(
+            (0, Compute(FitView(), NoStrip(), keyframes: [0, 2, 4, 6, 8, 10], showKeyframes: false).KeyframeTicks.Count),
+            (0, Compute(FitView(), NoStrip(), showKeyframes: true).KeyframeTicks.Count));
 
     [TestMethod]
     public void KeyframeTicksUnzoomedAreHalfPixelAndAscending()
     {
-        double[] keyframes = [0, 2, 4, 6, 8, 10];
-        TimelineLayoutResult result = Compute(
-            FitView(),
-            NoStrip(),
-            keyframes: keyframes,
-            showKeyframes: true);
+        var ticks = Compute(FitView(), NoStrip(), keyframes: [0, 2, 4, 6, 8, 10], showKeyframes: true).KeyframeTicks;
         double[] expected = [12.5, 45.5, 77.5, 110.5, 142.5, 175.5];
-
-        Assert.AreEqual(expected.Length, result.KeyframeTicks.Count);
-        for (int i = 0; i < result.KeyframeTicks.Count; i++)
+        Assert.AreEqual(expected.Length, ticks.Count);
+        for (int i = 0; i < ticks.Count; i++)
         {
-            float tick = result.KeyframeTicks[i];
-            Assert.IsTrue((double)tick >= 12);
-            Assert.IsTrue((double)tick <= 988);
-            Assert.AreEqual(0.5, (double)tick - Math.Floor((double)tick), 1e-4);
-            Assert.AreEqual(expected[i], (double)tick, 1e-4);
+            double tick = ticks[i];
+            Assert.IsTrue(tick >= 12 && tick <= 988);
+            Assert.AreEqual(0.5, tick - Math.Floor(tick), 1e-4);
+            Assert.AreEqual(expected[i], tick, 1e-4);
             if (i > 0)
-            {
-                Assert.IsTrue(result.KeyframeTicks[i] > result.KeyframeTicks[i - 1]);
-            }
+                Assert.IsTrue(ticks[i] > ticks[i - 1]);
         }
     }
 
     [TestMethod]
     public void KeyframeTicksZoomedMapToViewportCoordinates()
-    {
-        double[] keyframes = [19.98, 20, 22.5, 25, 25.02];
-        TimelineLayoutResult result = Compute(
-            ZoomedView(),
-            NoStrip(),
-            keyframes: keyframes,
-            showKeyframes: true);
-
-        Assert.AreEqual(3, result.KeyframeTicks.Count);
-        Assert.AreEqual(12.5, (double)result.KeyframeTicks[0], 1e-4);
-        Assert.AreEqual(500.5, (double)result.KeyframeTicks[1], 1e-4);
-        Assert.AreEqual(988.5, (double)result.KeyframeTicks[2], 1e-4);
-    }
+        => AssertTicks(Compute(ZoomedView(), NoStrip(), keyframes: [19.98, 20, 22.5, 25, 25.02], showKeyframes: true).KeyframeTicks, 12.5, 500.5, 988.5);
 
     [TestMethod]
     public void KeyframeTickTimeMarginIsLimitedByPixelMarginAtEdges()
     {
-        double[] justBefore = [19.995];
-        TimelineLayoutResult left = Compute(
-            ZoomedView(),
-            NoStrip(),
-            keyframes: justBefore,
-            showKeyframes: true);
-        Assert.AreEqual(1, left.KeyframeTicks.Count);
-        Assert.AreEqual(11.5, (double)left.KeyframeTicks[0], 1e-4);
-
-        double[] justAfter = [25.01];
-        TimelineLayoutResult right = Compute(
-            ZoomedView(),
-            NoStrip(),
-            keyframes: justAfter,
-            showKeyframes: true);
-        Assert.AreEqual(0, right.KeyframeTicks.Count);
+        AssertTicks(Compute(ZoomedView(), NoStrip(), keyframes: [19.995], showKeyframes: true).KeyframeTicks, 11.5);
+        AssertTicks(Compute(ZoomedView(), NoStrip(), keyframes: [25.01], showKeyframes: true).KeyframeTicks);
     }
 
     [TestMethod]
     public void KeyframeTicksAreThinnedAtThreePixelSpacing()
-    {
-        double[] keyframes = [0, 0.05, 0.1, 0.2];
-        TimelineLayoutResult result = Compute(
-            FitView(),
-            NoStrip(),
-            keyframes: keyframes,
-            showKeyframes: true);
-
-        Assert.AreEqual(2, result.KeyframeTicks.Count);
-        Assert.AreEqual(12.5, (double)result.KeyframeTicks[0], 1e-4);
-        Assert.AreEqual(15.5, (double)result.KeyframeTicks[1], 1e-4);
-    }
+        => AssertTicks(Compute(FitView(), NoStrip(), keyframes: [0, 0.05, 0.1, 0.2], showKeyframes: true).KeyframeTicks, 12.5, 15.5);
 
     [TestMethod]
     public void KeyframeTicksOutsideZeroToDurationAreIgnored()
-    {
-        double[] keyframes = [-1, -0.005, 0, 30, 60, 60.005, 61];
-        TimelineLayoutResult result = Compute(
-            FitView(),
-            NoStrip(),
-            keyframes: keyframes,
-            showKeyframes: true);
-
-        Assert.AreEqual(3, result.KeyframeTicks.Count);
-        Assert.AreEqual(12.5, (double)result.KeyframeTicks[0], 1e-4);
-        Assert.AreEqual(500.5, (double)result.KeyframeTicks[1], 1e-4);
-        Assert.AreEqual(988.5, (double)result.KeyframeTicks[2], 1e-4);
-    }
+        => AssertTicks(Compute(FitView(), NoStrip(), keyframes: [-1, -0.005, 0, 30, 60, 60.005, 61], showKeyframes: true).KeyframeTicks, 12.5, 500.5, 988.5);
 
     [TestMethod]
     public void DraftMarkerHiddenWhenNaNOrOutsideViewport()
-    {
-        TimelineLayoutResult nan = Compute(FitView(), NoStrip(), draftStart: double.NaN);
-        Assert.IsNull(nan.DraftMarkerX);
-
-        TimelineLayoutResult before = Compute(FitView(), NoStrip(), draftStart: -1);
-        Assert.IsNull(before.DraftMarkerX);
-
-        TimelineLayoutResult after = Compute(FitView(), NoStrip(), draftStart: 61);
-        Assert.IsNull(after.DraftMarkerX);
-    }
+        => Null(
+            Compute(FitView(), NoStrip(), draftStart: double.NaN).DraftMarkerX,
+            Compute(FitView(), NoStrip(), draftStart: -1).DraftMarkerX,
+            Compute(FitView(), NoStrip(), draftStart: 61).DraftMarkerX);
 
     [TestMethod]
     public void DraftMarkerMapsAndClampsInFitAndZoomedViewports()
     {
-        TimelineLayoutResult fit = Compute(FitView(), NoStrip(), draftStart: 30);
-        Assert.IsNotNull(fit.DraftMarkerX);
-        Assert.AreEqual(500, fit.DraftMarkerX.Value, 1e-9);
-
-        TimelineLayoutResult end = Compute(ZoomedView(), NoStrip(), draftStart: 25);
-        Assert.IsNotNull(end.DraftMarkerX);
-        Assert.AreEqual(988, end.DraftMarkerX.Value, 1e-9);
-
-        TimelineLayoutResult start = Compute(ZoomedView(), NoStrip(), draftStart: 20);
-        Assert.IsNotNull(start.DraftMarkerX);
-        Assert.AreEqual(12, start.DraftMarkerX.Value, 1e-9);
-
-        double edge = 20 - 1e-6;
-        TimelineLayoutResult atEdge = Compute(ZoomedView(), NoStrip(), draftStart: edge);
-        Assert.IsNotNull(atEdge.DraftMarkerX);
-        Assert.AreEqual(12, atEdge.DraftMarkerX.Value, 1e-9);
+        Close(
+            (500, Compute(FitView(), NoStrip(), draftStart: 30).DraftMarkerX!.Value),
+            (988, Compute(ZoomedView(), NoStrip(), draftStart: 25).DraftMarkerX!.Value),
+            (12, Compute(ZoomedView(), NoStrip(), draftStart: 20).DraftMarkerX!.Value),
+            (12, Compute(ZoomedView(), NoStrip(), draftStart: 20 - 1e-6).DraftMarkerX!.Value));
     }
 
     [TestMethod]
     public void SelectedSegmentShowsLabelAndClampedHandles()
     {
-        SegmentRange[] segments = [new SegmentRange(0, 60, 0, IsSelected: true)];
-        TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
-
-        TimelineSegmentBox box = result.Segments[0];
+        var box = Compute(FitView(), NoStrip(), segments: [new SegmentRange(0, 60, 0, IsSelected: true)]).Segments[0];
         Assert.IsTrue(box.ShowLabel);
-        Assert.AreEqual(17, box.LabelX, 1e-9);
-        Assert.AreEqual(45, box.LabelY, 1e-9);
-        Assert.IsNotNull(box.StartHandleX);
-        Assert.AreEqual(12, box.StartHandleX.Value, 1e-9);
-        Assert.IsNotNull(box.EndHandleX);
-        Assert.AreEqual(985, box.EndHandleX.Value, 1e-9);
+        Close((17, box.LabelX), (45, box.LabelY), (12, box.StartHandleX!.Value), (985, box.EndHandleX!.Value));
     }
 
     [TestMethod]
     public void UnselectedSegmentHasNoHandles()
     {
-        SegmentRange[] segments = [new SegmentRange(0, 60, 0)];
-        TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
-
-        TimelineSegmentBox box = result.Segments[0];
+        var box = Compute(FitView(), NoStrip(), segments: [new SegmentRange(0, 60, 0)]).Segments[0];
         Assert.IsTrue(box.ShowLabel);
-        Assert.IsNull(box.StartHandleX);
-        Assert.IsNull(box.EndHandleX);
+        Null(box.StartHandleX, box.EndHandleX);
     }
 
     [TestMethod]
     public void LabelIndexUsesSegmentRangeIndexWhileSegmentIndexIsListPosition()
     {
-        SegmentRange[] segments =
-        [
-            new SegmentRange(0, 10, 7),
-            new SegmentRange(20, 30, 9),
-        ];
-        TimelineLayoutResult result = Compute(FitView(), NoStrip(), segments: segments);
-
-        Assert.AreEqual(0, result.Segments[0].SegmentIndex);
-        Assert.AreEqual(7, result.Segments[0].LabelIndex);
-        Assert.AreEqual(1, result.Segments[1].SegmentIndex);
-        Assert.AreEqual(9, result.Segments[1].LabelIndex);
+        var result = Compute(FitView(), NoStrip(), segments: [new SegmentRange(0, 10, 7), new SegmentRange(20, 30, 9)]);
+        Eq((0, result.Segments[0].SegmentIndex), (7, result.Segments[0].LabelIndex), (1, result.Segments[1].SegmentIndex), (9, result.Segments[1].LabelIndex));
     }
 
     [TestMethod]
     public void WaveformBandStacksBelowStripAtHeight96AndFillsBandAlone()
     {
-        TimelineLayoutResult both = Compute(
-            FitView(),
-            FullStrip(0, 60),
-            height: 96,
-            showThumbnails: true,
-            showWaveform: true);
-        Assert.IsTrue(both.ShowStrip);
-        Assert.IsTrue(both.ShowWaveform);
-        Assert.AreEqual(44, both.StripHeight, 1e-9);
-        Assert.AreEqual(22, both.WaveformHeight, 1e-9);
-        Assert.AreEqual(48, both.WaveformY, 1e-9);
-        Assert.AreEqual(68, both.SegmentAreaHeight, 1e-9);
-        Assert.AreEqual(85, both.TrackY, 1e-9);
-        Assert.AreEqual(12, both.WaveformX, 1e-9);
-        Assert.AreEqual(976, both.WaveformWidth, 1e-9);
-
-        TimelineLayoutResult waveOnly = Compute(
-            FitView(),
-            NoStrip(),
-            height: 68,
-            showThumbnails: true,
-            showWaveform: true);
+        var both = Compute(FitView(), FullStrip(0, 60), height: 96, showThumbnails: true, showWaveform: true);
+        Assert.IsTrue(both.ShowStrip && both.ShowWaveform);
+        Close((44, both.StripHeight), (22, both.WaveformHeight), (48, both.WaveformY), (68, both.SegmentAreaHeight), (85, both.TrackY),
+            (12, both.WaveformX), (976, both.WaveformWidth));
+        var waveOnly = Compute(FitView(), NoStrip(), height: 68, showThumbnails: true, showWaveform: true);
         Assert.IsFalse(waveOnly.ShowStrip);
         Assert.IsTrue(waveOnly.ShowWaveform);
-        Assert.AreEqual(44, waveOnly.WaveformHeight, 1e-9);
-        Assert.AreEqual(2, waveOnly.WaveformY, 1e-9);
-        Assert.AreEqual(44, waveOnly.SegmentAreaHeight, 1e-9);
-        Assert.AreEqual(57, waveOnly.TrackY, 1e-9);
+        Close((44, waveOnly.WaveformHeight), (2, waveOnly.WaveformY), (44, waveOnly.SegmentAreaHeight), (57, waveOnly.TrackY));
     }
 
     [TestMethod]
     public void DisabledThumbnailsHideStripAndCollapseBandSpace()
     {
-        SegmentRange[] segments = [new SegmentRange(0, 60, 1, false, 1, 1)];
-        TimelineLayoutResult hidden = Compute(
-            FitView(),
-            FullStrip(0, 60),
-            height: 68,
-            segments: segments,
-            showThumbnails: false,
-            showWaveform: false);
-        Assert.IsFalse(hidden.ShowStrip);
-        Assert.IsFalse(hidden.ShowFullStrip);
-        Assert.IsFalse(hidden.ShowWaveform);
-        Assert.AreEqual(36, hidden.TrackY, 1e-9);
-        Assert.AreEqual(27, hidden.SegmentAreaY, 1e-9);
-        Assert.AreEqual(18, hidden.SegmentAreaHeight, 1e-9);
-        Assert.AreEqual(0, hidden.StripHeight, 1e-9);
-        Assert.AreEqual(0, hidden.WaveformHeight, 1e-9);
-
-        TimelineLayoutResult waveOnly = Compute(
-            FitView(),
-            FullStrip(0, 60),
-            height: 50,
-            showThumbnails: false,
-            showWaveform: true);
+        var hidden = Compute(FitView(), FullStrip(0, 60), height: 68, segments: [new SegmentRange(0, 60, 1, false, 1, 1)],
+            showThumbnails: false, showWaveform: false);
+        Assert.IsFalse(hidden.ShowStrip || hidden.ShowFullStrip || hidden.ShowWaveform);
+        Close((36, hidden.TrackY), (27, hidden.SegmentAreaY), (18, hidden.SegmentAreaHeight), (0, hidden.StripHeight), (0, hidden.WaveformHeight));
+        var waveOnly = Compute(FitView(), FullStrip(0, 60), height: 50, showThumbnails: false, showWaveform: true);
         Assert.IsFalse(waveOnly.ShowStrip);
         Assert.IsTrue(waveOnly.ShowWaveform);
-        Assert.AreEqual(26, waveOnly.WaveformHeight, 1e-9);
-        Assert.AreEqual(39, waveOnly.TrackY, 1e-9);
+        Close((26, waveOnly.WaveformHeight), (39, waveOnly.TrackY));
     }
 
     [TestMethod]
     public void ZeroDurationLayoutHasNoContentButIsNotEmpty()
     {
-        var view = new TimelineViewSnapshot(0, 0, 0, 0, false);
-        SegmentRange[] segments = [new SegmentRange(0, 60, 0)];
-        double[] keyframes = [0, 30];
-        TimelineLayoutResult result = Compute(
-            view,
-            FullStrip(0, 0),
-            segments: segments,
-            keyframes: keyframes,
-            showKeyframes: true,
-            draftStart: 30);
-
-        Assert.IsFalse(result.IsEmpty);
-        Assert.IsFalse(result.HasDuration);
-        Assert.AreEqual(0, result.Segments.Count);
-        Assert.AreEqual(0, result.KeyframeTicks.Count);
-        Assert.IsNull(result.DraftMarkerX);
-        Assert.AreEqual(-1, result.HitSegment(500, 52));
+        var result = Compute(new TimelineViewSnapshot(0, 0, 0, 0, false), FullStrip(0, 0), segments: [new SegmentRange(0, 60, 0)],
+            keyframes: [0, 30], showKeyframes: true, draftStart: 30);
+        Assert.IsFalse(result.IsEmpty || result.HasDuration);
+        Eq((0, result.Segments.Count), (0, result.KeyframeTicks.Count), (-1, result.HitSegment(500, 52)));
+        Null(result.DraftMarkerX);
     }
 }

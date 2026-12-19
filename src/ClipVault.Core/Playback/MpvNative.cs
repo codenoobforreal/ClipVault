@@ -9,42 +9,38 @@ internal static partial class MpvNative
     private static bool _resolverSet;
     private static string? _libPath;
 
-    // 事件
-    public const int MPV_EVENT_NONE = 0;
-    public const int MPV_EVENT_SHUTDOWN = 1;
-    public const int MPV_EVENT_LOG_MESSAGE = 2;
-    public const int MPV_EVENT_GET_PROPERTY_REPLY = 3;
-    public const int MPV_EVENT_SET_PROPERTY_REPLY = 4;
-    public const int MPV_EVENT_COMMAND_REPLY = 5;
-    public const int MPV_EVENT_START_FILE = 6;
-    public const int MPV_EVENT_END_FILE = 7;
-    public const int MPV_EVENT_FILE_LOADED = 8;
-    public const int MPV_EVENT_IDLE = 11;
-    public const int MPV_EVENT_TICK = 14;
-    public const int MPV_EVENT_CLIENT_MESSAGE = 16;
-    public const int MPV_EVENT_VIDEO_RECONFIG = 17;
-    public const int MPV_EVENT_AUDIO_RECONFIG = 18;
-    public const int MPV_EVENT_SEEK = 20;
-    public const int MPV_EVENT_PLAYBACK_RESTART = 21;
-    public const int MPV_EVENT_PROPERTY_CHANGE = 22;
-    public const int MPV_EVENT_QUEUE_OVERFLOW = 24;
-    public const int MPV_EVENT_HOOK = 25;
-
-    // 格式
-    public const int MPV_FORMAT_NONE = 0;
-    public const int MPV_FORMAT_STRING = 1;
-    public const int MPV_FORMAT_OSD_STRING = 2;
-    public const int MPV_FORMAT_FLAG = 3;
-    public const int MPV_FORMAT_INT64 = 4;
-    public const int MPV_FORMAT_DOUBLE = 5;
-    public const int MPV_FORMAT_NODE = 6;
-
-    // 结束原因
-    public const int MPV_END_FILE_REASON_EOF = 0;
-    public const int MPV_END_FILE_REASON_STOP = 2;
-    public const int MPV_END_FILE_REASON_QUIT = 3;
-    public const int MPV_END_FILE_REASON_ERROR = 4;
-    public const int MPV_END_FILE_REASON_REDIRECT = 5;
+    // 事件 / 格式 / 结束原因（与 client.h 枚举值一致）
+    public const int MPV_EVENT_NONE = 0,
+        MPV_EVENT_SHUTDOWN = 1,
+        MPV_EVENT_LOG_MESSAGE = 2,
+        MPV_EVENT_GET_PROPERTY_REPLY = 3,
+        MPV_EVENT_SET_PROPERTY_REPLY = 4,
+        MPV_EVENT_COMMAND_REPLY = 5;
+    public const int MPV_EVENT_START_FILE = 6,
+        MPV_EVENT_END_FILE = 7,
+        MPV_EVENT_FILE_LOADED = 8,
+        MPV_EVENT_IDLE = 11,
+        MPV_EVENT_TICK = 14,
+        MPV_EVENT_CLIENT_MESSAGE = 16;
+    public const int MPV_EVENT_VIDEO_RECONFIG = 17,
+        MPV_EVENT_AUDIO_RECONFIG = 18,
+        MPV_EVENT_SEEK = 20,
+        MPV_EVENT_PLAYBACK_RESTART = 21,
+        MPV_EVENT_PROPERTY_CHANGE = 22,
+        MPV_EVENT_QUEUE_OVERFLOW = 24,
+        MPV_EVENT_HOOK = 25;
+    public const int MPV_FORMAT_NONE = 0,
+        MPV_FORMAT_STRING = 1,
+        MPV_FORMAT_OSD_STRING = 2,
+        MPV_FORMAT_FLAG = 3,
+        MPV_FORMAT_INT64 = 4,
+        MPV_FORMAT_DOUBLE = 5,
+        MPV_FORMAT_NODE = 6;
+    public const int MPV_END_FILE_REASON_EOF = 0,
+        MPV_END_FILE_REASON_STOP = 2,
+        MPV_END_FILE_REASON_QUIT = 3,
+        MPV_END_FILE_REASON_ERROR = 4,
+        MPV_END_FILE_REASON_REDIRECT = 5;
 
     /// <summary>在首次调用 MpvNative 前注册，把 "libmpv-2.dll" 解析到实际路径。</summary>
     public static void RegisterResolver(string libmpvPath)
@@ -54,12 +50,9 @@ internal static partial class MpvNative
         _libPath = libmpvPath;
         NativeLibrary.SetDllImportResolver(typeof(MpvNative).Assembly, (name, assembly, searchPath) =>
         {
-            if (string.Equals(name, Lib, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(name, "mpv-2.dll", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!string.IsNullOrEmpty(_libPath) && File.Exists(_libPath))
-                    return NativeLibrary.Load(_libPath);
-            }
+            if (string.Equals(name, Lib, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "mpv-2.dll", StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrEmpty(_libPath) && File.Exists(_libPath)) return NativeLibrary.Load(_libPath);
             return IntPtr.Zero;
         });
     }

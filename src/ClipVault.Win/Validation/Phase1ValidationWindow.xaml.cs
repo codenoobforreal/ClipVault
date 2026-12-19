@@ -9,23 +9,14 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace ClipVault.Win;
 
-/// <summary>
-/// Phase 1 小验证独立窗口（与生产壳隔离）：探针工具栏 + 原生视频子 HWND 嵌入。
-/// 由 <c>ClipVault.exe --phase1-validate &lt;outdir&gt;</c> 启动，跑完自动落盘报告并退出。
-/// </summary>
+/// <summary>Phase 1 小验证独立窗口（与生产壳隔离）：探针工具栏 + 原生视频子 HWND 嵌入。</summary>
 public sealed partial class Phase1ValidationWindow : Window
 {
-    private readonly string? _validateOutDir;
-    private readonly string? _only;
+    private readonly string? _validateOutDir, _only;
     private readonly Flyout _probeFlyout;
-
-    private IntPtr _mainHwnd;
-    private IntPtr _mpvHwnd;
+    private IntPtr _mainHwnd, _mpvHwnd;
     private MpvPlayer? _player;
-    private bool _validationStarted;
-    private bool _dragOverWired;
-    private bool _dropHandlerWired;
-    private bool _dropConfigured;
+    private bool _validationStarted, _dragOverWired, _dropHandlerWired, _dropConfigured;
 
     internal string VideoPath { get; }
     internal bool ShortcutTriggered { get; private set; }
@@ -33,15 +24,14 @@ public sealed partial class Phase1ValidationWindow : Window
     internal IntPtr MainHwnd => _mainHwnd;
     internal IntPtr MpvHwnd => _mpvHwnd;
     internal MpvPlayer? Player => _player;
+    internal Flyout ProbeFlyout => _probeFlyout;
     internal bool DragOverWired => _dragOverWired;
     internal bool DropHandlerWired => _dropHandlerWired;
     internal bool DropConfigured => _dropConfigured;
-    internal Flyout ProbeFlyout => _probeFlyout;
 
     public Phase1ValidationWindow()
     {
         InitializeComponent();
-
         string? videoOverride = null;
         var args = Program.RawArgs;
         for (int i = 0; i < args.Length; i++)
@@ -66,39 +56,30 @@ public sealed partial class Phase1ValidationWindow : Window
             double scale = Win32.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
             if (scale <= 0) scale = 1.0;
             AppWindow.Resize(new Windows.Graphics.SizeInt32(
-                (int)Math.Round(1280 * scale), (int)Math.Round(800 * scale)));
+                (int)Math.Round(1280 * scale),
+                (int)Math.Round(800 * scale)));
         }
         catch
         {
-            // 无 AppWindow 时忽略（正常桌面会话不会走到）
+            /* 无 AppWindow 时忽略（正常桌面会话不会走到） */
         }
 
         _probeFlyout = CreateProbeFlyout();
         FlyoutBase.SetAttachedFlyout(FlyoutButton, _probeFlyout);
-
-        var shortcut = new KeyboardAccelerator
-        {
-            Key = Windows.System.VirtualKey.L,
-            Modifiers = Windows.System.VirtualKeyModifiers.Control,
-        };
+        var shortcut = new KeyboardAccelerator { Key = Windows.System.VirtualKey.L, Modifiers = Windows.System.VirtualKeyModifiers.Control };
         shortcut.Invoked += OnShortcutInvoked;
         Root.KeyboardAccelerators.Add(shortcut);
-
         Root.Loaded += OnRootLoaded;
         Root.SizeChanged += (_, _) => RepositionChild();
         Toolbar.SizeChanged += (_, _) => RepositionChild();
         AppWindow.Changed += (_, _) => RepositionChild();
         Closed += OnClosed;
-
-        _configured = Root.AllowDrop;
+        bool configured = Root.AllowDrop;
         Root.DragOver += OnDragOver;
         Root.Drop += OnDrop;
-        _dragOverWired = true;
-        _dropHandlerWired = true;
-        _dropConfigured = _configured && _dragOverWired && _dropHandlerWired;
+        _dragOverWired = _dropHandlerWired = true;
+        _dropConfigured = configured && _dragOverWired && _dropHandlerWired;
     }
-
-    private bool _configured;
 
     private static Flyout CreateProbeFlyout()
     {
@@ -116,30 +97,20 @@ public sealed partial class Phase1ValidationWindow : Window
                 Margin = new Thickness(12),
             },
         };
-        return new Flyout
-        {
-            Placement = FlyoutPlacementMode.Bottom,
-            // 默认 true 会把弹层约束在主窗口 XAML 根内渲染，会被 mpv 子 HWND 盖住；false 才走独立顶层弹层窗口。
-            ShouldConstrainToRootBounds = false,
-            Content = border,
-        };
+        // 默认 true 会把弹层约束在主窗口 XAML 根内渲染，会被 mpv 子 HWND 盖住；false 才走独立顶层弹层窗口。
+        return new Flyout { Placement = FlyoutPlacementMode.Bottom, ShouldConstrainToRootBounds = false, Content = border };
     }
 
     private void OnRootLoaded(object sender, RoutedEventArgs e)
     {
+        _ = sender;
+        _ = e;
         _ = HandleLoadedAsync();
     }
 
     private async Task HandleLoadedAsync()
     {
-        if (_validateOutDir is null)
-        {
-            return;
-        }
-        if (_validationStarted)
-        {
-            return;
-        }
+        if (_validateOutDir is null || _validationStarted) return;
         _validationStarted = true;
         await EnsureMainHwndAsync();
         Win32.MakeTopMost(_mainHwnd);
@@ -151,50 +122,26 @@ public sealed partial class Phase1ValidationWindow : Window
         for (int i = 0; i < 200; i++)
         {
             IntPtr handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            if (handle != IntPtr.Zero)
-            {
-                _mainHwnd = handle;
-                return handle;
-            }
-            // 固定等待：等待 WinUI 3 顶层窗口句柄创建
-            await Task.Delay(15);
+            if (handle != IntPtr.Zero) return _mainHwnd = handle;
+            await Task.Delay(15); // 固定等待：等待 WinUI 3 顶层窗口句柄创建
         }
         return IntPtr.Zero;
     }
 
     internal async Task<bool> EnsureMpvAsync()
     {
-        if (_player is not null)
-        {
-            return true;
-        }
-        if (_mainHwnd == IntPtr.Zero && await EnsureMainHwndAsync() == IntPtr.Zero)
-        {
-            return false;
-        }
+        if (_player is not null) return true;
+        if (_mainHwnd == IntPtr.Zero && await EnsureMainHwndAsync() == IntPtr.Zero) return false;
         for (int i = 0; i < 200 && Toolbar.ActualHeight <= 0; i++)
-        {
-            // 固定等待：等 XAML 布局给出工具栏实际高度
-            await Task.Delay(15);
-        }
-
+            await Task.Delay(15); // 固定等待：等 XAML 布局给出工具栏实际高度
         string libmpv = AppServices.Tools.LibmpvPath;
-        if (libmpv.Length == 0)
-        {
-            return false;
-        }
-
+        if (libmpv.Length == 0) return false;
         MpvNative.RegisterResolver(libmpv);
-        IntPtr child = Win32.CreateWindowExW(
-            0, "STATIC", "ClipVaultMpvChild",
+        IntPtr child = Win32.CreateWindowExW(0, "STATIC", "ClipVaultMpvChild",
             Win32.WsChild | Win32.WsVisible | Win32.WsClipChildren | Win32.WsClipSiblings,
             0, 0, 16, 16, _mainHwnd, IntPtr.Zero, Win32.GetModuleHandleW(null), IntPtr.Zero);
-        if (child == IntPtr.Zero)
-        {
-            return false;
-        }
+        if (child == IntPtr.Zero) return false;
         _mpvHwnd = child;
-
         var player = new MpvPlayer();
         player.Initialize(child);
         _player = player;
@@ -204,17 +151,10 @@ public sealed partial class Phase1ValidationWindow : Window
 
     internal void RepositionChild()
     {
-        if (_mainHwnd == IntPtr.Zero || _mpvHwnd == IntPtr.Zero)
-        {
-            return;
-        }
-        if (!Win32.GetClientRect(_mainHwnd, out var client) || client.Right <= 0 || client.Bottom <= 0)
-        {
-            return;
-        }
+        if (_mainHwnd == IntPtr.Zero || _mpvHwnd == IntPtr.Zero) return;
+        if (!Win32.GetClientRect(_mainHwnd, out var client) || client.Right <= 0 || client.Bottom <= 0) return;
         // 不用 TransformToVisual(null)（WinUI 3 会抛 0x8000FFFF）：客户区 + 工具栏实际高度 × DPI 算子窗口矩形
-        double scale = Win32.GetDpiForWindow(_mainHwnd) / 96.0;
-        int top = (int)Math.Round(Toolbar.ActualHeight * scale);
+        int top = (int)Math.Round(Toolbar.ActualHeight * (Win32.GetDpiForWindow(_mainHwnd) / 96.0));
         Win32.PositionChild(_mpvHwnd, 0, top, client.Right, client.Bottom - top);
     }
 
@@ -231,20 +171,15 @@ public sealed partial class Phase1ValidationWindow : Window
     private void OnDragOver(object sender, DragEventArgs e)
     {
         _ = sender;
-        if (e.DataView.Contains(StandardDataFormats.StorageItems))
-        {
-            e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "打开或入库视频";
-        }
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "打开或入库视频";
     }
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
         _ = sender;
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
-        {
-            return;
-        }
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
@@ -266,10 +201,7 @@ public sealed partial class Phase1ValidationWindow : Window
 
     internal Windows.Storage.Pickers.FileOpenPicker CreatePicker()
     {
-        if (_mainHwnd == IntPtr.Zero)
-        {
-            throw new InvalidOperationException("主窗口句柄尚未就绪");
-        }
+        if (_mainHwnd == IntPtr.Zero) throw new InvalidOperationException("主窗口句柄尚未就绪");
         var picker = new Windows.Storage.Pickers.FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, _mainHwnd);
         picker.FileTypeFilter.Add("*");
@@ -309,7 +241,7 @@ public sealed partial class Phase1ValidationWindow : Window
         }
         catch
         {
-            // 关闭阶段忽略释放异常
+            /* 关闭阶段忽略释放异常 */
         }
         _player = null;
         if (_mpvHwnd != IntPtr.Zero)

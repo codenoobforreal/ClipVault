@@ -9,27 +9,15 @@ public sealed class LibraryStoreParseTests
 {
     [TestMethod]
     public void SplitsOnAllSupportedSeparators()
-    {
-        var expected = new List<string> { "演员甲", "演员乙", "导演甲", "编剧", "甲", "乙" };
-        var parsed = LibraryStore.ParseNameList("演员甲，演员乙、导演甲;编剧；甲\n乙");
-        CollectionAssert.AreEqual(expected, parsed);
-    }
+        => Parses("演员甲，演员乙、导演甲;编剧；甲\n乙", "演员甲", "演员乙", "导演甲", "编剧", "甲", "乙");
 
     [TestMethod]
     public void TrimsAndDeduplicatesIgnoringCase()
-    {
-        var expected = new List<string> { "ActorA" };
-        var parsed = LibraryStore.ParseNameList("  ActorA , actora ");
-        CollectionAssert.AreEqual(expected, parsed);
-    }
+        => Parses("  ActorA , actora ", "ActorA");
 
     [TestMethod]
     public void ConsecutiveSeparatorsAndNewlinesAreIgnored()
-    {
-        var expected = new List<string> { "甲", "乙" };
-        var parsed = LibraryStore.ParseNameList("甲,,，、;\r\n\n乙 , 甲");
-        CollectionAssert.AreEqual(expected, parsed);
-    }
+        => Parses("甲,,，、;\r\n\n乙 , 甲", "甲", "乙");
 
     [TestMethod]
     public void BlankInputYieldsEmptyList()
@@ -38,4 +26,7 @@ public sealed class LibraryStoreParseTests
         Assert.AreEqual(0, LibraryStore.ParseNameList(null).Count);
         Assert.AreEqual(0, LibraryStore.ParseNameList(" , ， ").Count);
     }
+
+    private static void Parses(string input, params string[] expected)
+        => CollectionAssert.AreEqual(expected, LibraryStore.ParseNameList(input));
 }

@@ -3,10 +3,7 @@ using ClipVault.Playback;
 
 namespace ClipVault.Tests;
 
-/// <summary>
-/// 播放源状态机集成测试：画质/有效高度映射、缓存代理切换与位置暂停恢复、代理加载失败回退原片，
-/// 全程使用假播放器/假宿主与临时缓存文件，不启动 ffmpeg、libmpv 或窗口。
-/// </summary>
+/// <summary>播放源状态机集成测试：画质/有效高度映射、缓存代理切换与恢复、代理失败回退原片（假播放器/假宿主）。</summary>
 [TestClass]
 [TestCategory("Integration")]
 public sealed class PlaybackSourceMachineTests
@@ -17,10 +14,27 @@ public sealed class PlaybackSourceMachineTests
     private static readonly double[] ExpectedSeek = [5.25];
 
     private static PlaybackSourceMachine CreateMachine(FakeSourceHost host, FakeSourcePlayer player, string ffmpegPath = "")
-        => new(host, () => throw new InvalidOperationException("本用例不应生成代理"), ffmpegPath)
-        {
-            Player = player,
-        };
+        => new(host, () => throw new InvalidOperationException("本用例不应生成代理"), ffmpegPath) { Player = player };
+
+    private static (string Fingerprint, string ProxyPath) PlantProxy()
+    {
+        string fp = "pstest-" + Guid.NewGuid().ToString("N");
+        string path = ProxyService.ProxyPath(fp, 720);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, new byte[2048]);
+        return (fp, path);
+    }
+
+    private static (FakeSourceHost Host, FakeSourcePlayer Player, PlaybackSourceMachine Machine) OpenMachine(string fp)
+    {
+        var host = new FakeSourceHost();
+        var player = new FakeSourcePlayer();
+        var machine = CreateMachine(host, player);
+        machine.BeginOpen();
+        machine.SetOpenedMedia(OriginalPath, fp, 12.0, 2160);
+        machine.OnFileLoaded();
+        return (host, player, machine);
+    }
 
     [TestMethod]
     public void QualityMappingAndEffectiveHeightFollowSourceResolution()
@@ -30,17 +44,13 @@ public sealed class PlaybackSourceMachineTests
         Assert.AreEqual(1080, PlaybackSourceMachine.QualityToHeight("1080p"));
         Assert.AreEqual(720, PlaybackSourceMachine.QualityToHeight("720p"));
         Assert.AreEqual(480, PlaybackSourceMachine.QualityToHeight("480p"));
-
-        var host = new FakeSourceHost();
-        var machine = CreateMachine(host, new FakeSourcePlayer());
+        var machine = CreateMachine(new FakeSourceHost(), new FakeSourcePlayer());
         machine.SetOpenedMedia(OriginalPath, "fp", 10, 2160);
         Assert.AreEqual(1080, machine.EffectiveProxyHeight(1080));
         Assert.AreEqual(1080, machine.EffectiveProxyHeight(1081));
-
         machine.SetOpenedMedia(OriginalPath, "fp", 10, 801);
         Assert.AreEqual(800, machine.EffectiveProxyHeight(1080));
         Assert.AreEqual(720, machine.EffectiveProxyHeight(720));
-
         machine.SetOpenedMedia(OriginalPath, "fp", 10, 1);
         Assert.AreEqual(2, machine.EffectiveProxyHeight(1));
         Assert.AreEqual(2, machine.EffectiveProxyHeight(2));
@@ -52,16 +62,13 @@ public sealed class PlaybackSourceMachineTests
         var host = new FakeSourceHost();
         var player = new FakeSourcePlayer();
         var machine = CreateMachine(host, player);
-
         int seq = machine.BeginOpen();
         Assert.AreEqual(1, machine.Sequence);
         Assert.IsTrue(machine.IsCurrentOpen(seq));
         machine.SetOpenedMedia(OriginalPath, "fp-initial", 12.0, 2160);
         machine.LoadOriginal();
         CollectionAssert.AreEqual(OriginalOnly, player.Loaded);
-
         machine.OnFileLoaded();
-
         Assert.IsTrue(host.HasFile);
         Assert.IsFalse(player.IsPaused);
         Assert.AreEqual(1, machine.FileLoadedSeq);
@@ -75,30 +82,18 @@ public sealed class PlaybackSourceMachineTests
     [TestMethod]
     public void CachedProxySwitchRestoresPositionAndPausedState()
     {
-        string fingerprint = "pstest-" + Guid.NewGuid().ToString("N");
-        string proxyPath = ProxyService.ProxyPath(fingerprint, 720);
-        Directory.CreateDirectory(Path.GetDirectoryName(proxyPath)!);
-        File.WriteAllBytes(proxyPath, new byte[2048]);
+        var (fingerprint, proxyPath) = PlantProxy();
         try
         {
-            var host = new FakeSourceHost();
-            var player = new FakeSourcePlayer();
-            var machine = CreateMachine(host, player);
-            machine.BeginOpen();
-            machine.SetOpenedMedia(OriginalPath, fingerprint, 12.0, 2160);
-            machine.OnFileLoaded();
-
+            var (host, player, machine) = OpenMachine(fingerprint);
             host.SelectedQualityKey = "720p";
             player.Position = 5.25;
             player.IsPaused = true;
             machine.SelectQuality("720p");
-
             Assert.AreEqual("720p 代理已就绪", host.ProxyStatuses[^1]);
             Assert.AreEqual(proxyPath, player.Loaded[^1]);
             Assert.AreEqual("原片", machine.CurrentSourceLabel);
-
             machine.OnFileLoaded();
-
             Assert.IsTrue(machine.IsCurrentProxy);
             Assert.AreEqual("720p 代理", machine.CurrentSourceLabel);
             Assert.AreEqual(2, machine.FileLoadedSeq);
@@ -109,31 +104,21 @@ public sealed class PlaybackSourceMachineTests
         }
         finally
         {
-            if (File.Exists(proxyPath)) File.Delete(proxyPath);
+            TestPaths.CleanupCaches(fingerprint);
         }
     }
 
     [TestMethod]
     public void ProxyLoadFailureFallsBackToOriginal()
     {
-        string fingerprint = "pstest-" + Guid.NewGuid().ToString("N");
-        string proxyPath = ProxyService.ProxyPath(fingerprint, 720);
-        Directory.CreateDirectory(Path.GetDirectoryName(proxyPath)!);
-        File.WriteAllBytes(proxyPath, new byte[2048]);
+        var (fingerprint, proxyPath) = PlantProxy();
         try
         {
-            var host = new FakeSourceHost();
-            var player = new FakeSourcePlayer();
-            var machine = CreateMachine(host, player);
-            machine.BeginOpen();
-            machine.SetOpenedMedia(OriginalPath, fingerprint, 12.0, 2160);
-            machine.OnFileLoaded();
+            var (host, player, machine) = OpenMachine(fingerprint);
             host.SelectedQualityKey = "720p";
             machine.SelectQuality("720p");
             Assert.AreEqual(proxyPath, player.Loaded[^1]);
-
             bool handled = machine.OnFileLoadFailed("proxy load error");
-
             Assert.IsTrue(handled);
             Assert.AreEqual(PlaybackSourceMachine.SourceKey, host.SelectedQualityKey);
             CollectionAssert.AreEqual(SourceOnly, host.SilentQualitySelections);
@@ -142,9 +127,7 @@ public sealed class PlaybackSourceMachineTests
             Assert.IsFalse(machine.IsCurrentProxy);
             Assert.AreEqual("原片", machine.CurrentSourceLabel);
             Assert.AreEqual(OriginalPath, player.Loaded[^1]);
-
             machine.OnFileLoaded();
-
             Assert.AreEqual("原片", machine.CurrentSourceLabel);
             Assert.IsFalse(machine.IsCurrentProxy);
             Assert.AreEqual(0, player.Seeks.Count);
@@ -153,20 +136,14 @@ public sealed class PlaybackSourceMachineTests
         }
         finally
         {
-            if (File.Exists(proxyPath)) File.Delete(proxyPath);
+            TestPaths.CleanupCaches(fingerprint);
         }
     }
 
     [TestMethod]
     public void NonProxyLoadFailureIsNotHandled()
     {
-        var host = new FakeSourceHost();
-        var player = new FakeSourcePlayer();
-        var machine = CreateMachine(host, player);
-        machine.BeginOpen();
-        machine.SetOpenedMedia(OriginalPath, "fp-failure", 12.0, 2160);
-        machine.OnFileLoaded();
-
+        var (host, _, machine) = OpenMachine("fp-failure");
         Assert.IsFalse(machine.OnFileLoadFailed("original failed"));
         Assert.AreEqual(0, host.SilentQualitySelections.Count);
     }
@@ -182,9 +159,7 @@ public sealed class PlaybackSourceMachineTests
         machine.LoadOriginal();
         machine.OnFileLoaded();
         host.SelectedQualityKey = "720p";
-
         machine.SelectQuality("720p");
-
         Assert.AreEqual("未找到 ffmpeg，无法生成代理", host.ProxyStatuses[^1]);
         Assert.IsFalse(machine.HasActiveProxyJob);
         Assert.AreEqual(OriginalPath, player.Loaded[^1]);
@@ -193,15 +168,12 @@ public sealed class PlaybackSourceMachineTests
     [TestMethod]
     public void BeginOpenInvalidatesPreviousSequenceAndDurationBackfillOnlyOnce()
     {
-        var host = new FakeSourceHost();
-        var machine = CreateMachine(host, new FakeSourcePlayer());
-
+        var machine = CreateMachine(new FakeSourceHost(), new FakeSourcePlayer());
         int first = machine.BeginOpen();
         int second = machine.BeginOpen();
         Assert.AreEqual(2, second);
         Assert.IsFalse(machine.IsCurrentOpen(first));
         Assert.IsTrue(machine.IsCurrentOpen(second));
-
         machine.SetOpenedMedia(OriginalPath, "fp-duration", duration: 0, sourceVideoHeight: 1080);
         Assert.IsTrue(machine.UpdateDurationIfUnset(8.5));
         Assert.AreEqual(8.5, machine.Duration);

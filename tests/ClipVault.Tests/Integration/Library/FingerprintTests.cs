@@ -8,78 +8,41 @@ namespace ClipVault.Tests;
 public sealed class FingerprintTests
 {
     [TestMethod]
-    public void SameContentProducesSameFingerprint()
-    {
-        string dir = TestPaths.NewDirectory("fp");
-        try
-        {
-            string a = WriteFile(dir, "same-a.bin", 8192, 251);
-            string b = WriteFile(dir, "same-b.bin", 8192, 251);
-            Assert.AreEqual(Fingerprint.ComputeQuick(a), Fingerprint.ComputeQuick(b));
-        }
-        finally
-        {
-            TestPaths.TryDeleteDirectory(dir);
-        }
-    }
+    public void SameContentProducesSameFingerprint() => TestPaths.WithDir("fp", dir =>
+        Assert.AreEqual(
+            Fingerprint.ComputeQuick(WriteFile(dir, "same-a.bin", 8192, 251)),
+            Fingerprint.ComputeQuick(WriteFile(dir, "same-b.bin", 8192, 251))));
 
     [TestMethod]
-    public void DifferentContentChangesFingerprint()
-    {
-        string dir = TestPaths.NewDirectory("fp");
-        try
-        {
-            string a = WriteFile(dir, "diff-a.bin", 8192, 251);
-            string b = WriteFile(dir, "diff-b.bin", 8192, 241);
-            Assert.AreNotEqual(Fingerprint.ComputeQuick(a), Fingerprint.ComputeQuick(b));
-        }
-        finally
-        {
-            TestPaths.TryDeleteDirectory(dir);
-        }
-    }
+    public void DifferentContentChangesFingerprint() => TestPaths.WithDir("fp", dir =>
+        Assert.AreNotEqual(
+            Fingerprint.ComputeQuick(WriteFile(dir, "diff-a.bin", 8192, 251)),
+            Fingerprint.ComputeQuick(WriteFile(dir, "diff-b.bin", 8192, 241))));
 
     [TestMethod]
-    public void FingerprintStartsSizePrefix()
-    {
-        string dir = TestPaths.NewDirectory("fp");
-        try
-        {
-            string path = WriteFile(dir, "prefix.bin", 4096, 7);
-            string fingerprint = Fingerprint.ComputeQuick(path);
-            StringAssert.StartsWith(fingerprint, "1000-");
-        }
-        finally
-        {
-            TestPaths.TryDeleteDirectory(dir);
-        }
-    }
+    public void FingerprintStartsSizePrefix() => TestPaths.WithDir("fp", dir =>
+        StringAssert.StartsWith(Fingerprint.ComputeQuick(WriteFile(dir, "prefix.bin", 4096, 7)), "1000-"));
 
     [TestMethod]
     public void MiddleOfLargeFileIsOutsideTheSampledWindow()
     {
         // 只采样首尾各 1MB 是有意取舍：大文件中间变化不改变指纹，锁定该行为防止口径漂移
-        string dir = TestPaths.NewDirectory("fp");
-        try
+        TestPaths.WithDir("fp", dir =>
         {
-            string a = WriteLargeFile(dir, "large-a.bin", 3 * Fingerprint.ChunkSize, middleByte: 0x11);
-            string b = WriteLargeFile(dir, "large-b.bin", 3 * Fingerprint.ChunkSize, middleByte: 0x22);
+            string a = WriteLargeFile(dir, "large-a.bin", 3 * Fingerprint.ChunkSize, 0x11);
+            string b = WriteLargeFile(dir, "large-b.bin", 3 * Fingerprint.ChunkSize, 0x22);
             Assert.AreEqual(Fingerprint.ComputeQuick(a), Fingerprint.ComputeQuick(b));
-        }
-        finally
-        {
-            TestPaths.TryDeleteDirectory(dir);
-        }
+        });
     }
 
     private static string WriteFile(string dir, string name, int length, int seed)
     {
-        string path = Path.Combine(dir, name);
         var bytes = new byte[length];
         for (int i = 0; i < bytes.Length; i++)
         {
             bytes[i] = (byte)((i * seed) % 251);
         }
+        string path = Path.Combine(dir, name);
         File.WriteAllBytes(path, bytes);
         return path;
     }

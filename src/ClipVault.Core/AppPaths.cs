@@ -1,9 +1,6 @@
 namespace ClipVault;
 
-/// <summary>
-/// 绿色目录布局：所有可写数据都位于程序根目录（打包后即 exe 所在目录），不写注册表 / AppData。
-/// 环境变量 CLIPVAULT_ROOT 可把可写根目录重定向到任意目录（验证隔离 / 多实例），工具仍从捆绑目录解析。
-/// </summary>
+/// <summary>绿色目录布局：可写数据都在程序根目录（打包后即 exe 所在目录），不写注册表 / AppData；环境变量 CLIPVAULT_ROOT 可重定向可写根目录（验证隔离 / 多实例），工具仍从捆绑目录解析。</summary>
 public static class AppPaths
 {
     /// <summary>程序自带的捆绑根目录（含 runtime/）。开发运行时向上回溯到含 runtime/libmpv 的工作区根。</summary>
@@ -22,21 +19,16 @@ public static class AppPaths
     public static string LibraryDbPath => Path.Combine(DataDir, "library.db");
 
     private static string ResolveRoot()
-    {
-        var overridden = Environment.GetEnvironmentVariable("CLIPVAULT_ROOT");
-        if (!string.IsNullOrWhiteSpace(overridden))
-            return Path.GetFullPath(overridden.Trim().Trim('"'));
-        return BundleRoot;
-    }
+        => Environment.GetEnvironmentVariable("CLIPVAULT_ROOT") is { } overridden && !string.IsNullOrWhiteSpace(overridden)
+            ? Path.GetFullPath(overridden.Trim().Trim('"'))
+            : BundleRoot;
 
     private static string ResolveBundleRoot()
     {
         var baseDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var dir = new DirectoryInfo(baseDir);
-        for (var d = dir; d != null; d = d.Parent)
+        for (var d = new DirectoryInfo(baseDir); d != null; d = d.Parent)
         {
-            if (Directory.Exists(Path.Combine(d.FullName, "runtime", "libmpv")))
-                return d.FullName;
+            if (Directory.Exists(Path.Combine(d.FullName, "runtime", "libmpv"))) return d.FullName;
         }
         return baseDir;
     }

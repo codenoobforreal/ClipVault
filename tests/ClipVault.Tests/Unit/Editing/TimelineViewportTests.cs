@@ -11,19 +11,19 @@ public sealed class TimelineViewportTests
     public void DefaultsToFitWholeVideo()
     {
         var vp = new TimelineViewport { Duration = 60 };
-        Assert.AreEqual(1.0, vp.Zoom, 1e-9);
-        Assert.AreEqual(30.0, vp.MaxZoom, 1e-9);
         Assert.IsFalse(vp.IsZoomed);
-        Assert.AreEqual(60.0, vp.Span, 1e-9);
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(60.0, vp.ViewEnd, 1e-9);
-        Assert.AreEqual(0.5, vp.TimeToFraction(30), 1e-9);
-        Assert.AreEqual(0.25, vp.TimeToFraction(15), 1e-9);
-        Assert.AreEqual(15.0, vp.FractionToTime(0.25), 1e-9);
-        Assert.AreEqual(60.0, vp.FractionToTime(5), 1e-9);
-        Assert.AreEqual(0.0, vp.FractionToTime(-5), 1e-9);
-        // 视口外时间返回范围外比例（绘制时用于裁剪）
-        Assert.AreEqual(1.5, vp.TimeToFraction(90), 1e-9);
+        Close(
+            (1.0, vp.Zoom),
+            (30.0, vp.MaxZoom),
+            (60.0, vp.Span),
+            (0.0, vp.ViewStart),
+            (60.0, vp.ViewEnd),
+            (0.5, vp.TimeToFraction(30)),
+            (0.25, vp.TimeToFraction(15)),
+            (15.0, vp.FractionToTime(0.25)),
+            (60.0, vp.FractionToTime(5)),
+            (0.0, vp.FractionToTime(-5)));
+        Close((1.5, vp.TimeToFraction(90))); // 视口外时间返回范围外比例（绘制时用于裁剪）
     }
 
     [TestMethod]
@@ -31,24 +31,14 @@ public sealed class TimelineViewportTests
     {
         var vp = new TimelineViewport { Duration = 60 };
         vp.SetZoom(4, 30);
-        Assert.AreEqual(4, vp.Zoom, 1e-9);
         Assert.IsTrue(vp.IsZoomed);
-        Assert.AreEqual(15, vp.Span, 1e-9);
-        Assert.AreEqual(22.5, vp.ViewStart, 1e-9);
-        Assert.AreEqual(37.5, vp.ViewEnd, 1e-9);
-        Assert.AreEqual(0.5, vp.TimeToFraction(30), 1e-9);
-
+        Close((4, vp.Zoom), (15, vp.Span), (22.5, vp.ViewStart), (37.5, vp.ViewEnd), (0.5, vp.TimeToFraction(30)));
         // 以视口内 0.25 处时间为锚再放大一倍：锚点仍在 0.25 处
-        double anchor = 22.5 + 0.25 * 15; // 26.25
+        double anchor = 22.5 + 0.25 * 15;
         vp.ZoomBy(2, anchor);
-        Assert.AreEqual(8, vp.Zoom, 1e-9);
-        Assert.AreEqual(7.5, vp.Span, 1e-9);
-        Assert.AreEqual(0.25, vp.TimeToFraction(anchor), 1e-9);
-
+        Close((8, vp.Zoom), (7.5, vp.Span), (0.25, vp.TimeToFraction(anchor)));
         vp.SetZoom(1, 10);
-        Assert.AreEqual(1, vp.Zoom, 1e-9);
-        Assert.AreEqual(0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(60, vp.ViewEnd, 1e-9);
+        Close((1, vp.Zoom), (0, vp.ViewStart), (60, vp.ViewEnd));
     }
 
     [TestMethod]
@@ -56,28 +46,16 @@ public sealed class TimelineViewportTests
     {
         var vp = new TimelineViewport { Duration = 60 };
         vp.ZoomBy(1000, 59); // 锚点在旧视口 59/60 处 → 30× 后起点 = 59 - (59/60)*2
-        Assert.AreEqual(vp.MaxZoom, vp.Zoom, 1e-9);
-        Assert.AreEqual(2.0, vp.Span, 1e-9);
-        Assert.AreEqual(59.0 - 59.0 / 60.0 * 2.0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(vp.ViewStart + 2.0, vp.ViewEnd, 1e-9);
-
-        // 以片尾为锚点放到最大：视口贴齐片尾
+        Close((vp.MaxZoom, vp.Zoom), (2.0, vp.Span), (59.0 - 59.0 / 60.0 * 2.0, vp.ViewStart), (vp.ViewStart + 2.0, vp.ViewEnd));
         vp.SetZoom(vp.MaxZoom, 60.0);
-        Assert.AreEqual(58.0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(60.0, vp.ViewEnd, 1e-9);
-
+        Close((58.0, vp.ViewStart), (60.0, vp.ViewEnd)); // 以片尾为锚点放到最大：视口贴齐片尾
         vp.ZoomBy(0.0001, 10);
-        Assert.AreEqual(1.0, vp.Zoom, 1e-9);
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(60.0, vp.ViewEnd, 1e-9);
-
+        Close((1.0, vp.Zoom), (0.0, vp.ViewStart), (60.0, vp.ViewEnd));
         vp.SetZoom(double.NaN, double.NaN);
-        Assert.AreEqual(1.0, vp.Zoom, 1e-9);
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
-
+        Close((1.0, vp.Zoom), (0.0, vp.ViewStart));
         vp.ZoomBy(double.NaN, 5);
         vp.ZoomBy(-2, 5);
-        Assert.AreEqual(1.0, vp.Zoom, 1e-9);
+        Close((1.0, vp.Zoom));
     }
 
     [TestMethod]
@@ -86,46 +64,35 @@ public sealed class TimelineViewportTests
         var vp = new TimelineViewport { Duration = 60 };
         vp.SetZoom(4, 30); // span 15, start 22.5
         vp.PanBy(-1000);
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
+        Close((0.0, vp.ViewStart));
         vp.PanBy(1000);
-        Assert.AreEqual(45.0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(60.0, vp.ViewEnd, 1e-9);
-
+        Close((45.0, vp.ViewStart), (60.0, vp.ViewEnd));
         vp.PanToFraction(0.1);
-        Assert.AreEqual(6.0, vp.ViewStart, 1e-9);
-        vp.PanToFraction(0.9); // 54 → 夹取到最大起点 45
-        Assert.AreEqual(45.0, vp.ViewStart, 1e-9);
+        Close((6.0, vp.ViewStart));
+        vp.PanToFraction(0.9);
+        Close((45.0, vp.ViewStart)); // 54 → 夹取到最大起点 45
         vp.PanToFraction(double.NaN);
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
+        Close((0.0, vp.ViewStart));
         vp.PanTo(double.NaN);
         Assert.IsFalse(double.IsNaN(vp.ViewStart));
-
         vp.Reset();
-        Assert.AreEqual(1.0, vp.Zoom, 1e-9);
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
-        vp.PanToFraction(0.5); // 1× 时无空间可平移
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
+        Close((1.0, vp.Zoom), (0.0, vp.ViewStart));
+        vp.PanToFraction(0.5);
+        Close((0.0, vp.ViewStart)); // 1× 时无空间可平移
     }
 
     [TestMethod]
     public void ShortOrZeroDurationStaysAtFitWithSingleZoom()
     {
         var shortVp = new TimelineViewport { Duration = 1.5 };
-        Assert.AreEqual(1.0, shortVp.MaxZoom, 1e-9);
+        Close((1.0, shortVp.MaxZoom));
         shortVp.SetZoom(50, 0.75);
-        Assert.AreEqual(1.0, shortVp.Zoom, 1e-9);
-        Assert.AreEqual(0.0, shortVp.ViewStart, 1e-9);
-        Assert.AreEqual(1.5, shortVp.ViewEnd, 1e-9);
-
+        Close((1.0, shortVp.Zoom), (0.0, shortVp.ViewStart), (1.5, shortVp.ViewEnd));
         var zero = new TimelineViewport();
         zero.SetZoom(10, 5);
         zero.PanToFraction(0.5);
-        Assert.AreEqual(1.0, zero.Zoom, 1e-9);
-        Assert.IsFalse(double.IsNaN(zero.ViewStart));
-        Assert.IsFalse(double.IsNaN(zero.ViewEnd));
-        Assert.AreEqual(0.0, zero.Span, 1e-9);
-        Assert.AreEqual(0.0, zero.TimeToFraction(3), 1e-9);
-        Assert.AreEqual(0.0, zero.FractionToTime(0.5), 1e-9);
+        Assert.IsFalse(double.IsNaN(zero.ViewStart) || double.IsNaN(zero.ViewEnd));
+        Close((1.0, zero.Zoom), (0.0, zero.Span), (0.0, zero.TimeToFraction(3)), (0.0, zero.FractionToTime(0.5)));
     }
 
     [TestMethod]
@@ -134,17 +101,13 @@ public sealed class TimelineViewportTests
         var vp = new TimelineViewport { Duration = 60 };
         vp.SetZoom(4, 30);
         vp.PanBy(1000);
-        Assert.AreEqual(45.0, vp.ViewStart, 1e-9);
-
+        Close((45.0, vp.ViewStart));
         vp.Duration = 20; // MaxZoom 10, 仍 4× → span 5，最大起点 15
-        Assert.AreEqual(4, vp.Zoom, 1e-9);
-        Assert.AreEqual(5.0, vp.Span, 1e-9);
-        Assert.AreEqual(15.0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(20.0, vp.ViewEnd, 1e-9);
-
+        Close((4, vp.Zoom), (5.0, vp.Span), (15.0, vp.ViewStart), (20.0, vp.ViewEnd));
         vp.Duration = 0;
-        Assert.AreEqual(1.0, vp.Zoom, 1e-9);
-        Assert.AreEqual(0.0, vp.ViewStart, 1e-9);
-        Assert.AreEqual(0.0, vp.ViewEnd, 1e-9);
+        Close((1.0, vp.Zoom), (0.0, vp.ViewStart), (0.0, vp.ViewEnd));
     }
+
+    private static void Close(params (double Expected, double Actual)[] pairs)
+        => Array.ForEach(pairs, p => Assert.AreEqual(p.Expected, p.Actual, 1e-9));
 }

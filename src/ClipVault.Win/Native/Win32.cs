@@ -2,81 +2,55 @@ using System.Runtime.InteropServices;
 
 namespace ClipVault.Win.Native;
 
-/// <summary>WinUI 3 壳的 Win32 P/Invoke：子 HWND 嵌入、弹层窗口探测、显示器 DPI 与输入注入。</summary>
 internal static class Win32
 {
-    public const uint WsChild = 0x40000000;
-    public const uint WsVisible = 0x10000000;
-    public const uint WsClipChildren = 0x02000000;
-    public const uint WsClipSiblings = 0x04000000;
-
-    public const uint GaRoot = 2;
-
-    private const uint SwpShowWindow = 0x0040;
-    private const uint SwpNoActivate = 0x0010;
-
-    public const uint InputKeyboard = 1;
-    private const uint KeyEventFKeyUp = 0x0002;
-    private const uint KeyEventFUnicode = 0x0004;
-
-    public const byte VkControl = 0x11;
-    public const byte VkEscape = 0x1B;
-    public const byte VkL = 0x4C;
+    public const uint WsChild = 0x40000000, WsVisible = 0x10000000, WsClipChildren = 0x02000000, WsClipSiblings = 0x04000000;
+    public const uint GaRoot = 2, InputKeyboard = 1;
+    private const uint SwpShowWindow = 0x0040, SwpNoActivate = 0x0010, SwpNoSize = 0x0001, SwpNoMove = 0x0002;
+    private const uint KeyEventFKeyUp = 0x0002, KeyEventFUnicode = 0x0004;
+    public const byte VkControl = 0x11, VkEscape = 0x1B, VkL = 0x4C;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect
     {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
+        public int Left, Top, Right, Bottom;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Point
     {
-        public int X;
-        public int Y;
+        public int X, Y;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MonitorInfo
     {
         public int CbSize;
-        public Rect RcMonitor;
-        public Rect RcWork;
+        public Rect RcMonitor, RcWork;
         public uint DwFlags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct KeybdInput
     {
-        public ushort WVk;
-        public ushort WScan;
-        public uint DwFlags;
-        public uint Time;
+        public ushort WVk, WScan;
+        public uint DwFlags, Time;
         public IntPtr DwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MouseInput
     {
-        public int Dx;
-        public int Dy;
-        public uint MouseData;
-        public uint DwFlags;
-        public uint Time;
+        public int Dx, Dy;
+        public uint MouseData, DwFlags, Time;
         public IntPtr DwExtraInfo;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 32)]
     private struct InputUnion
     {
-        [FieldOffset(0)]
-        public MouseInput Mi;
-
-        [FieldOffset(0)]
-        public KeybdInput Ki;
+        [FieldOffset(0)] public MouseInput Mi;
+        [FieldOffset(0)] public KeybdInput Ki;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -86,45 +60,20 @@ internal static class Win32
         public InputUnion U;
     }
 
-    public sealed class MonitorInfoRecord
-    {
-        public IntPtr Handle { get; init; }
-        public Rect Monitor { get; init; }
-        public Rect Work { get; init; }
-        public uint DpiX { get; init; }
-        public uint DpiY { get; init; }
-        public bool Primary { get; init; }
-    }
+    public sealed record MonitorInfoRecord(IntPtr Handle, Rect Monitor, Rect Work, uint DpiX, uint DpiY, bool Primary);
 
-    public sealed class PopupWindowInfo
-    {
-        public IntPtr Hwnd { get; init; }
-        public string ClassName { get; init; } = "";
-        public Rect Rect { get; init; }
-    }
+    public sealed record PopupWindowInfo(IntPtr Hwnd, string ClassName, Rect Rect);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName,
         uint style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
 
     private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr param);
+    private delegate bool EnumMonitorsProc(IntPtr monitor, IntPtr hdc, IntPtr rect, IntPtr param);
 
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc callback, IntPtr lParam);
-
-    /// <summary>查找宿主下指定窗口类的子窗口（用于定位 libmpv 嵌入窗口）。</summary>
-    public static IntPtr FindChildWindow(IntPtr parent, string className)
-    {
-        if (parent == IntPtr.Zero) return IntPtr.Zero;
-        IntPtr found = IntPtr.Zero;
-        EnumChildWindows(parent, (hwnd, _) =>
-        {
-            if (!string.Equals(GetWindowClassName(hwnd), className, StringComparison.Ordinal)) return true;
-            found = hwnd;
-            return false;
-        }, IntPtr.Zero);
-        return found;
-    }
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyWindow(IntPtr hwnd);
@@ -195,61 +144,47 @@ internal static class Win32
     [DllImport("user32.dll")]
     private static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
 
-    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr param);
+    public static void PositionChild(IntPtr childHwnd, int x, int y, int width, int height) =>
+        SetWindowPos(childHwnd, IntPtr.Zero, x, y, Math.Max(1, width), Math.Max(1, height),
+            SwpShowWindow | SwpNoActivate);
 
-    private delegate bool EnumMonitorsProc(IntPtr monitor, IntPtr hdc, IntPtr rect, IntPtr param);
-
-    public static void PositionChild(IntPtr childHwnd, int x, int y, int width, int height)
-    {
-        SetWindowPos(childHwnd, IntPtr.Zero, x, y, Math.Max(1, width), Math.Max(1, height), SwpShowWindow | SwpNoActivate);
-    }
-
-    /// <summary>把窗口提到最前并设为 topmost（自动化取证/输入注入时避免被其他应用窗口遮挡）。</summary>
     public static void MakeTopMost(IntPtr hwnd)
     {
-        const uint swpNoSize = 0x0001;
-        const uint swpNoMove = 0x0002;
-        _ = SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, swpNoSize | swpNoMove | SwpNoActivate | SwpShowWindow);
+        _ = SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, SwpNoSize | SwpNoMove | SwpNoActivate | SwpShowWindow);
         _ = SetForegroundWindow(hwnd);
     }
 
     public static string GetWindowClassName(IntPtr hwnd)
     {
         var buffer = new char[256];
-        int len = GetClassNameW(hwnd, buffer, buffer.Length);
-        return len > 0 ? new string(buffer, 0, len) : "";
+        return new string(buffer, 0, Math.Max(0, GetClassNameW(hwnd, buffer, buffer.Length)));
     }
 
-    /// <summary>枚举当前进程在指定屏幕矩形内可见的顶层弹层窗口（排除主窗口）。</summary>
+    /// <summary>查找宿主下指定窗口类的子窗口（用于定位 libmpv 嵌入窗口）。</summary>
+    public static IntPtr FindChildWindow(IntPtr parent, string className)
+    {
+        if (parent == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(parent, (hwnd, _) =>
+        {
+            if (!string.Equals(GetWindowClassName(hwnd), className, StringComparison.Ordinal)) return true;
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     public static List<PopupWindowInfo> FindProcessPopupWindows(uint processId, IntPtr excludeHwnd, Rect area)
     {
         var results = new List<PopupWindowInfo>();
         EnumWindows((hwnd, lParam) =>
         {
-            if (hwnd == excludeHwnd || !IsWindowVisible(hwnd))
-            {
-                return true;
-            }
-            uint owner = 0;
-            _ = GetWindowThreadProcessId(hwnd, out owner);
-            if (owner != processId)
-            {
-                return true;
-            }
-            if (!GetWindowRect(hwnd, out var rect))
-            {
-                return true;
-            }
+            if (hwnd == excludeHwnd || !IsWindowVisible(hwnd)) return true;
+            _ = GetWindowThreadProcessId(hwnd, out uint owner);
+            if (owner != processId || !GetWindowRect(hwnd, out var rect)) return true;
             if (!RectIntersects(rect, area) || rect.Right - rect.Left < 40 || rect.Bottom - rect.Top < 20)
-            {
                 return true;
-            }
-            results.Add(new PopupWindowInfo
-            {
-                Hwnd = hwnd,
-                ClassName = GetWindowClassName(hwnd),
-                Rect = rect,
-            });
+            results.Add(new PopupWindowInfo(hwnd, GetWindowClassName(hwnd), rect));
             return true;
         }, IntPtr.Zero);
         return results;
@@ -260,10 +195,7 @@ internal static class Win32
 
     public static bool IsWindowOwnedByProcess(IntPtr hwnd, uint processId)
     {
-        if (hwnd == IntPtr.Zero)
-        {
-            return false;
-        }
+        if (hwnd == IntPtr.Zero) return false;
         _ = GetWindowThreadProcessId(hwnd, out uint owner);
         return owner == processId;
     }
@@ -274,79 +206,47 @@ internal static class Win32
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, _, _) =>
         {
             var info = new MonitorInfo { CbSize = Marshal.SizeOf<MonitorInfo>() };
-            if (GetMonitorInfoW(monitor, ref info))
+            if (!GetMonitorInfoW(monitor, ref info)) return true;
+            uint dpiX = 96, dpiY = 96;
+            try
             {
-                uint dpiX = 96, dpiY = 96;
-                try
-                {
-                    if (GetDpiForMonitor(monitor, 0, out uint x, out uint y) == 0)
-                    {
-                        dpiX = x;
-                        dpiY = y;
-                    }
-                }
-                catch
-                {
-                    // 老系统不支持时退回 96
-                }
-                monitors.Add(new MonitorInfoRecord
-                {
-                    Handle = monitor,
-                    Monitor = info.RcMonitor,
-                    Work = info.RcWork,
-                    DpiX = dpiX,
-                    DpiY = dpiY,
-                    Primary = (info.DwFlags & 1) != 0,
-                });
+                if (GetDpiForMonitor(monitor, 0, out uint x, out uint y) == 0)
+                    (dpiX, dpiY) = (x, y);
             }
+            catch
+            {
+                /* 老系统不支持时退回 96 */
+            }
+            monitors.Add(new MonitorInfoRecord(monitor, info.RcMonitor, info.RcWork, dpiX, dpiY, (info.DwFlags & 1) != 0));
             return true;
         }, IntPtr.Zero);
         return monitors;
     }
 
-    /// <summary>当前线程 DPI 感知等级：0=Unaware 1=System 2=Per-Monitor。</summary>
     public static int GetDpiAwareness()
         => GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext());
 
-    public static void SendUnicodeText(string text)
+    public static void SendUnicodeText(string text) => Send(text.SelectMany(ch => new[]
     {
-        var inputs = new List<Input>(text.Length * 2);
-        foreach (char ch in text)
-        {
-            inputs.Add(KeyboardInput(0, ch, KeyEventFUnicode));
-            inputs.Add(KeyboardInput(0, ch, KeyEventFUnicode | KeyEventFKeyUp));
-        }
-        _ = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<Input>());
-    }
+        KeyboardInput(0, ch, KeyEventFUnicode),
+        KeyboardInput(0, ch, KeyEventFUnicode | KeyEventFKeyUp),
+    }).ToArray());
 
-    public static void SendKeyWithCtrl(byte virtualKey)
-    {
-        var inputs = new[]
-        {
-            KeyboardInput(VkControl, 0, 0),
-            KeyboardInput(virtualKey, 0, 0),
-            KeyboardInput(virtualKey, 0, KeyEventFKeyUp),
-            KeyboardInput(VkControl, 0, KeyEventFKeyUp),
-        };
-        _ = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
-    }
+    public static void SendKeyWithCtrl(byte virtualKey) => Send(
+        KeyboardInput(VkControl, 0, 0),
+        KeyboardInput(virtualKey, 0, 0),
+        KeyboardInput(virtualKey, 0, KeyEventFKeyUp),
+        KeyboardInput(VkControl, 0, KeyEventFKeyUp));
 
-    public static void SendVirtualKey(byte virtualKey)
-    {
-        var inputs = new[]
-        {
-            KeyboardInput(virtualKey, 0, 0),
-            KeyboardInput(virtualKey, 0, KeyEventFKeyUp),
-        };
-        _ = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
-    }
+    public static void SendVirtualKey(byte virtualKey) => Send(
+        KeyboardInput(virtualKey, 0, 0),
+        KeyboardInput(virtualKey, 0, KeyEventFKeyUp));
+
+    private static void Send(params Input[] inputs) => _ = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
 
     private static Input KeyboardInput(ushort vk, ushort scan, uint flags) => new()
     {
         Type = InputKeyboard,
-        U = new InputUnion
-        {
-            Ki = new KeybdInput { WVk = vk, WScan = scan, DwFlags = flags },
-        },
+        U = new InputUnion { Ki = new KeybdInput { WVk = vk, WScan = scan, DwFlags = flags } },
     };
 }

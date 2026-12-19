@@ -3,35 +3,37 @@ using ClipVault.Backup;
 using ClipVault.Library;
 using ClipVault.Media;
 using ClipVault.ViewModels;
-using ClipVault.Win.Native;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
 
 namespace ClipVault.Win.Views;
 
-/// <summary>媒体库视图：只负责绑定、WinUI 选择器 / 独立顶层对话框与事件转发，用例编排在 LibraryWorkspace。</summary>
 public sealed partial class LibraryView : UserControl
 {
+    private const string UnlinkedHint = "该条目尚未关联原片，请先点击「关联本地文件…」";
+
     public event Action? BackToPlayerRequested;
     public event Action<LibraryEntry>? OpenInPlayerRequested;
     public event Action<LibraryEntry>? EditRequested;
     public event Action<LibraryEntry>? SystemOpenRequested;
 
-    /// <summary>备份包选择器接受的扩展名。</summary>
     private static readonly string[] BackupExtensions = [".mblib"];
 
-    /// <summary>媒体库工作台 module：持有视图模型并编排用例。</summary>
     public LibraryWorkspace Workspace { get; }
-
     private LibraryViewModel Vm => Workspace.ViewModel;
 
     /// <summary>宿主窗口句柄：WinUI 3 选择器与对话框需经 InitializeWithWindow 挂到顶层窗口。</summary>
     public nint OwnerHwnd { get; set; }
 
-    private bool _syncingVm;
-    private bool _syncingList;
+    private static readonly string[] DetailPropertyNames =
+    [
+        nameof(Vm.FilePath), nameof(Vm.OriginalFileName), nameof(Vm.HasOriginalFile), nameof(Vm.IsPlaceholderTitle),
+        nameof(Vm.StatusTextDetail), nameof(Vm.TechnicalSummary), nameof(Vm.Fingerprint), nameof(Vm.CreatedAtText),
+        nameof(Vm.UpdatedAtText), nameof(Vm.FileModifiedText), nameof(Vm.PeopleSummary), nameof(Vm.IsOnline),
+    ];
 
-    private bool _syncingFilterCombos;
+    private bool _syncingVm, _syncingList, _syncingFilterCombos;
 
     public LibraryView()
     {
@@ -44,24 +46,26 @@ public sealed partial class LibraryView : UserControl
         SyncVmState();
     }
 
-    // ---------------------------------------------------------------- 筛选下拉（AOT 友好：ComboBoxItem + Tag，不走 ItemsSource 托管集合绑定）
+    // 筛选下拉：AOT 友好（ComboBoxItem + Tag，不走 ItemsSource 托管集合绑定）
 
     private void InitFilterComboItems()
     {
-        PopulateCombo(FilterResolutionBox, Vm.ResolutionOptions);
-        PopulateCombo(FilterVideoCodecBox, Vm.VideoCodecOptions);
-        PopulateCombo(FilterAudioCodecBox, Vm.AudioCodecOptions);
-        PopulateCombo(FilterFileStatusBox, Vm.FileStatusOptions);
-        PopulateCombo(FilterEntryFlagBox, Vm.EntryFlagOptions);
+        foreach (var (box, options) in new[]
+        {
+            (FilterResolutionBox, Vm.ResolutionOptions),
+            (FilterVideoCodecBox, Vm.VideoCodecOptions),
+            (FilterAudioCodecBox, Vm.AudioCodecOptions),
+            (FilterFileStatusBox, Vm.FileStatusOptions),
+            (FilterEntryFlagBox, Vm.EntryFlagOptions),
+        })
+            PopulateCombo(box, options);
     }
 
     private static void PopulateCombo(ComboBox box, IReadOnlyList<FilterOption> options)
     {
         box.Items.Clear();
         foreach (FilterOption opt in options)
-        {
             box.Items.Add(new ComboBoxItem { Content = opt.Label, Tag = opt });
-        }
     }
 
     private void SyncFilterComboSelection()
@@ -69,11 +73,15 @@ public sealed partial class LibraryView : UserControl
         _syncingFilterCombos = true;
         try
         {
-            SelectComboOption(FilterResolutionBox, Vm.SelectedResolution);
-            SelectComboOption(FilterVideoCodecBox, Vm.SelectedVideoCodec);
-            SelectComboOption(FilterAudioCodecBox, Vm.SelectedAudioCodec);
-            SelectComboOption(FilterFileStatusBox, Vm.SelectedFileStatus);
-            SelectComboOption(FilterEntryFlagBox, Vm.SelectedEntryFlag);
+            foreach (var (box, option) in new[]
+            {
+                (FilterResolutionBox, Vm.SelectedResolution),
+                (FilterVideoCodecBox, Vm.SelectedVideoCodec),
+                (FilterAudioCodecBox, Vm.SelectedAudioCodec),
+                (FilterFileStatusBox, Vm.SelectedFileStatus),
+                (FilterEntryFlagBox, Vm.SelectedEntryFlag),
+            })
+                SelectComboOption(box, option);
         }
         finally
         {
@@ -83,58 +91,42 @@ public sealed partial class LibraryView : UserControl
 
     private static void SelectComboOption(ComboBox box, FilterOption? option)
     {
-        int idx = 0;
-        if (option is not null)
-        {
-            for (int i = 0; i < box.Items.Count; i++)
-            {
-                if (box.Items[i] is ComboBoxItem { Tag: FilterOption opt } && opt.Key == option.Key)
-                {
-                    idx = i;
-                    break;
-                }
-            }
-        }
-        if (box.SelectedIndex != idx)
-        {
-            box.SelectedIndex = idx;
-        }
+        int idx = option is null ? 0 : Enumerable.Range(0, box.Items.Count).FirstOrDefault(i =>
+            box.Items[i] is ComboBoxItem { Tag: FilterOption opt } && opt.Key == option.Key, 0);
+        if (box.SelectedIndex != idx) box.SelectedIndex = idx;
     }
 
     private void OnFilterComboSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        _ = e;
-        if (_syncingFilterCombos)
-        {
+        if (_syncingFilterCombos || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: FilterOption opt } } box)
             return;
-        }
-        var box = (ComboBox)sender;
-        if (box.SelectedItem is not ComboBoxItem { Tag: FilterOption opt })
-        {
-            return;
-        }
         switch (box.Name)
         {
-            case nameof(FilterResolutionBox): Vm.SelectedResolution = opt; break;
-            case nameof(FilterVideoCodecBox): Vm.SelectedVideoCodec = opt; break;
-            case nameof(FilterAudioCodecBox): Vm.SelectedAudioCodec = opt; break;
-            case nameof(FilterFileStatusBox): Vm.SelectedFileStatus = opt; break;
-            case nameof(FilterEntryFlagBox): Vm.SelectedEntryFlag = opt; break;
+            case nameof(FilterResolutionBox):
+                Vm.SelectedResolution = opt;
+                break;
+            case nameof(FilterVideoCodecBox):
+                Vm.SelectedVideoCodec = opt;
+                break;
+            case nameof(FilterAudioCodecBox):
+                Vm.SelectedAudioCodec = opt;
+                break;
+            case nameof(FilterFileStatusBox):
+                Vm.SelectedFileStatus = opt;
+                break;
+            case nameof(FilterEntryFlagBox):
+                Vm.SelectedEntryFlag = opt;
+                break;
         }
     }
 
-    // ---------------------------------------------------------------- 视图模型 → 控件
-
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        _ = sender;
-        if (string.IsNullOrEmpty(e.PropertyName))
-        {
-            SyncVmState();
-            return;
-        }
         switch (e.PropertyName)
         {
+            case null or "":
+                SyncVmState();
+                break;
             case nameof(Vm.StatusText):
                 LibraryStatusText.Text = Vm.StatusText;
                 break;
@@ -156,8 +148,7 @@ public sealed partial class LibraryView : UserControl
             case nameof(Vm.ActivityText):
                 ActivityTextBlock.Text = Vm.ActivityText;
                 break;
-            case nameof(Vm.HasSelection):
-            case nameof(Vm.HasNoSelection):
+            case nameof(Vm.HasSelection) or nameof(Vm.HasNoSelection):
                 SyncDetailVisibility();
                 break;
             case nameof(Vm.SelectedEntry):
@@ -165,66 +156,19 @@ public sealed partial class LibraryView : UserControl
                 SyncDetailVisibility();
                 SyncDetail();
                 break;
-            case nameof(Vm.DetailMessage):
-            case nameof(Vm.HasDetailMessage):
-                DetailMessageText.Text = Vm.DetailMessage;
-                DetailMessageText.Visibility = Vis(Vm.HasDetailMessage);
+            case nameof(Vm.DetailMessage) or nameof(Vm.HasDetailMessage):
+                (DetailMessageText.Text, DetailMessageText.Visibility) = (Vm.DetailMessage, Vis(Vm.HasDetailMessage));
                 break;
-            case nameof(Vm.FilePath):
-            case nameof(Vm.OriginalFileName):
-            case nameof(Vm.HasOriginalFile):
-            case nameof(Vm.IsPlaceholderTitle):
-            case nameof(Vm.StatusTextDetail):
-            case nameof(Vm.TechnicalSummary):
-            case nameof(Vm.Fingerprint):
-            case nameof(Vm.CreatedAtText):
-            case nameof(Vm.UpdatedAtText):
-            case nameof(Vm.FileModifiedText):
-            case nameof(Vm.PeopleSummary):
-            case nameof(Vm.IsOnline):
+            case string name when DetailPropertyNames.Contains(name):
                 SyncDetail();
                 break;
-            case nameof(Vm.FilterKeyword):
-                PushText(FilterKeywordBox, Vm.FilterKeyword);
+            case nameof(Vm.FilterKeyword) or nameof(Vm.FilterCode) or nameof(Vm.FilterActor) or nameof(Vm.FilterDirector) or nameof(Vm.FilterCategory)
+                or nameof(Vm.FilterMinDuration) or nameof(Vm.FilterMaxDuration) or nameof(Vm.EditCode) or nameof(Vm.EditTitle)
+                or nameof(Vm.EditActors) or nameof(Vm.EditDirectors) or nameof(Vm.EditCategories):
+                PushInputs();
                 break;
-            case nameof(Vm.FilterCode):
-                PushText(FilterCodeBox, Vm.FilterCode);
-                break;
-            case nameof(Vm.FilterActor):
-                PushText(FilterActorBox, Vm.FilterActor);
-                break;
-            case nameof(Vm.FilterDirector):
-                PushText(FilterDirectorBox, Vm.FilterDirector);
-                break;
-            case nameof(Vm.FilterCategory):
-                PushText(FilterCategoryBox, Vm.FilterCategory);
-                break;
-            case nameof(Vm.FilterMinDuration):
-                PushText(FilterMinDurationBox, Vm.FilterMinDuration);
-                break;
-            case nameof(Vm.FilterMaxDuration):
-                PushText(FilterMaxDurationBox, Vm.FilterMaxDuration);
-                break;
-            case nameof(Vm.EditCode):
-                PushText(CodeBox, Vm.EditCode);
-                break;
-            case nameof(Vm.EditTitle):
-                PushText(TitleBox, Vm.EditTitle);
-                break;
-            case nameof(Vm.EditActors):
-                PushText(ActorsBox, Vm.EditActors);
-                break;
-            case nameof(Vm.EditDirectors):
-                PushText(DirectorsBox, Vm.EditDirectors);
-                break;
-            case nameof(Vm.EditCategories):
-                PushText(CategoriesBox, Vm.EditCategories);
-                break;
-            case nameof(Vm.SelectedResolution):
-            case nameof(Vm.SelectedVideoCodec):
-            case nameof(Vm.SelectedAudioCodec):
-            case nameof(Vm.SelectedFileStatus):
-            case nameof(Vm.SelectedEntryFlag):
+            case nameof(Vm.SelectedResolution) or nameof(Vm.SelectedVideoCodec) or nameof(Vm.SelectedAudioCodec)
+                or nameof(Vm.SelectedFileStatus) or nameof(Vm.SelectedEntryFlag):
                 SyncFilterComboSelection();
                 break;
         }
@@ -232,25 +176,11 @@ public sealed partial class LibraryView : UserControl
 
     private void SyncVmState()
     {
-        LibraryStatusText.Text = Vm.StatusText;
-        CountTextBlock.Text = Vm.CountText;
-        EmptyHintTextBlock.Text = Vm.EmptyHintText;
-        LoadMoreButton.Visibility = Vis(Vm.HasMore);
-        ActivityPanel.Visibility = Vis(Vm.HasActivity);
+        (LibraryStatusText.Text, CountTextBlock.Text, EmptyHintTextBlock.Text, ActivityTextBlock.Text) =
+            (Vm.StatusText, Vm.CountText, Vm.EmptyHintText, Vm.ActivityText);
+        (LoadMoreButton.Visibility, ActivityPanel.Visibility) = (Vis(Vm.HasMore), Vis(Vm.HasActivity));
         ActivityProgressBar.Value = Vm.ActivityProgress;
-        ActivityTextBlock.Text = Vm.ActivityText;
-        PushText(FilterKeywordBox, Vm.FilterKeyword);
-        PushText(FilterCodeBox, Vm.FilterCode);
-        PushText(FilterActorBox, Vm.FilterActor);
-        PushText(FilterDirectorBox, Vm.FilterDirector);
-        PushText(FilterCategoryBox, Vm.FilterCategory);
-        PushText(FilterMinDurationBox, Vm.FilterMinDuration);
-        PushText(FilterMaxDurationBox, Vm.FilterMaxDuration);
-        PushText(CodeBox, Vm.EditCode);
-        PushText(TitleBox, Vm.EditTitle);
-        PushText(ActorsBox, Vm.EditActors);
-        PushText(DirectorsBox, Vm.EditDirectors);
-        PushText(CategoriesBox, Vm.EditCategories);
+        PushInputs();
         SyncDetailVisibility();
         SyncDetail();
         SyncFilterComboSelection();
@@ -259,36 +189,42 @@ public sealed partial class LibraryView : UserControl
 
     private void SyncDetailVisibility()
     {
-        DetailScroll.Visibility = Vis(Vm.HasSelection);
-        EmptyHintTextBlock.Visibility = Vis(Vm.HasNoSelection);
+        (DetailScroll.Visibility, EmptyHintTextBlock.Visibility) = (Vis(Vm.HasSelection), Vis(Vm.HasNoSelection));
     }
 
     private void SyncDetail()
     {
-        DetailStatusText.Text = Vm.StatusTextDetail;
-        TechnicalSummaryText.Text = Vm.TechnicalSummary;
-        FilePathBox.Text = Vm.FilePath;
-        OriginalFileNameBox.Text = Vm.OriginalFileName;
-        FingerprintBox.Text = Vm.Fingerprint;
-        CreatedAtTextBlock.Text = Vm.CreatedAtText;
-        UpdatedAtTextBlock.Text = Vm.UpdatedAtText;
-        FileModifiedTextBlock.Text = Vm.FileModifiedText;
-        bool hasFile = Vm.HasOriginalFile;
-        LinkFileButton.Visibility = Vis(!hasFile);
-        PlayInAppButton.Visibility = Vis(hasFile);
-        EditButton.Visibility = Vis(hasFile);
-        OpenSystemButton.Visibility = Vis(hasFile);
-        ReprobeButton.Visibility = Vis(hasFile);
+        (DetailStatusText.Text, TechnicalSummaryText.Text, FilePathBox.Text, OriginalFileNameBox.Text, FingerprintBox.Text, CreatedAtTextBlock.Text,
+            UpdatedAtTextBlock.Text, FileModifiedTextBlock.Text) =
+            (Vm.StatusTextDetail, Vm.TechnicalSummary, Vm.FilePath, Vm.OriginalFileName, Vm.Fingerprint, Vm.CreatedAtText, Vm.UpdatedAtText, Vm.FileModifiedText);
+        LinkFileButton.Visibility = Vis(!Vm.HasOriginalFile);
+        foreach (var button in new[] { PlayInAppButton, EditButton, OpenSystemButton, ReprobeButton })
+            button.Visibility = Vis(Vm.HasOriginalFile);
     }
 
-    private void PushText(TextBox box, string value)
+    private void PushInputs()
     {
         _syncingVm = true;
         try
         {
-            if (box.Text != value)
+            foreach (var (box, value) in new (TextBox, string)[]
             {
-                box.Text = value;
+                (FilterKeywordBox, Vm.FilterKeyword),
+                (FilterCodeBox, Vm.FilterCode),
+                (FilterActorBox, Vm.FilterActor),
+                (FilterDirectorBox, Vm.FilterDirector),
+                (FilterCategoryBox, Vm.FilterCategory),
+                (FilterMinDurationBox, Vm.FilterMinDuration),
+                (FilterMaxDurationBox, Vm.FilterMaxDuration),
+                (CodeBox, Vm.EditCode),
+                (TitleBox, Vm.EditTitle),
+                (ActorsBox, Vm.EditActors),
+                (DirectorsBox, Vm.EditDirectors),
+                (CategoriesBox, Vm.EditCategories),
+            })
+            {
+                if (box.Text != value)
+                    box.Text = value;
             }
         }
         finally
@@ -299,56 +235,57 @@ public sealed partial class LibraryView : UserControl
 
     private static Visibility Vis(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
-    // ---------------------------------------------------------------- 输入 → 视图模型
+    private void OnFilterBoxTextChanged(object sender, TextChangedEventArgs e) => OnInputTextChanged((TextBox)sender);
+    private void OnEditBoxTextChanged(object sender, TextChangedEventArgs e) => OnInputTextChanged((TextBox)sender);
 
-    private void OnFilterBoxTextChanged(object sender, TextChangedEventArgs e)
+    private void OnInputTextChanged(TextBox box)
     {
-        _ = e;
-        if (_syncingVm)
-        {
-            return;
-        }
-        var box = (TextBox)sender;
+        if (_syncingVm) return;
         string text = box.Text;
         switch (box.Name)
         {
-            case nameof(FilterKeywordBox): Vm.FilterKeyword = text; break;
-            case nameof(FilterCodeBox): Vm.FilterCode = text; break;
-            case nameof(FilterActorBox): Vm.FilterActor = text; break;
-            case nameof(FilterDirectorBox): Vm.FilterDirector = text; break;
-            case nameof(FilterCategoryBox): Vm.FilterCategory = text; break;
-            case nameof(FilterMinDurationBox): Vm.FilterMinDuration = text; break;
-            case nameof(FilterMaxDurationBox): Vm.FilterMaxDuration = text; break;
+            case nameof(FilterKeywordBox):
+                Vm.FilterKeyword = text;
+                break;
+            case nameof(FilterCodeBox):
+                Vm.FilterCode = text;
+                break;
+            case nameof(FilterActorBox):
+                Vm.FilterActor = text;
+                break;
+            case nameof(FilterDirectorBox):
+                Vm.FilterDirector = text;
+                break;
+            case nameof(FilterCategoryBox):
+                Vm.FilterCategory = text;
+                break;
+            case nameof(FilterMinDurationBox):
+                Vm.FilterMinDuration = text;
+                break;
+            case nameof(FilterMaxDurationBox):
+                Vm.FilterMaxDuration = text;
+                break;
+            case nameof(CodeBox):
+                Vm.EditCode = text;
+                break;
+            case nameof(TitleBox):
+                Vm.EditTitle = text;
+                break;
+            case nameof(ActorsBox):
+                Vm.EditActors = text;
+                break;
+            case nameof(DirectorsBox):
+                Vm.EditDirectors = text;
+                break;
+            case nameof(CategoriesBox):
+                Vm.EditCategories = text;
+                break;
         }
     }
-
-    private void OnEditBoxTextChanged(object sender, TextChangedEventArgs e)
-    {
-        _ = e;
-        if (_syncingVm)
-        {
-            return;
-        }
-        var box = (TextBox)sender;
-        string text = box.Text;
-        switch (box.Name)
-        {
-            case nameof(CodeBox): Vm.EditCode = text; break;
-            case nameof(TitleBox): Vm.EditTitle = text; break;
-            case nameof(ActorsBox): Vm.EditActors = text; break;
-            case nameof(DirectorsBox): Vm.EditDirectors = text; break;
-            case nameof(CategoriesBox): Vm.EditCategories = text; break;
-        }
-    }
-
-    // ---------------------------------------------------------------- 条目列表
 
     private void SyncListSelection()
     {
-        if (ReferenceEquals(EntryList.SelectedItem, Vm.SelectedEntry))
-        {
-            return;
-        }
+        if (ReferenceEquals(EntryList.SelectedItem, Vm.SelectedEntry)) return;
         _syncingList = true;
         try
         {
@@ -362,207 +299,70 @@ public sealed partial class LibraryView : UserControl
 
     private void OnEntrySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        _ = sender;
-        _ = e;
-        if (_syncingList)
-        {
-            return;
-        }
+        if (_syncingList) return;
         var entry = EntryList.SelectedItem as LibraryEntry;
-        if (!ReferenceEquals(Vm.SelectedEntry, entry))
-        {
-            Vm.SelectedEntry = entry;
-        }
+        if (!ReferenceEquals(Vm.SelectedEntry, entry)) Vm.SelectedEntry = entry;
     }
 
-    // ---------------------------------------------------------------- 工具栏与详情按钮
-
-    private async void OnIngestClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.PickAndIngestAsync();
-    }
-
-    private async void OnNewEntryClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.CreateManualEntryAsync();
-    }
-
-    private async void OnLinkFileClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.LinkSelectedFileAsync();
-    }
+    private async void OnIngestClick(object sender, RoutedEventArgs e) => await Workspace.PickAndIngestAsync();
+    private async void OnNewEntryClick(object sender, RoutedEventArgs e) => await Workspace.CreateManualEntryAsync();
+    private async void OnLinkFileClick(object sender, RoutedEventArgs e) => await Workspace.LinkSelectedFileAsync();
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        _ = sender;
-        _ = e;
-        if (Workspace.Store == null)
-        {
-            return;
-        }
+        if (Workspace.Store == null) return;
         await Workspace.RefreshFromStoreAsync();
         Workspace.SetStatus("已刷新媒体库与文件状态");
     }
 
-    private async void OnRelocateHistoryClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.RelocateHistoryAsync();
-    }
+    private async void OnRelocateHistoryClick(object sender, RoutedEventArgs e) => await Workspace.RelocateHistoryAsync();
+    private async void OnRelocateDirectoryClick(object sender, RoutedEventArgs e) => await Workspace.PickAndRelocateDirectoryAsync();
+    private async void OnExportBackupClick(object sender, RoutedEventArgs e) => await Workspace.ExportBackupAsync();
+    private async void OnImportMergeClick(object sender, RoutedEventArgs e) => await Workspace.ImportBackupAsync(ImportMode.Merge);
+    private async void OnImportReplaceClick(object sender, RoutedEventArgs e) => await Workspace.ImportBackupAsync(ImportMode.Replace);
+    private void OnBackToPlayerClick(object sender, RoutedEventArgs e) => BackToPlayerRequested?.Invoke();
+    private async void OnSearchClick(object sender, RoutedEventArgs e) => await Workspace.ApplyFilterAsync();
+    private async void OnResetFilterClick(object sender, RoutedEventArgs e) => await Workspace.ResetFilterAsync();
+    private async void OnLoadMoreClick(object sender, RoutedEventArgs e) => await Workspace.LoadMoreAsync();
+    private async void OnSaveClick(object sender, RoutedEventArgs e) => await Workspace.SaveSelectedMetadataAsync();
 
-    private async void OnRelocateDirectoryClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.PickAndRelocateDirectoryAsync();
-    }
+    private void ShowUnlinkedHint() => Workspace.SetDetailMessage(UnlinkedHint);
 
-    private async void OnExportBackupClick(object sender, RoutedEventArgs e)
+    private LibraryEntry? SelectedEntryOrLinkHint()
     {
-        _ = sender;
-        _ = e;
-        await Workspace.ExportBackupAsync();
-    }
-
-    private async void OnImportMergeClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.ImportBackupAsync(ImportMode.Merge);
-    }
-
-    private async void OnImportReplaceClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.ImportBackupAsync(ImportMode.Replace);
-    }
-
-    private void OnBackToPlayerClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        BackToPlayerRequested?.Invoke();
-    }
-
-    private async void OnSearchClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.ApplyFilterAsync();
-    }
-
-    private async void OnResetFilterClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.ResetFilterAsync();
-    }
-
-    private async void OnLoadMoreClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.LoadMoreAsync();
-    }
-
-    private async void OnSaveClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.SaveSelectedMetadataAsync();
-    }
-
-    private void OnPlayInAppClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
         var entry = Vm.SelectedEntry;
-        if (entry == null)
-        {
-            return;
-        }
-        if (!entry.HasOriginalFile)
-        {
-            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
-            return;
-        }
-        if (!File.Exists(entry.FilePath))
-        {
-            Workspace.SetDetailMessage("原片处于丢失状态，无法在应用内播放：" + entry.FilePath);
-            return;
-        }
-        OpenInPlayerRequested?.Invoke(entry);
+        if (entry is null || entry.HasOriginalFile) return entry;
+        ShowUnlinkedHint();
+        return null;
     }
 
-    private void OnEditClick(object sender, RoutedEventArgs e)
+    private void WithPlayableEntry(string lostPrefix, Action<LibraryEntry> action)
     {
-        _ = sender;
-        _ = e;
-        var entry = Vm.SelectedEntry;
-        if (entry == null)
-        {
-            return;
-        }
-        if (!entry.HasOriginalFile)
-        {
-            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
-            return;
-        }
-        if (!File.Exists(entry.FilePath))
-        {
-            Workspace.SetDetailMessage("原片处于丢失状态，无法进入剪辑台：" + entry.FilePath);
-            return;
-        }
-        EditRequested?.Invoke(entry);
+        if (SelectedEntryOrLinkHint() is not { } entry) return;
+        if (File.Exists(entry.FilePath)) action(entry);
+        else Workspace.SetDetailMessage(lostPrefix + entry.FilePath);
     }
+
+    private void OnPlayInAppClick(object sender, RoutedEventArgs e) =>
+        WithPlayableEntry("原片处于丢失状态，无法在应用内播放：", entry => OpenInPlayerRequested?.Invoke(entry));
+
+    private void OnEditClick(object sender, RoutedEventArgs e) =>
+        WithPlayableEntry("原片处于丢失状态，无法进入剪辑台：", entry => EditRequested?.Invoke(entry));
 
     private void OnOpenSystemClick(object sender, RoutedEventArgs e)
     {
-        _ = sender;
-        _ = e;
-        var entry = Vm.SelectedEntry;
-        if (entry == null)
-        {
-            return;
-        }
-        if (!entry.HasOriginalFile)
-        {
-            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
-            return;
-        }
-        SystemOpenRequested?.Invoke(entry);
+        if (SelectedEntryOrLinkHint() is { } entry)
+            SystemOpenRequested?.Invoke(entry);
     }
 
     private async void OnReprobeClick(object sender, RoutedEventArgs e)
     {
-        _ = sender;
-        _ = e;
-        if (Vm.SelectedEntry is { HasOriginalFile: false })
-        {
-            Workspace.SetDetailMessage("该条目尚未关联原片，请先点击「关联本地文件…」");
-            return;
-        }
-        await Workspace.ReprobeSelectedAsync();
+        if (Vm.SelectedEntry is { HasOriginalFile: false }) ShowUnlinkedHint();
+        else await Workspace.ReprobeSelectedAsync();
     }
 
-    private async void OnDeleteClick(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        await Workspace.RequestDeleteSelectedAsync();
-    }
+    private async void OnDeleteClick(object sender, RoutedEventArgs e) => await Workspace.RequestDeleteSelectedAsync();
 
-    // ---------------------------------------------------------------- 界面适配器：选择器与对话框
-
-    /// <summary>界面适配器：把工作台的选择与确认请求接到 WinUI 原生选择器与独立顶层对话框。</summary>
     private sealed class LibraryViewUi : ILibraryWorkspaceUi
     {
         private readonly LibraryView _view;
@@ -570,104 +370,57 @@ public sealed partial class LibraryView : UserControl
 
         private bool HasOwner => _view.OwnerHwnd != nint.Zero;
 
-        public async Task<IReadOnlyList<string>> PickIngestFilesAsync()
+        private T? Owned<T>(T picker) where T : class
         {
-            if (!HasOwner)
-            {
-                return Array.Empty<string>();
-            }
-            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            if (!HasOwner) return null;
             WinRT.Interop.InitializeWithWindow.Initialize(picker, _view.OwnerHwnd);
-            picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.List;
-            foreach (string ext in VideoFormats.Extensions)
-            {
-                picker.FileTypeFilter.Add(ext);
-            }
-            var files = await picker.PickMultipleFilesAsync();
-            var paths = new List<string>();
-            foreach (var f in files)
-            {
-                if (f.Path.Length > 0)
-                {
-                    paths.Add(f.Path);
-                }
-            }
-            return paths;
+            return picker;
         }
 
-        public async Task<ManualEntryInput?> CreateManualEntryAsync()
+        private FileOpenPicker? CreateOpenPicker(string[] extensions, PickerViewMode? viewMode = null)
         {
-            return HasOwner ? await ManualEntryDialog.ShowAsync(_view.OwnerHwnd) : null;
+            if (Owned(new FileOpenPicker()) is not { } picker) return null;
+            if (viewMode is { } mode) picker.ViewMode = mode;
+            foreach (string ext in extensions)
+                picker.FileTypeFilter.Add(ext);
+            return picker;
         }
 
-        public async Task<string?> PickLinkFileAsync()
-        {
-            if (!HasOwner)
-            {
-                return null;
-            }
-            var picker = new Windows.Storage.Pickers.FileOpenPicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _view.OwnerHwnd);
-            picker.ViewMode = Windows.Storage.Pickers.PickerViewMode.List;
-            foreach (string ext in VideoFormats.Extensions)
-            {
-                picker.FileTypeFilter.Add(ext);
-            }
-            var file = await picker.PickSingleFileAsync();
-            string path = file?.Path ?? "";
-            return path.Length > 0 ? path : null;
-        }
+        private static string? NonEmptyOrNull(string? path) => path is { Length: > 0 } ? path : null;
+
+        public async Task<IReadOnlyList<string>> PickIngestFilesAsync() =>
+            CreateOpenPicker(VideoFormats.Extensions, PickerViewMode.List) is not { } picker
+                ? Array.Empty<string>()
+                : (await picker.PickMultipleFilesAsync()).Where(f => f.Path.Length > 0).Select(f => f.Path).ToList();
+
+        public async Task<ManualEntryInput?> CreateManualEntryAsync() =>
+            HasOwner ? await ManualEntryDialog.ShowAsync(_view.OwnerHwnd) : null;
+
+        public async Task<string?> PickLinkFileAsync() =>
+            CreateOpenPicker(VideoFormats.Extensions, PickerViewMode.List) is not { } picker
+                ? null
+                : NonEmptyOrNull((await picker.PickSingleFileAsync())?.Path);
 
         public async Task<string?> PickBackupExportPathAsync()
         {
-            if (!HasOwner)
-            {
-                return null;
-            }
-            var picker = new Windows.Storage.Pickers.FileSavePicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _view.OwnerHwnd);
-            picker.SuggestedFileName = $"ClipVault-{DateTime.Now:yyyyMMdd-HHmmss}";
-            picker.DefaultFileExtension = BackupExtensions[0];
+            if (Owned(new FileSavePicker()) is not { } picker) return null;
+            (picker.SuggestedFileName, picker.DefaultFileExtension) =
+                ($"ClipVault-{DateTime.Now:yyyyMMdd-HHmmss}", BackupExtensions[0]);
             picker.FileTypeChoices.Add("ClipVault 备份包", new List<string>(BackupExtensions));
-            var file = await picker.PickSaveFileAsync();
-            string path = file?.Path ?? "";
-            return path.Length > 0 ? path : null;
+            return NonEmptyOrNull((await picker.PickSaveFileAsync())?.Path);
         }
 
-        public async Task<string?> PickBackupImportPathAsync()
-        {
-            if (!HasOwner)
-            {
-                return null;
-            }
-            var picker = new Windows.Storage.Pickers.FileOpenPicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _view.OwnerHwnd);
-            foreach (string ext in BackupExtensions)
-            {
-                picker.FileTypeFilter.Add(ext);
-            }
-            var file = await picker.PickSingleFileAsync();
-            string path = file?.Path ?? "";
-            return path.Length > 0 ? path : null;
-        }
+        public async Task<string?> PickBackupImportPathAsync() =>
+            CreateOpenPicker(BackupExtensions) is not { } picker
+                ? null
+                : NonEmptyOrNull((await picker.PickSingleFileAsync())?.Path);
 
-        public async Task<string?> PickFolderAsync(string title)
-        {
-            _ = title;
-            if (!HasOwner)
-            {
-                return null;
-            }
-            var picker = new Windows.Storage.Pickers.FolderPicker();
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, _view.OwnerHwnd);
-            var folder = await picker.PickSingleFolderAsync();
-            string path = folder?.Path ?? "";
-            return path.Length > 0 ? path : null;
-        }
+        public async Task<string?> PickFolderAsync(string title) =>
+            Owned(new FolderPicker()) is not { } picker
+                ? null
+                : NonEmptyOrNull((await picker.PickSingleFolderAsync())?.Path);
 
-        public async Task<bool> ConfirmAsync(string message, string confirmLabel)
-        {
-            return HasOwner && await ConfirmDialog.ShowAsync(_view.OwnerHwnd, message, confirmLabel);
-        }
+        public async Task<bool> ConfirmAsync(string message, string confirmLabel) =>
+            HasOwner && await ConfirmDialog.ShowAsync(_view.OwnerHwnd, message, confirmLabel);
     }
 }

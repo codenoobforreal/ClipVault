@@ -1,4 +1,5 @@
 using ClipVault.Library;
+using ClipVault.Media;
 
 namespace ClipVault.Tests;
 
@@ -12,6 +13,43 @@ internal static class TestPaths
         return dir;
     }
 
+    public static void WithDir(string prefix, Action<string> body, Action? cleanup = null)
+    {
+        string dir = NewDirectory(prefix);
+        try
+        {
+            body(dir);
+        }
+        finally
+        {
+            cleanup?.Invoke();
+            TryDeleteDirectory(dir);
+        }
+    }
+
+    public static async Task WithDirAsync(string prefix, Func<string, Task> body, Action? cleanup = null)
+    {
+        string dir = NewDirectory(prefix);
+        try
+        {
+            await body(dir);
+        }
+        finally
+        {
+            cleanup?.Invoke();
+            TryDeleteDirectory(dir);
+        }
+    }
+
+    public static Task WithMediaDirAsync(string prefix, string fpPrefix, Func<string, string, Task> body) =>
+        WithMediaDirAsync(prefix, [fpPrefix], (dir, fps) => body(dir, fps[0]));
+
+    public static Task WithMediaDirAsync(string prefix, string[] fpPrefixes, Func<string, string[], Task> body)
+    {
+        string[] fps = fpPrefixes.Select(p => p + Guid.NewGuid().ToString("N")).ToArray();
+        return WithDirAsync(prefix, dir => body(dir, fps), () => CleanupCaches(fps));
+    }
+
     public static string NewFile(string directory, string name, int size = 64)
     {
         string path = Path.Combine(directory, name);
@@ -19,14 +57,29 @@ internal static class TestPaths
         return path;
     }
 
-    public static LibraryStore NewStore(string prefix = "store")
-        => NewStoreIn(NewDirectory(prefix));
-
+    public static LibraryStore NewStore(string prefix = "store") => NewStoreIn(NewDirectory(prefix));
     public static LibraryStore NewStoreIn(string directory, string dbName = "library.db")
     {
         var store = new LibraryStore(Path.Combine(directory, dbName));
         store.Initialize();
         return store;
+    }
+
+    public static void CleanupCaches(params string[] fingerprints)
+    {
+        foreach (string fp in fingerprints)
+        {
+            foreach (string dir in new[] { AppPaths.ProxiesDir, AppPaths.ThumbsDir })
+            {
+                if (Directory.Exists(dir))
+                {
+                    foreach (string path in Directory.EnumerateFiles(dir, fp + "*"))
+                    {
+                        MediaFiles.TryDelete(path);
+                    }
+                }
+            }
+        }
     }
 
     public static void TryDeleteDirectory(string directory)
@@ -40,11 +93,9 @@ internal static class TestPaths
         }
         catch (IOException)
         {
-            // 清理失败不影响断言
         }
         catch (UnauthorizedAccessException)
         {
-            // 同上
         }
     }
 }

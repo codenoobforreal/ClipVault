@@ -15,7 +15,5 @@ public sealed class PlaceholderTitleTests
     [DataRow("坏\uFFFD名.mp4", true)]
     [DataRow("\u00e5\u00bd\u00b1\u00e5\u00bd\u00a2.mp4", true)]
     public void TitleQualityDetectsOnlyLikelyGarbledFileNames(string name, bool expected)
-    {
-        Assert.AreEqual(expected, TitleQuality.LooksGarbled(name));
-    }
+        => Assert.AreEqual(expected, TitleQuality.LooksGarbled(name));
 }

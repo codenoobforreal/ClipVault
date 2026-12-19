@@ -1,14 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Window
-    x:Class="ClipVault.Win.Phase1ValidationWindow"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="ClipVault">
-    <Grid x:Name="Root" AllowDrop="True">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+<Window x:Class="ClipVault.Win.Phase1ValidationWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="ClipVault">
+    <Grid x:Name="Root" AllowDrop="True" RowDefinitions="Auto,*">
         <Border x:Name="Toolbar" Grid.Row="0" Padding="12,8">
             <StackPanel Orientation="Horizontal" Spacing="12">
                 <ComboBox x:Name="ProbeCombo" AutomationProperties.AutomationId="ProbeCombo" Width="190" SelectedIndex="0">

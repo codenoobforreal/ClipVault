@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using ClipVault.Playback;
 using ClipVault.Verification;
 using ClipVault.ViewModels;
 using Microsoft.UI.Xaml;
@@ -8,100 +9,63 @@ using Windows.System;
 
 namespace ClipVault.Win;
 
-/// <summary>
-/// 窗口壳自测公共部分：命令行参数、场景分派、报告写出与辅助等待。
-/// 与 Avalonia 版 selftest 同参数、同报告格式，便于 control_clipvault 校验。
-/// </summary>
+/// <summary>窗口壳自测公共部分：命令行参数、场景分派、报告写出与辅助等待（与 Avalonia 版同参数、同报告格式）。</summary>
 public sealed partial class MainWindow
 {
-    private string? _selfTestVideo;
-    private string? _selfTestEofVideo;
-    private string? _selfTestMediaVideo;
-    private string? _selfTestLibraryVideo;
-    private string? _selfTestM2Video;
-    private string? _selfTestM3Video;
-    private string? _selfTestM4Video;
-    private string? _selfTestM5Video;
-    private int _selfTestM5Count = 1000;
+    private string? _selfTestVideo, _selfTestEofVideo, _selfTestMediaVideo, _selfTestLibraryVideo,
+        _selfTestM2Video, _selfTestM3Video, _selfTestM4Video, _selfTestM5Video;
     private string? _selfTestReportPath;
+    private int _selfTestM5Count = 1000;
     private bool _selfTestProxyFailure;
     private int _selfTestProxyHeight = 720;
 
-    /// <summary>同程序集自测可替换播放器文件选择器来源；生产为 null 时使用 WinUI 原生文件选择器。</summary>
     private Func<Task<string?>>? PlayerFilePickerOverride { get; set; }
-
-    /// <summary>自测可替换剪辑导出路径选择器来源；生产为 null 时使用 WinUI 原生保存文件选择器。</summary>
     private Func<Task<string?>>? EditExportPathOverride { get; set; }
-
-    /// <summary>自测可替换系统播放器启动器，仅用于观察自动兜底是否触发。</summary>
     private Action<string>? SystemOpenLauncherOverride { get; set; }
-
-    /// <summary>最近一次通过「系统播放器打开」启动的进程（自测观察与清理用）。</summary>
     private Process? LastSystemPlayerProcess { get; set; }
 
     private bool TryDispatchSelfTest()
     {
-        string? video = null;
-        Func<string, string, Task>? runner = null;
-        string mode = "default";
-        string defaultReport = "selftest-report.json";
+        string? video;
+        string mode, defaultReport;
+        Func<string, string, Task> runner;
         if (_selfTestEofVideo != null)
         {
-            video = _selfTestEofVideo;
-            mode = "eof";
-            defaultReport = "selftest-eof-report.json";
-            runner = RunEofSelfTestAsync;
+            (video, mode, defaultReport, runner) = (_selfTestEofVideo, "eof", "selftest-eof-report.json", RunEofSelfTestAsync);
         }
         else if (_selfTestMediaVideo != null)
         {
-            video = _selfTestMediaVideo;
-            mode = "media";
-            defaultReport = "selftest-media-report.json";
-            runner = RunMediaSelfTestAsync;
+            (video, mode, defaultReport, runner) = (_selfTestMediaVideo, "media", "selftest-media-report.json", RunMediaSelfTestAsync);
         }
         else if (_selfTestM5Video != null)
         {
-            video = _selfTestM5Video;
-            mode = "m5";
-            defaultReport = "selftest-m5-report.json";
-            runner = RunM5SelfTestAsync;
+            (video, mode, defaultReport, runner) = (_selfTestM5Video, "m5", "selftest-m5-report.json", RunM5SelfTestAsync);
         }
         else if (_selfTestM4Video != null)
         {
-            video = _selfTestM4Video;
-            mode = "m4";
-            defaultReport = "selftest-m4-report.json";
-            runner = RunM4SelfTestAsync;
+            (video, mode, defaultReport, runner) = (_selfTestM4Video, "m4", "selftest-m4-report.json", RunM4SelfTestAsync);
         }
         else if (_selfTestM3Video != null)
         {
-            video = _selfTestM3Video;
-            mode = "m3";
-            defaultReport = "selftest-m3-report.json";
-            runner = RunM3SelfTestAsync;
+            (video, mode, defaultReport, runner) = (_selfTestM3Video, "m3", "selftest-m3-report.json", RunM3SelfTestAsync);
         }
         else if (_selfTestM2Video != null)
         {
-            video = _selfTestM2Video;
-            mode = "m2";
-            defaultReport = "selftest-m2-report.json";
-            runner = RunM2SelfTestAsync;
+            (video, mode, defaultReport, runner) = (_selfTestM2Video, "m2", "selftest-m2-report.json", RunM2SelfTestAsync);
         }
         else if (_selfTestLibraryVideo != null)
         {
-            video = _selfTestLibraryVideo;
-            mode = "library";
-            defaultReport = "selftest-library-report.json";
-            runner = RunLibrarySelfTestAsync;
+            (video, mode, defaultReport, runner) = (_selfTestLibraryVideo, "library", "selftest-library-report.json", RunLibrarySelfTestAsync);
         }
         else if (_selfTestVideo != null)
         {
-            video = _selfTestVideo;
-            mode = _selfTestProxyFailure ? "proxy-failure" : "default";
-            defaultReport = "selftest-report.json";
-            runner = _selfTestProxyFailure ? RunProxyFailureSelfTestAsync : RunSelfTestAsync;
+            (video, mode, defaultReport, runner) = (
+                _selfTestVideo,
+                _selfTestProxyFailure ? "proxy-failure" : "default",
+                "selftest-report.json",
+                _selfTestProxyFailure ? RunProxyFailureSelfTestAsync : RunSelfTestAsync);
         }
-        if (video == null || runner == null)
+        else
         {
             return false;
         }
@@ -114,30 +78,16 @@ public sealed partial class MainWindow
     // ---------------------------------------------------------------- 无窗口验证模块分派（与 Avalonia 版一致）
 
     private async Task RunMediaSelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new MediaVerification(_tools).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
+        => ShutdownSelfTest((await new MediaVerification(_tools).RunAsync(videoPath, reportPath)).Passed);
 
     private async Task RunM5SelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new ImportBenchmarkVerification(_tools, _selfTestM5Count).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
+        => ShutdownSelfTest((await new ImportBenchmarkVerification(_tools, _selfTestM5Count).RunAsync(videoPath, reportPath)).Passed);
 
     private async Task RunM3SelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new BackupVerification(_tools).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
+        => ShutdownSelfTest((await new BackupVerification(_tools).RunAsync(videoPath, reportPath)).Passed);
 
     private async Task RunM2SelfTestAsync(string videoPath, string reportPath)
-    {
-        var report = await new SearchVerification(_tools).RunAsync(videoPath, reportPath);
-        ShutdownSelfTest(report.Passed);
-    }
-
-    // ---------------------------------------------------------------- 公共辅助
+        => ShutdownSelfTest((await new SearchVerification(_tools).RunAsync(videoPath, reportPath)).Passed);
 
     private void ShutdownSelfTest(bool passed)
     {
@@ -157,13 +107,38 @@ public sealed partial class MainWindow
         });
     }
 
-    private async Task<bool> WaitForFileLoadedAsync(long seqBefore, int timeoutMs, string? requirePath = null)
+    private async Task<MpvPlayer> InitSelfTestPlayerAsync(SelfTestReport report, string failureDetail)
     {
-        return await WaitUntilAsync(
+        ShowPlayerView();
+        bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
+        if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
+        report.AddCheck("libmpv 初始化", ready, ready ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}" : failureDetail);
+        if (!ready) throw new InvalidOperationException("libmpv 初始化失败");
+        return _player!;
+    }
+
+    private void FinishSelfTestReport(SelfTestReport report, string reportPath, Stopwatch total, string suffix = "", bool includeMpvErrors = true)
+    {
+        total.Stop();
+        report.TotalMs = total.ElapsedMilliseconds;
+        if (includeMpvErrors) AddMpvErrorCheck(report);
+        report.Passed = report.Errors.Count == 0 && report.Checks.Count > 0 && report.Checks.All(c => c.Passed);
+        WriteSelfTestReport(report, reportPath, suffix);
+    }
+
+    private static bool IsHardwareHwdec(string hw) => hw.Length > 0 && hw != "no" && !hw.StartsWith("sw", StringComparison.OrdinalIgnoreCase);
+
+    private static void SetMetrics(SelfTestReport report, params (string Key, object? Value)[] items)
+    {
+        foreach (var (key, value) in items)
+            report.Metrics[key] = value;
+    }
+
+    private Task<bool> WaitForFileLoadedAsync(long seqBefore, int timeoutMs, string? requirePath = null)
+        => WaitUntilAsync(
             () => _source.FileLoadedSeq > seqBefore && (requirePath == null || PathEquals(_source.LastLoadedPath, requirePath)),
             timeoutMs,
             30);
-    }
 
     private async Task<bool> WaitSeekSettledAsync(double target, double tolerance, int timeoutMs)
     {
@@ -171,28 +146,17 @@ public sealed partial class MainWindow
         int stable = 0;
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
-            if (_player != null && Math.Abs(_player.Position - target) <= tolerance)
-            {
-                if (++stable >= 3)
-                {
-                    return true;
-                }
-            }
-            else
-            {
-                stable = 0;
-            }
+            stable = _player != null && Math.Abs(_player.Position - target) <= tolerance ? stable + 1 : 0;
+            if (stable >= 3) return true;
             await Task.Delay(40); // 固定等待：状态轮询间隔
         }
         return false;
     }
 
-    /// <summary>
-    /// 触发与 KeyboardAccelerator 回调相同的处理函数（WinUI 无法在进程内构造按键路由事件；
-    /// 快捷键绑定本身由 Phase 1 小验证 v2 的真实 SendInput 注入覆盖）。
-    /// </summary>
+    /// <summary>触发与 KeyboardAccelerator 回调相同的处理函数（WinUI 无法进程内构造按键路由事件；快捷键绑定由 Phase 1 v2 SendInput 覆盖）。</summary>
     private void RaiseWindowKey(VirtualKey key)
     {
+        bool editing = _edit.IsEditing && !_vm.IsExporting;
         switch (key)
         {
             case VirtualKey.Space:
@@ -213,20 +177,20 @@ public sealed partial class MainWindow
             case VirtualKey.Down:
                 StepVolume(-5);
                 break;
-            case VirtualKey.I:
-                if (_edit.IsEditing && !_vm.IsExporting) _edit.SetStartFromPlayhead();
+            case VirtualKey.I when editing:
+                _edit.SetStartFromPlayhead();
                 break;
-            case VirtualKey.O:
-                if (_edit.IsEditing && !_vm.IsExporting) _edit.SetEndFromPlayhead();
+            case VirtualKey.O when editing:
+                _edit.SetEndFromPlayhead();
                 break;
-            case VirtualKey.S:
-                if (_edit.IsEditing && !_vm.IsExporting) _edit.SplitAtPlayhead();
+            case VirtualKey.S when editing:
+                _edit.SplitAtPlayhead();
                 break;
-            case VirtualKey.Escape:
-                if (_edit.IsEditing) _edit.ClearSelection();
+            case VirtualKey.Escape when _edit.IsEditing:
+                _edit.ClearSelection();
                 break;
-            case VirtualKey.Delete:
-                if (_edit.IsEditing && !_vm.IsExporting) _edit.RemoveSelectedSegment();
+            case VirtualKey.Delete when editing:
+                _edit.RemoveSelectedSegment();
                 break;
             case VirtualKey.Z:
                 OnCtrlZ();
@@ -257,57 +221,44 @@ public sealed partial class MainWindow
         return false;
     }
 
-    /// <summary>当前画质下拉选中的档位 key（Avalonia 版为 QualityOption，WinUI 侧包在 ComboBoxItem.Tag）。</summary>
-    private string SelectedQualityComboKey()
-        => QualityBox.SelectedItem is ComboBoxItem { Tag: QualityOption opt } ? opt.Key : "";
+    private string SelectedQualityComboKey() => QualityBox.SelectedItem is ComboBoxItem { Tag: QualityOption opt } ? opt.Key : "";
 
     private SelfTestReport NewSelfTestReport(string videoPath, string mode)
     {
-        var report = new SelfTestReport
-        {
-            VideoPath = videoPath,
-            LibmpvPath = _tools.LibmpvPath,
-        };
+        var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
         report.Metrics["selftest_mode"] = mode;
         return report;
     }
 
     private void AddMpvErrorCheck(SelfTestReport report)
     {
-        if (_player == null)
-        {
-            return;
-        }
+        if (_player == null) return;
         try
         {
             var allLogs = _player.GetRecentLogs(500);
             var errors = allLogs
                 .Where(l => l.StartsWith("[fatal]", StringComparison.Ordinal) || l.StartsWith("[error]", StringComparison.Ordinal))
                 .ToList();
-            report.Metrics["mpv_error_log_count"] = errors.Count;
-            report.AddCheck("mpv 运行日志无 error/fatal", errors.Count == 0,
-                errors.Count == 0 ? "0 条错误日志" : string.Join(" | ", errors.Take(5)));
+            SetMetrics(report, ("mpv_error_log_count", errors.Count));
+            report.AddCheck("mpv 运行日志无 error/fatal", errors.Count == 0, errors.Count == 0 ? "0 条错误日志" : string.Join(" | ", errors.Take(5)));
             report.RelevantMpvLogs = allLogs
-                .Where(l => l.Contains("hardware", StringComparison.OrdinalIgnoreCase)
-                            || l.Contains("hwdec", StringComparison.OrdinalIgnoreCase)
-                            || l.StartsWith("[error]", StringComparison.Ordinal)
-                            || l.StartsWith("[fatal]", StringComparison.Ordinal))
+                .Where(l => l.Contains("hardware", StringComparison.OrdinalIgnoreCase) || l.Contains("hwdec", StringComparison.OrdinalIgnoreCase)
+                    || l.StartsWith("[error]", StringComparison.Ordinal) || l.StartsWith("[fatal]", StringComparison.Ordinal))
                 .TakeLast(30)
                 .ToList();
         }
         catch
         {
-            // 忽略
+            /* 忽略 */
         }
     }
 
-    private static void WriteSelfTestReport(SelfTestReport report, string reportPath)
+    private static void WriteSelfTestReport(SelfTestReport report, string reportPath, string suffix = "")
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
-            var json = report.ToJson();
-            File.WriteAllText(reportPath, json, new UTF8Encoding(false));
+            File.WriteAllText(reportPath, report.ToJson(), new UTF8Encoding(false));
             Console.WriteLine($"[SELFTEST] report -> {reportPath}");
         }
         catch (Exception ex)
@@ -315,7 +266,7 @@ public sealed partial class MainWindow
             Console.WriteLine("[SELFTEST] failed to write report: " + ex.Message);
         }
         int passed = report.Checks.Count(c => c.Passed);
-        Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms");
+        Console.WriteLine($"[SELFTEST] RESULT {(report.Passed ? "PASS" : "FAIL")} checks={passed}/{report.Checks.Count} total={report.TotalMs} ms{suffix}");
         Console.Out.Flush();
     }
 }

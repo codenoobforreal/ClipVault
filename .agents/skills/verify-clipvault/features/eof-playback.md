@@ -4,26 +4,17 @@ ClipVault's embedded libmpv uses `keep-open=yes` and `keep-open-pause=yes`, so p
 
 ## Sub-features
 
-- EOF-1 `EofChanged` subscription sets `IsEnded`, snaps progress/time to duration, and shows button「重播」plus badge「已播放完毕」.
-- EOF-2 `TogglePlayPause`/Space at end (detected via `EofReached`, `IsEnded`, or near-duration position) seeks 0, clears ended state, resumes and advances.
-- EOF-3 Timeline click/drag scrub and ←/→ relative seek away from the end clear ended state immediately; new loads and source switches reset/recompute it.
-- EOF-4 Progress ignores the stale final `time-pos` (11.99) while ended at EOF.
+- EOF-1 `EofChanged` subscription sets `IsEnded`, snaps progress/time to duration, and shows button「重播」plus badge「已播放完毕」. EOF-2 `TogglePlayPause`/Space at end (detected via `EofReached`, `IsEnded`, or near-duration position) seeks 0, clears ended state, resumes and advances. EOF-3 timeline click/drag scrub and ←/→ relative seek away from the end clear ended state immediately; new loads and source switches reset/recompute it. EOF-4 progress ignores the stale final `time-pos` (11.99) while ended at EOF.
 
 ## How to get to it (user POV)
 
-- Open or drag a video and let it play to the end: last frame stays, button says「重播」, badge has「已播放完毕」, time shows total duration.
-- Click「重播」or press Space: playback restarts from 00:00 and the button returns to「暂停」.
-- Click/drag timeline or use ←/→ from the end: seek leaves the end and ended state clears.
+- Open or drag a video and let it play to the end: last frame stays, button says「重播」, badge has「已播放完毕」, time shows total duration. Click「重播」or press Space: playback restarts from 00:00 and the button returns to「暂停」. Click/drag timeline or use ←/→ from the end: seek leaves the end and ended state clears.
 
 ## Driving it with control-clipvault
 
 Preconditions: build target, test clip exists, no other `ClipVault.exe` running, interactive desktop.
 
-- **EOF self-test (isolated root):**
-  ```
-  dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name eof-selftest-dev --scenario eof --root .artifacts/verify-clipvault/roots/eof-verify
-  ```
-  Expect `selftest: PASS`; report `Metrics.selftest_mode == "eof"` with `eof_label == "重播"`, `eof_badge` containing「已播放完毕」, `eof_display_position_s == 12`.
+- **EOF self-test (isolated root):** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name eof-selftest-dev --scenario eof --root .artifacts/verify-clipvault/roots/eof-verify` — expect `selftest: PASS`; report `Metrics.selftest_mode == "eof"` with `eof_label == "重播"`, `eof_badge` containing「已播放完毕」, `eof_display_position_s == 12`.
 - **Packaged EOF:** add `--target dist`; expect `selftest: PASS`.
 - **Live UI capture:** launch with `--video testdata/clip_4k_h264.mp4 --root ...`, wait ≥13 s, screenshot; expect「重播」+ `00:12.00 / 00:12.00` + badge「已播放完毕」.
 - **Regressions:** rerun default `--selftest`, `--scenario proxy-failure`, and the M1–M5 and media scenarios on dev and dist; each expects `selftest: PASS`.

@@ -11,9 +11,7 @@ public sealed class MainViewModelTests
     public void DefaultStateIsPausedAndShowsPlay()
     {
         var vm = new MainViewModel();
-        Assert.IsTrue(vm.IsPaused);
-        Assert.IsFalse(vm.IsEnded);
-        Assert.AreEqual("播放", vm.PlayPauseLabel);
+        Assert.AreEqual((true, false, "播放"), (vm.IsPaused, vm.IsEnded, vm.PlayPauseLabel));
     }
 
     [TestMethod]
@@ -25,138 +23,95 @@ public sealed class MainViewModelTests
     {
         var vm = new MainViewModel();
         vm.ApplyPlaybackState(paused, ended);
-        Assert.AreEqual(expected, vm.PlayPauseLabel);
-        Assert.AreEqual(paused, vm.IsPaused);
-        Assert.AreEqual(ended, vm.IsEnded);
+        Assert.AreEqual((expected, paused, ended), (vm.PlayPauseLabel, vm.IsPaused, vm.IsEnded));
     }
 
     [TestMethod]
     public void ApplyPlaybackStateNotifiesPausedDerivedLabelPositionAndTime()
     {
-        var vm = new MainViewModel();
-        var raised = new List<string>();
-        vm.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName != null) raised.Add(e.PropertyName);
-        };
-
+        var (vm, raised) = Observed();
         vm.ApplyPlaybackState(paused: false, ended: false, positionSeconds: 12.5);
-
-        CollectionAssert.AreEqual(
-            new[] { nameof(MainViewModel.IsPaused), nameof(MainViewModel.PlayPauseLabel), nameof(MainViewModel.PositionSeconds), nameof(MainViewModel.TimeText) },
-            raised);
+        CollectionAssert.AreEqual(new[] { nameof(MainViewModel.IsPaused), nameof(MainViewModel.PlayPauseLabel),
+            nameof(MainViewModel.PositionSeconds), nameof(MainViewModel.TimeText) }, raised);
         Assert.AreEqual("00:12.50 / --:--", vm.TimeText);
     }
 
     [TestMethod]
     public void ApplyPlaybackStateWithSameValuesRaisesNoNotifications()
     {
-        var vm = new MainViewModel();
+        var (vm, raised) = Observed(includeNull: true);
         vm.ApplyPlaybackState(paused: false, ended: false, positionSeconds: 5);
-        var raised = new List<string?>();
-        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
-
+        raised.Clear();
         vm.ApplyPlaybackState(paused: false, ended: false, positionSeconds: 5);
-
-        Assert.AreEqual(0, raised.Count);
-        Assert.AreEqual("暂停", vm.PlayPauseLabel);
+        Assert.AreEqual((0, "暂停"), (raised.Count, vm.PlayPauseLabel));
     }
 
     [TestMethod]
     public void ResetForNewFileClearsEndedStateAndPosition()
     {
-        var vm = new MainViewModel();
-        vm.DurationSeconds = 12.0;
+        var vm = new MainViewModel { DurationSeconds = 12.0 };
         vm.ApplyPlaybackState(paused: true, ended: true, positionSeconds: 12.0);
-
         vm.ResetForNewFile(12.0);
-
-        Assert.IsTrue(vm.IsPaused);
-        Assert.IsFalse(vm.IsEnded);
-        Assert.AreEqual("播放", vm.PlayPauseLabel);
-        Assert.AreEqual(0, vm.PositionSeconds);
-        Assert.AreEqual("00:00.00 / 00:12.00", vm.TimeText);
+        Assert.AreEqual((true, false, "播放", 0.0, "00:00.00 / 00:12.00"), (vm.IsPaused, vm.IsEnded, vm.PlayPauseLabel, vm.PositionSeconds, vm.TimeText));
     }
 
     [TestMethod]
     public void FeedbackChannelsWriteOnlyTheirOwnProperty()
     {
-        var vm = new MainViewModel();
-        var raised = new List<string>();
-        vm.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName != null) raised.Add(e.PropertyName);
-        };
-
+        var (vm, raised) = Observed();
         vm.ReportStatus("状态栏");
         vm.ReportProxyStatus("代理就绪");
         vm.ReportExportFeedback("导出完成");
         vm.ReportBlockingNotice("缺少 ffmpeg");
-
-        Assert.AreEqual("状态栏", vm.StatusText);
-        Assert.AreEqual("代理就绪", vm.ProxyStatusText);
-        Assert.AreEqual("导出完成", vm.ExportStatusText);
-        Assert.AreEqual("缺少 ffmpeg", vm.NoticeText);
+        Assert.AreEqual(("状态栏", "代理就绪", "导出完成", "缺少 ffmpeg"), (vm.StatusText, vm.ProxyStatusText, vm.ExportStatusText, vm.NoticeText));
         Assert.IsTrue(vm.HasNotice);
-        CollectionAssert.AreEqual(
-            new[] { nameof(MainViewModel.StatusText), nameof(MainViewModel.ProxyStatusText), nameof(MainViewModel.ExportStatusText), nameof(MainViewModel.NoticeText), nameof(MainViewModel.HasNotice) },
-            raised);
+        CollectionAssert.AreEqual(new[] { nameof(MainViewModel.StatusText), nameof(MainViewModel.ProxyStatusText),
+            nameof(MainViewModel.ExportStatusText), nameof(MainViewModel.NoticeText), nameof(MainViewModel.HasNotice) }, raised);
     }
 
     [TestMethod]
     public void VolumePropertiesClampAndDeriveTextAndEffectiveMute()
     {
-        var vm = new MainViewModel();
-        var raised = new List<string>();
-        vm.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName != null) raised.Add(e.PropertyName);
-        };
-
-        Assert.AreEqual("100%", vm.VolumeText);
-        Assert.IsFalse(vm.IsMuted);
-        Assert.IsFalse(vm.IsEffectivelyMuted);
-        Assert.AreEqual("静音 (M)", vm.MuteTooltip);
-
+        var (vm, raised) = Observed();
+        Assert.AreEqual(("100%", false, false, "静音 (M)"), (vm.VolumeText, vm.IsMuted, vm.IsEffectivelyMuted, vm.MuteTooltip));
         vm.VolumePercent = 40;
-        Assert.AreEqual("40%", vm.VolumeText);
-        Assert.IsFalse(vm.IsEffectivelyMuted);
-        CollectionAssert.Contains(raised, nameof(MainViewModel.VolumePercent));
-        CollectionAssert.Contains(raised, nameof(MainViewModel.VolumeText));
-        CollectionAssert.Contains(raised, nameof(MainViewModel.IsEffectivelyMuted));
-
+        Assert.AreEqual(("40%", false), (vm.VolumeText, vm.IsEffectivelyMuted));
+        ContainsAll(raised, nameof(MainViewModel.VolumePercent), nameof(MainViewModel.VolumeText), nameof(MainViewModel.IsEffectivelyMuted));
         raised.Clear();
         vm.IsMuted = true;
-        Assert.IsTrue(vm.IsEffectivelyMuted);
-        Assert.AreEqual("取消静音 (M)", vm.MuteTooltip);
-        CollectionAssert.Contains(raised, nameof(MainViewModel.IsMuted));
-        CollectionAssert.Contains(raised, nameof(MainViewModel.IsEffectivelyMuted));
-        CollectionAssert.Contains(raised, nameof(MainViewModel.MuteTooltip));
-
+        Assert.AreEqual((true, "取消静音 (M)"), (vm.IsEffectivelyMuted, vm.MuteTooltip));
+        ContainsAll(raised, nameof(MainViewModel.IsMuted), nameof(MainViewModel.IsEffectivelyMuted), nameof(MainViewModel.MuteTooltip));
         vm.IsMuted = false;
         vm.VolumePercent = 0;
-        Assert.AreEqual("0%", vm.VolumeText);
-        Assert.IsTrue(vm.IsEffectivelyMuted);
-
+        Assert.AreEqual(("0%", true), (vm.VolumeText, vm.IsEffectivelyMuted));
         vm.VolumePercent = 250;
         Assert.AreEqual(100, vm.VolumePercent);
         vm.VolumePercent = -10;
         Assert.AreEqual(0, vm.VolumePercent);
         vm.VolumePercent = double.NaN;
         Assert.AreEqual(0, vm.VolumePercent);
-
         vm.VolumePercent = 70;
-        var again = new List<string?>();
-        vm.PropertyChanged += (_, e) => again.Add(e.PropertyName);
+        raised.Clear();
         vm.VolumePercent = 70;
-        Assert.AreEqual(0, again.Count);
+        Assert.AreEqual(0, raised.Count);
     }
 
     [TestMethod]
     public void FormatTimeHandlesHoursMinutesAndNegativeValues()
+        => Assert.AreEqual(("00:00.00", "01:05.20", "1:01:01"), (MainViewModel.FormatTime(-1), MainViewModel.FormatTime(65.2), MainViewModel.FormatTime(3661)));
+
+    private static (MainViewModel Vm, List<string?> Raised) Observed(bool includeNull = false)
     {
-        Assert.AreEqual("00:00.00", MainViewModel.FormatTime(-1));
-        Assert.AreEqual("01:05.20", MainViewModel.FormatTime(65.2));
-        Assert.AreEqual("1:01:01", MainViewModel.FormatTime(3661));
+        var vm = new MainViewModel();
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (includeNull || e.PropertyName != null)
+                raised.Add(e.PropertyName);
+        };
+        return (vm, raised);
     }
+
+    private static void ContainsAll(List<string?> raised, params string[] names)
+        => Array.ForEach(names, name => CollectionAssert.Contains(raised, name));
 }

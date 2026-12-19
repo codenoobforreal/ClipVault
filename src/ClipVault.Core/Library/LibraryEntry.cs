@@ -8,7 +8,6 @@ public sealed class LibraryEntry
     public long Id { get; set; }
     public string Code { get; set; } = "";
     public string Title { get; set; } = "";
-
     public double DurationSeconds { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
@@ -22,7 +21,6 @@ public sealed class LibraryEntry
     public long BitRate { get; set; }
     public long FileSize { get; set; }
     public string Container { get; set; } = "";
-
     public string FilePath { get; set; } = "";
     public string Fingerprint { get; set; } = "";
     public string FileStatus { get; set; } = "online";
@@ -34,7 +32,6 @@ public sealed class LibraryEntry
     public bool TitleIsPlaceholder { get; set; }
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
-
     public List<string> Actors { get; set; } = new();
     public List<string> Directors { get; set; } = new();
     public List<string> Categories { get; set; } = new();
@@ -44,8 +41,7 @@ public sealed class LibraryEntry
     public bool HasOriginalFile => FilePath.Length > 0;
     public string StatusText => IsPending ? "待关联" : IsOnline ? "在线" : "丢失";
 
-    public string TitleDisplay =>
-        !string.IsNullOrWhiteSpace(Title) ? Title
+    public string TitleDisplay => !string.IsNullOrWhiteSpace(Title) ? Title
         : !string.IsNullOrWhiteSpace(Code) ? Code
         : OriginalFileName.Length > 0 ? OriginalFileName
         : Path.GetFileName(FilePath);
@@ -56,81 +52,58 @@ public sealed class LibraryEntry
     public string FpsText => Fps > 0 ? $"{Fps:0.##} fps" : "";
     public string SizeText => FileSize > 0 ? MediaProbe.FormatSize(FileSize) : "";
 
-    public string VideoCodecDisplay
-    {
-        get
+    public string VideoCodecDisplay =>
+        (VideoCodec.ToLowerInvariant() switch
         {
-            var baseName = VideoCodec.ToLowerInvariant() switch
-            {
-                "h264" => "H.264",
-                "hevc" => "HEVC",
-                "av1" => "AV1",
-                "vp9" => "VP9",
-                "vp8" => "VP8",
-                "mpeg4" => "MPEG-4",
-                "mpeg2video" => "MPEG-2",
-                "" => "",
-                var other => other.ToUpperInvariant(),
-            };
-            if (baseName.Length == 0) return "";
-            return string.IsNullOrWhiteSpace(VideoProfile) ? baseName : $"{baseName} {VideoProfile}";
-        }
-    }
+            "h264" => "H.264",
+            "hevc" => "HEVC",
+            "av1" => "AV1",
+            "vp9" => "VP9",
+            "vp8" => "VP8",
+            "mpeg4" => "MPEG-4",
+            "mpeg2video" => "MPEG-2",
+            "" => "",
+            var other => other.ToUpperInvariant(),
+        }) is { Length: > 0 } b
+            ? (string.IsNullOrWhiteSpace(VideoProfile) ? b : $"{b} {VideoProfile}")
+            : "";
 
-    public string TechnicalSummary
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (Container.Length > 0) parts.Add(Container);
-            if (VideoCodecDisplay.Length > 0) parts.Add(VideoCodecDisplay);
-            if (ResolutionText.Length > 0) parts.Add(ResolutionText);
-            if (FpsText.Length > 0) parts.Add(FpsText);
-            if (PixelFormat.Length > 0) parts.Add(PixelFormat);
-            if (BitRate > 0) parts.Add($"{BitRate / 1_000_000.0:0.0} Mbps");
-            if (SizeText.Length > 0) parts.Add(SizeText);
-            if (AudioCodec.Length > 0)
-            {
-                var audio = new List<string> { "音频", AudioCodec.ToUpperInvariant() };
-                if (AudioSampleRate > 0) audio.Add($"{AudioSampleRate / 1000.0:0.#} kHz");
-                if (AudioChannels > 0) audio.Add($"{AudioChannels} ch");
-                parts.Add(string.Join(' ', audio));
-            }
-            return string.Join(" · ", parts);
-        }
-    }
+    public string TechnicalSummary => JoinParts(
+        " · ",
+        Container,
+        VideoCodecDisplay,
+        ResolutionText,
+        FpsText,
+        PixelFormat,
+        BitRate > 0 ? $"{BitRate / 1_000_000.0:0.0} Mbps" : "",
+        SizeText,
+        AudioCodec.Length == 0
+            ? ""
+            : string.Join(
+                ' ',
+                new List<string> { "音频", AudioCodec.ToUpperInvariant() }
+                    .Concat(AudioSampleRate > 0 ? [$"{AudioSampleRate / 1000.0:0.#} kHz"] : [])
+                    .Concat(AudioChannels > 0 ? [$"{AudioChannels} ch"] : [])));
 
     public string ListSummary
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (DurationText != "--:--") parts.Add(DurationText);
-            if (ResolutionText.Length > 0) parts.Add(ResolutionText);
-            if (VideoCodecDisplay.Length > 0) parts.Add(VideoCodecDisplay);
-            if (SizeText.Length > 0) parts.Add(SizeText);
-            return string.Join(" · ", parts);
-        }
-    }
+        => JoinParts(" · ", DurationText != "--:--" ? DurationText : "", ResolutionText, VideoCodecDisplay, SizeText);
 
     public string PeopleSummary
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (Actors.Count > 0) parts.Add("演员：" + string.Join("、", Actors));
-            if (Directors.Count > 0) parts.Add("导演：" + string.Join("、", Directors));
-            if (Categories.Count > 0) parts.Add("类别：" + string.Join("、", Categories));
-            return string.Join("　", parts);
-        }
-    }
+        => JoinParts(
+            "　",
+            Actors.Count > 0 ? "演员：" + string.Join("、", Actors) : "",
+            Directors.Count > 0 ? "导演：" + string.Join("、", Directors) : "",
+            Categories.Count > 0 ? "类别：" + string.Join("、", Categories) : "");
+
+    private static string JoinParts(string separator, params string[] parts)
+        => string.Join(separator, parts.Where(p => p.Length > 0));
 
     private static string MainViewModelFormatTime(double seconds)
     {
         var ts = TimeSpan.FromSeconds(seconds);
-        if (ts.TotalHours >= 1)
-            return $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}";
-        return $"{ts.Minutes:00}:{ts.Seconds:00}";
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
+            : $"{ts.Minutes:00}:{ts.Seconds:00}";
     }
 }
 
@@ -141,7 +114,6 @@ public sealed class IngestResult
     public LibraryEntry Entry { get; init; } = new();
 }
 
-/// <summary>批量入库项：已完成探测与指纹计算后的文件信息（入库核心的内部输入）。</summary>
 internal sealed class IngestBatchItem
 {
     public string Path { get; init; } = "";
