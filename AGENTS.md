@@ -13,6 +13,7 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 ## 协作约定
 
 - 进度报告：先给证据（gate/selftest 的 PASS/FAIL、检查数或 `.artifacts` 路径），再列已完成、未完成、下一步。
+- 等待长任务：gate / pack / selftest 等有界命令前台运行并给足超时（≤10 分钟）；后台启动后等待完成通知或进程自动结束，不用 shell `sleep N; tail` 轮询（只是空等，浪费回合且像故意拖慢）。
 - 质量关口与发布在本地完成；远端只作存档，连不上不阻塞。
 - 合并前 gate 全绿；本地直接合并进 `main`，无 PR/审批/远端 required check。
 - 备份：`git push origin main`；远端只认 `main` 一个长期分支。
