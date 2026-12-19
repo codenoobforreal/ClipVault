@@ -11,6 +11,8 @@
 // 再次运行时只要该步骤声明的输入（源码/工程配置/运行时/测试片/场景参数 + dotnet 版本）内容未变且
 // 产物仍在，就直接沿用上次 PASS 并打印 [REUSE ...]，不重复编译/测试/启动窗口。任何输入变化都会让
 // 指纹失效自动重跑；FAIL 结论从不复用；--full 的 PASS 可被同输入的 --fast 复用，反之不行。
+// 规则步例外：它的 PASS 记录由 check-repeated-mistakes.cs 维护并与 .githooks/pre-commit 共用，
+// 避免 gate 刚查完、提交时 hook 再完整扫一遍。
 //
 // 严格档来源：src/ClipVault.Win/ClipVault.Win.csproj 的 AnalysisMode=Recommended +
 // TreatWarningsAsErrors=true，所以「构建」这一步本身等价于 clippy 以错误级别生效；
@@ -115,22 +117,19 @@ string[] runtimeDirs = ["runtime/ffmpeg"];
 string[] runtimeFiles = ["runtime/libmpv/win-x64/libmpv-2.dll", SmokeVideo];
 string[] runtimeInputFiles = [.. rootConfigFiles, .. runtimeFiles];
 string controlHelperRel = ".agents/skills/verify-clipvault/scripts/control_clipvault.cs";
-// 规则步还依赖 git 状态（历史提交主题、主工作树洁净、hooks 配置、HEAD），这些不是普通文件，单独计入指纹。
-string rulesGitState = string.Join("\n", [
-    "head=" + GitOutput(root, "rev-parse", "HEAD"),
-    "branch=" + GitOutput(root, "rev-parse", "--abbrev-ref", "HEAD"),
-    "hooks=" + GitOutput(root, "config", "core.hooksPath"),
-    "subjects=" + GitOutput(root, "log", "-20", "--pretty=%s"),
-    "status=" + GitOutput(root, "status", "--porcelain=v1", "--untracked-files=normal"),
-]);
 
 var steps = new List<Step>
 {
-    new("rules", "规则", true,
-        ["src", "tests", "scripts", ".agents", ".githooks", "docs/releases"],
-        ["README.md", "AGENTS.md", "GLOSSARY.md", "GLOSSARY-MAP.md", "THIRD-PARTY-NOTICES.md", ".editorconfig", "global.json"],
-        ["rules-git:" + rulesGitState], [],
-        () => RunStep("dotnet", root, ["run", Path.Combine(root, "scripts", "check-repeated-mistakes.cs")])),
+    // 规则步的 PASS 记录由 check-repeated-mistakes.cs 自己维护（.artifacts/guard-rails/stamp.json），
+    // gate 与 .githooks/pre-commit 共用同一条记录；输出去重交给它，gate 这里不再叠加第二份指纹。
+    // --fresh 直接透传，强制重扫并刷新记录。
+    new("rules", "规则", false, [], [], [], [],
+        () =>
+        {
+            string checker = Path.Combine(root, "scripts", "check-repeated-mistakes.cs");
+            string[] ruleArgs = fresh ? ["run", checker, "--", "--fresh"] : ["run", checker];
+            return RunStep("dotnet", root, ruleArgs);
+        }),
     new("build", "构建", true, codeDirs, rootConfigFiles, [], [winExeRel, testsDllRel],
         () =>
         {
@@ -434,8 +433,6 @@ static string ReadCsprojProperty(string csprojPath, string name, string? fallbac
     }
     return fallback ?? throw new InvalidOperationException($"无法从 {csprojPath} 读取 <{name}>");
 }
-
-static string GitOutput(string workdir, params string[] gitArgs) => RunCapture("git", workdir, gitArgs).Trim();
 
 // --------------------------------------------------------------------------- steps
 

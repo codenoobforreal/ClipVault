@@ -114,9 +114,18 @@
 //   dotnet run scripts/check-repeated-mistakes.cs                     # working tree
 //   dotnet run scripts/check-repeated-mistakes.cs -- --ref <git-ref>  # historical tree (proof)
 //   dotnet run scripts/check-repeated-mistakes.cs -- --commit-msg <file>  # one commit message (hook)
+//   dotnet run scripts/check-repeated-mistakes.cs -- --fresh          # ignore the working-tree PASS stamp
+//
+// Working-tree PASS is recorded in .artifacts/guard-rails/stamp.json keyed by an input fingerprint
+// (scanned files + git state + this script's own content). gate's rules step and .githooks/pre-commit
+// share that one record, so the hook does not rescan a tree gate just proved; any input change
+// invalidates it, FAIL never stores a record, and --fresh forces a real rescan.
 
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -131,11 +140,13 @@ const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 
 const int CommitCount = 20;
+const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, and selftest-evidence-snapshot rules intact";
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 
 string? gitRef = null;
 string? commitMsgPath = null;
+bool fresh = false;
 for (int i = 0; i < args.Length; i++)
 {
     if (args[i] is "-h" or "--help")
@@ -143,7 +154,13 @@ for (int i = 0; i < args.Length; i++)
         Console.WriteLine("Repeated-mistake guard rails; the numbered rule list is the header comment of scripts/check-repeated-mistakes.cs.");
         Console.WriteLine("  --ref <git-ref>        scan that commit's tree instead of the working tree");
         Console.WriteLine("  --commit-msg <file>    check one commit message file (used by .githooks/commit-msg)");
+        Console.WriteLine("  --fresh                ignore the working-tree PASS stamp and rescan");
         return 0;
+    }
+    if (args[i] == "--fresh")
+    {
+        fresh = true;
+        continue;
     }
     if (args[i] == "--ref")
     {
@@ -193,6 +210,18 @@ catch (Exception ex)
 {
     Console.Error.WriteLine($"FAIL: {ex.Message}");
     return 2;
+}
+
+string stampPath = Path.Combine(root, ".artifacts", "guard-rails", "stamp.json");
+string? fingerprint = null;
+if (gitRef is null)
+{
+    fingerprint = WorkingTreeFingerprint(root);
+    if (!fresh && TryReadStamp(stampPath, fingerprint) is { } stampFinishedAt)
+    {
+        Console.WriteLine($"PASS [working tree] {PassSummary}（REUSE 沿用 {stampFinishedAt} 的 PASS，记录 .artifacts/guard-rails/stamp.json）");
+        return 0;
+    }
 }
 
 try
@@ -249,6 +278,10 @@ catch (Exception ex)
 string where = gitRef is null ? "working tree" : $"ref {gitRef}";
 if (errors.Count > 0)
 {
+    if (fingerprint is not null)
+    {
+        DeleteStampFile(stampPath);
+    }
     Console.WriteLine($"FAIL [{where}] {errors.Count} repeated-mistake violation(s):");
     foreach (var err in errors.Take(300))
     {
@@ -260,8 +293,154 @@ if (errors.Count > 0)
     }
     return 1;
 }
-Console.WriteLine($"PASS [{where}] playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, and selftest-evidence-snapshot rules intact");
+if (fingerprint is not null)
+{
+    SaveStampFile(stampPath, fingerprint);
+}
+Console.WriteLine($"PASS [{where}] {PassSummary}");
 return 0;
+
+// --------------------------------------------------------------------------- PASS stamp
+
+static string WorkingTreeFingerprint(string root)
+{
+    string[] skippedDirs = [".git", "bin", "obj", ".artifacts", "dist", ".scratch"];
+    string[] coarseDirs = ["runtime", "testdata", "data", "proxies", "thumbs", "backups", "licenses"];
+    var files = new List<string>();
+    var pending = new Stack<string>();
+    pending.Push(root);
+    while (pending.Count > 0)
+    {
+        string dir = pending.Pop();
+        foreach (var sub in Directory.EnumerateDirectories(dir))
+        {
+            if (!skippedDirs.Contains(Path.GetFileName(sub)))
+            {
+                pending.Push(sub);
+            }
+        }
+        files.AddRange(Directory.EnumerateFiles(dir));
+    }
+    files.Sort(StringComparer.Ordinal);
+
+    var manifest = new StringBuilder();
+    foreach (var path in files)
+    {
+        string rel = Path.GetRelativePath(root, path).Replace('\\', '/');
+        manifest.Append(rel);
+        bool isFfmpegExe = rel.StartsWith("runtime/ffmpeg/", StringComparison.Ordinal) &&
+                           (rel.EndsWith("/ffmpeg.exe", StringComparison.OrdinalIgnoreCase) ||
+                            rel.EndsWith("/ffprobe.exe", StringComparison.OrdinalIgnoreCase));
+        bool isCoarse = coarseDirs.Any(d => rel == d || rel.StartsWith(d + "/", StringComparison.Ordinal));
+        if (isCoarse && !isFfmpegExe)
+        {
+            // 大二进制/运行时目录只记大小与修改时间（规则 8 只读 exe 的导入表，DLL 只看文件名）。
+            var info = new FileInfo(path);
+            manifest.Append('\0').Append(info.Length).Append('\0').Append(info.LastWriteTimeUtc.Ticks);
+        }
+        else
+        {
+            manifest.Append('\0').Append(FileContentHash(path));
+        }
+        manifest.Append('\n');
+    }
+
+    string[] gitTokens =
+    [
+        "head=" + RunGit(root, ["rev-parse", "HEAD"], throwOnError: false).Trim(),
+        "branch=" + RunGit(root, ["rev-parse", "--abbrev-ref", "HEAD"], throwOnError: false).Trim(),
+        "hooks=" + RunGit(root, ["config", "--get", "core.hooksPath"], throwOnError: false).Trim(),
+        "subjects=" + RunGit(root, ["log", $"-{CommitCount}", "--format=%s"], throwOnError: false),
+        "tracked=" + RunGit(root, ["ls-files"], throwOnError: false),
+        "config=" + RunGit(root, ["config", "--local", "--list"], throwOnError: false),
+        "status=" + NormalizedStatus(root),
+    ];
+    foreach (var token in gitTokens)
+    {
+        manifest.Append("git:").Append(token.Replace("\r", "")).Append('\n');
+    }
+    return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToString())));
+}
+
+static string NormalizedStatus(string root)
+{
+    var entries = new List<string>();
+    foreach (var raw in SplitLines(RunGit(root, ["status", "--porcelain=v1", "--untracked-files=all"], throwOnError: false)))
+    {
+        if (raw.Length < 4)
+        {
+            continue;
+        }
+        // 去掉 XY 两列状态位：git add 前后（未暂存 <-> 已暂存）同一改动集保持同一指纹。
+        entries.Add(raw[3..].Trim());
+    }
+    entries.Sort(StringComparer.Ordinal);
+    return string.Join('|', entries);
+}
+
+static string FileContentHash(string path)
+{
+    try
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+    catch (Exception)
+    {
+        // 读不到的文件给一次性盐值：本次指纹无法与旧记录匹配，不会基于不确定输入复用。
+        return "unreadable-" + Guid.NewGuid().ToString("N");
+    }
+}
+
+static string? TryReadStamp(string stampPath, string fingerprint)
+{
+    if (!File.Exists(stampPath))
+    {
+        return null;
+    }
+    try
+    {
+        var node = JsonNode.Parse(File.ReadAllText(stampPath));
+        if (node?["passed"]?.GetValue<bool>() == true &&
+            node?["fingerprint"]?.GetValue<string>() == fingerprint &&
+            node?["finishedAt"]?.GetValue<string>() is { Length: > 0 } finishedAt)
+        {
+            return finishedAt;
+        }
+    }
+    catch (Exception)
+    {
+        // 记录损坏按无记录处理，重新扫描并覆盖
+    }
+    return null;
+}
+
+static void SaveStampFile(string stampPath, string fingerprint)
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(stampPath)!);
+    var node = new JsonObject
+    {
+        ["fingerprint"] = fingerprint,
+        ["passed"] = true,
+        ["finishedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+    };
+    File.WriteAllText(stampPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+}
+
+static void DeleteStampFile(string stampPath)
+{
+    try
+    {
+        if (File.Exists(stampPath))
+        {
+            File.Delete(stampPath);
+        }
+    }
+    catch (IOException)
+    {
+        // 旧记录删除失败不影响本次结论
+    }
+}
 
 // --------------------------------------------------------------------------- rules 1+2
 

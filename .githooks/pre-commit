@@ -2,8 +2,9 @@
 # 秒级档：只跑纯静态规则检查（进程边界 / 状态所有者 / 版本来源 / 色值 / 脚本语言 / 历史提交主题）。
 #
 # 这里不做任何判断——逻辑全在 scripts/check-repeated-mistakes.cs 里，hook 与门禁共用同一份规则，
-# 免得两边各写一份正则后慢慢漂移。严格构建与格式校验留给 gate --fast 和 CI：
-# 放进每次提交会让提交多等一次编译。
+# 免得两边各写一份正则后慢慢漂移。PASS 记录（.artifacts/guard-rails/stamp.json）也与 gate 规则步
+# 共用：输入未变时直接复用，gate 刚跑完紧接着提交不会重新完整扫描。
+# 严格构建与格式校验留给 gate --fast 和 CI：放进每次提交会让提交多等一次编译。
 #
 # 断网可用：这条命令只依赖 .NET SDK 与仓库内文件。
 exec dotnet run scripts/check-repeated-mistakes.cs
