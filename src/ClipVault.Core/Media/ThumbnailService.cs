@@ -10,11 +10,11 @@ public static class ThumbnailService
     private const long MinUsableBytes = 500;
     private static readonly int[] ProxyHeights = [480, 720, 1080];
 
-    public static string StripPath(string fingerprint) => Path.Combine(AppPaths.ThumbsDir, $"{fingerprint}{Suffix}");
+    public static string StripPath(string fingerprint, string? directory = null) => Path.Combine(directory ?? MediaCache.ThumbsDirectory, $"{fingerprint}{Suffix}");
 
     // 放大后的视口缩略图条：覆盖 [rangeStart, rangeEnd]，按 0.01 秒量化做缓存键。
-    public static string RangeStripPath(string fingerprint, double rangeStart, double rangeEnd) =>
-        Path.Combine(AppPaths.ThumbsDir, $"{fingerprint}_view_{FormatRangeSeconds(rangeStart)}_{FormatRangeSeconds(rangeEnd)}{Suffix}");
+    public static string RangeStripPath(string fingerprint, double rangeStart, double rangeEnd, string? directory = null) =>
+        Path.Combine(directory ?? MediaCache.ThumbsDirectory, $"{fingerprint}_view_{FormatRangeSeconds(rangeStart)}_{FormatRangeSeconds(rangeEnd)}{Suffix}");
 
     private static string FormatRangeSeconds(double seconds) => Math.Max(0, seconds).ToString("000000.00", CultureInfo.InvariantCulture);
 
@@ -22,7 +22,7 @@ public static class ThumbnailService
     {
         try
         {
-            string dir = directory ?? AppPaths.ThumbsDir;
+            string dir = directory ?? MediaCache.ThumbsDirectory;
             if (!Directory.Exists(dir)) return;
             var files = Directory.GetFiles(dir, "*_view_*_strip.jpg");
             if (files.Length > MaxRangeStrips)
@@ -35,7 +35,7 @@ public static class ThumbnailService
     }
 
     public static async Task<string> EnsureRangeStripAsync(string ffmpegPath, string sourcePath, string fingerprint, double durationSeconds,
-        double rangeStart, double rangeEnd, IMediaProcess? process = null, CancellationToken ct = default)
+        double rangeStart, double rangeEnd, IMediaProcess? process = null, string? directory = null, CancellationToken ct = default)
     {
         ValidateInputs(ffmpegPath, fingerprint, "视口缩略图条");
         double dur = durationSeconds > 0 ? durationSeconds : 0;
@@ -47,7 +47,7 @@ public static class ThumbnailService
         if (dur > 0 && end > dur) end = Math.Round(dur, 2);
         if (end <= start) throw new ArgumentException("视口区间无效", nameof(rangeEnd));
 
-        var outPath = RangeStripPath(fingerprint, start, end);
+        var outPath = RangeStripPath(fingerprint, start, end, directory);
         if (IsUsableFile(outPath)) return TouchRangeStrip(outPath);
         var actualSource = ResolveSource(sourcePath, fingerprint);
         double span = end - start;
@@ -76,10 +76,10 @@ public static class ThumbnailService
 
     // 渐进式生成整片缩略图条（仅进入剪辑台后调用）：单帧用输入侧 -ss 快速定位并逐帧回调，全部完成后拼接提交。
     public static async Task<string> EnsureStripProgressiveAsync(string ffmpegPath, string sourcePath, string fingerprint, double durationSeconds,
-        Func<int, string, Task>? onFrameReady = null, IMediaProcess? process = null, CancellationToken ct = default)
+        Func<int, string, Task>? onFrameReady = null, IMediaProcess? process = null, string? directory = null, CancellationToken ct = default)
     {
         ValidateInputs(ffmpegPath, fingerprint, "缩略图条");
-        var outPath = StripPath(fingerprint);
+        var outPath = StripPath(fingerprint, directory);
         if (IsUsableFile(outPath)) return outPath;
         var actualSource = ResolveSource(sourcePath, fingerprint);
         double dur = durationSeconds > 0 ? durationSeconds : 10;
@@ -124,14 +124,14 @@ public static class ThumbnailService
         }
     }
 
-    public static string PickSource(string originalPath, string fingerprint) =>
-        ProxyHeights.Select(h => ProxyService.ProxyPath(fingerprint, h)).FirstOrDefault(ProxyService.IsUsableFile) ?? originalPath;
+    public static string PickSource(string originalPath, string fingerprint, string? proxiesDirectory = null) =>
+        ProxyHeights.Select(h => ProxyService.ProxyPath(fingerprint, h, proxiesDirectory)).FirstOrDefault(ProxyService.IsUsableFile) ?? originalPath;
 
     public static async Task<string> EnsureStripAsync(string ffmpegPath, string sourcePath, string fingerprint, double durationSeconds,
-        IMediaProcess? process = null, CancellationToken ct = default)
+        IMediaProcess? process = null, string? directory = null, CancellationToken ct = default)
     {
         ValidateInputs(ffmpegPath, fingerprint, "缩略图条");
-        var outPath = StripPath(fingerprint);
+        var outPath = StripPath(fingerprint, directory);
         if (IsUsableFile(outPath)) return outPath;
         var actualSource = ResolveSource(sourcePath, fingerprint);
         double dur = durationSeconds > 0 ? durationSeconds : 10;

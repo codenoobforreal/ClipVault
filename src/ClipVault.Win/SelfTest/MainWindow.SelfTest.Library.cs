@@ -29,7 +29,7 @@ public sealed partial class MainWindow
         var total = Stopwatch.StartNew();
         int exitCode = 1;
 
-        string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-library-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-library-{Guid.NewGuid():N}");
         string tempDb = Path.Combine(tempDir, "library.db");
         LibraryStore? testStore = null;
         bool restoredUi = false;
@@ -37,6 +37,7 @@ public sealed partial class MainWindow
         try
         {
             Directory.CreateDirectory(tempDir);
+            var selftestAssets = new AssetStore(Path.Combine(tempDir, "assets"));
             if (_tools.FfprobePath.Length == 0)
                 throw new InvalidOperationException("未找到 ffprobe.exe，无法运行媒体库自测");
 
@@ -44,7 +45,7 @@ public sealed partial class MainWindow
             await new LibraryCoreVerification(_tools).RunAsync(videoPath, tempDir, report);
 
             // 窗口壳自备最小数据：界面绑定、保存、重新探测、外部播放器与删除确认
-            testStore = new LibraryStore(tempDb);
+            testStore = new LibraryStore(tempDb, selftestAssets);
             testStore.Initialize();
             var probe = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath);
             string fp = await Task.Run(() => Fingerprint.ComputeQuick(videoPath));
@@ -61,27 +62,28 @@ public sealed partial class MainWindow
             var fakeInfo = new MediaInfo { Path = smallA, FormatName = "mov,mp4,m4a,3gp,3g2,mj2", Duration = 2.0, Size = 8192, BitRate = 32768 };
             var smallIngest = testStore.Ingest(smallA, fakeInfo, smallFp);
             File.Move(smallA, smallB);
-            var reopened = new LibraryStore(tempDb);
+            var reopened = new LibraryStore(tempDb, selftestAssets);
             reopened.Initialize();
 
             // ---------- 8. 媒体库界面：列表、选中回填、保存、重新探测 ----------
             ShowLibraryView();
-            LibraryView.Workspace.UseStore(reopened);
-            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
+            LibraryView.Workspace.AttachStore(reopened);
+            await LibraryView.Workspace.ReloadAsync();
+            await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
             var vm = LibraryView.Workspace.ViewModel;
             bool uiLoaded = PlayerRoot.Visibility != Visibility.Visible && LibraryRoot.Visibility == Visibility.Visible
                 && vm.Entries.Count == 2
                 && vm.SelectedEntry?.Id == ingest.EntryId
-                && vm.EditCode == "M1-UT-001"
-                && vm.EditTitle == "ClipVault M1 元数据测试"
+                && vm.EditDraft.GetText("Code") == "M1-UT-001"
+                && vm.EditDraft.GetText("Title") == "ClipVault M1 元数据测试"
                 && vm.IsOnline
                 && vm.TechnicalSummary.Contains("3840×2160");
             bool libraryUiPlayerVisible = PlayerRoot.Visibility == Visibility.Visible;
             bool libraryUiLibraryVisible = LibraryRoot.Visibility == Visibility.Visible;
             int libraryUiEntryCount = vm.Entries.Count;
             string libraryUiSelectedTitle = vm.SelectedEntry?.TitleDisplay ?? "无";
-            string libraryUiEditCode = vm.EditCode;
-            string libraryUiEditTitle = vm.EditTitle;
+            string libraryUiEditCode = vm.EditDraft.GetText("Code");
+            string libraryUiEditTitle = vm.EditDraft.GetText("Title");
             string libraryUiTechnicalSummary = vm.TechnicalSummary;
             report.AddCheck("媒体库界面加载列表并回填编辑字段", uiLoaded,
                 $"PlayerRoot.Visible={libraryUiPlayerVisible}，LibraryView.Visible={libraryUiLibraryVisible}，条目数={libraryUiEntryCount}，选中={libraryUiSelectedTitle}，编号框={libraryUiEditCode}，标题框={libraryUiEditTitle}，技术摘要={libraryUiTechnicalSummary}");
@@ -95,8 +97,9 @@ public sealed partial class MainWindow
                     return Task.FromResult<IReadOnlyList<string>>(new[] { videoPath });
                 },
             };
-            var wsFlow = new LibraryWorkspace(flowUi, _tools.FfprobePath);
-            wsFlow.UseStore(reopened);
+            var wsFlow = new LibraryWorkspace(flowUi, _tools.FfprobePath, selftestAssets);
+            wsFlow.AttachStore(reopened);
+            await wsFlow.ReloadAsync();
             List<IngestResult> uiIngest = await wsFlow.PickAndIngestAsync();
             var flowVm = wsFlow.ViewModel;
             bool uiIngestOk = libraryPickerCalled && uiIngest.Count == 1 && !uiIngest[0].Created && uiIngest[0].EntryId == ingest.EntryId
@@ -105,11 +108,11 @@ public sealed partial class MainWindow
             string flowStatusText = flowVm.StatusText;
             report.AddCheck("文件选择器入口：媒体库入库（已存在原片复用）", uiIngestOk,
                 $"选择器被调用={libraryPickerCalled}，结果数={uiIngest.Count}，created={(uiIngest.Count > 0 ? uiIngest[0].Created.ToString() : "无")}，id={(uiIngest.Count > 0 ? uiIngest[0].EntryId : 0)}，条目数={flowEntryCount}，状态栏={flowStatusText}");
-            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
+            await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
 
-            vm.EditTitle = "界面保存的新标题";
-            vm.EditActors = "演员甲、演员丙；演员乙";
-            bool savedUi = LibraryView.Workspace.SaveSelectedMetadata();
+            vm.EditDraft.SetText("Title", "界面保存的新标题");
+            vm.EditDraft.SetText("Actors", "演员甲、演员丙；演员乙");
+            bool savedUi = await LibraryView.Workspace.SaveSelectedMetadataAsync();
             var afterUiSave = reopened.GetById(ingest.EntryId)!;
             bool uiSaveOk = savedUi && afterUiSave.Title == "界面保存的新标题"
                 && afterUiSave.Actors.SequenceEqual(LibrarySavedActors)
@@ -128,7 +131,7 @@ public sealed partial class MainWindow
                 $"成功={reprobed}，{afterReprobe.Width}×{afterReprobe.Height}，{afterReprobe.VideoCodec}，状态栏={reprobeStatusText}");
 
             // ---------- 8a. 真实外部播放器进程启动（系统默认播放器） ----------
-            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
+            await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
             LastSystemPlayerProcess = null;
             OpenEntryWithSystemPlayer(afterReprobe);
             var ext = LastSystemPlayerProcess;
@@ -249,11 +252,11 @@ public sealed partial class MainWindow
                 $"选择器被调用={playerPickerCalled}，加载完成={pickLoaded}，PlayerRoot.Visible={pickPlayerVisible}");
 
             ShowLibraryView();
-            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
+            await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
 
             // ---------- 10a. 删除确认对话框：取消保留条目 ----------
             ShowLibraryView();
-            LibraryView.Workspace.ReloadSelecting(smallIngest.EntryId);
+            await LibraryView.Workspace.ReloadAsync(smallIngest.EntryId);
             string dialogMessage = "", dialogConfirmLabel = "";
             ConfirmDialog.OpenedHook = d =>
             {
@@ -270,7 +273,7 @@ public sealed partial class MainWindow
                 $"对话框文案=「{dialogMessage}」，确认按钮=「{dialogConfirmLabel}」，返回={cancelDeleted}，条目仍存在={reopened.GetById(smallIngest.EntryId) != null}");
 
             // ---------- 10b. 删除确认对话框：确认后删除并级联清理 ----------
-            LibraryView.Workspace.ReloadSelecting(ingest.EntryId);
+            await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
             string confirmMessage = "";
             ConfirmDialog.OpenedHook = d =>
             {
@@ -310,7 +313,8 @@ public sealed partial class MainWindow
         {
             try
             {
-                LibraryView.Workspace.UseStore(AppServices.Library);
+                LibraryView.Workspace.AttachStore(AppServices.Library);
+                await LibraryView.Workspace.ReloadAsync();
                 ShowPlayerView();
                 restoredUi = true;
             }

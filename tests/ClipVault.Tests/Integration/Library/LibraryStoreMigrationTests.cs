@@ -35,7 +35,7 @@ public sealed class LibraryStoreMigrationTests
                 """;
             cmd.ExecuteNonQuery();
         }
-        var store = new LibraryStore(db);
+        var store = new LibraryStore(db, TestPaths.NewAssets());
         store.Initialize();
         store.Initialize();
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

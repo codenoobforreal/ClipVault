@@ -35,10 +35,11 @@ internal sealed class LibraryCoreVerification
         try
         {
             Directory.CreateDirectory(tempDir);
+            var assets = new AssetStore(Path.Combine(tempDir, "assets"));
             if (_tools.FfprobePath.Length == 0)
                 throw new InvalidOperationException("未找到 ffprobe.exe，无法运行媒体库自测");
 
-            testStore = new LibraryStore(tempDb);
+            testStore = new LibraryStore(tempDb, assets);
             testStore.Initialize();
 
             // ---------- 1. 建表 / WAL / FTS5 ----------
@@ -188,7 +189,7 @@ internal sealed class LibraryCoreVerification
                 $"重复编号被拒绝={dupRejected}，提示=「{dupMsg}」，另一条目编号保持为空={smallAfterDup.Code == ""}");
 
             // ---------- 7. 持久化：重新打开数据库 ----------
-            var reopened = new LibraryStore(tempDb);
+            var reopened = new LibraryStore(tempDb, assets);
             reopened.Initialize();
             var persisted = reopened.GetById(ingest.EntryId);
             bool persistOk = persisted != null && persisted.Code == updated.Code && persisted.Title == updated.Title
@@ -210,7 +211,7 @@ internal sealed class LibraryCoreVerification
                 $"删除文件后→{missingEntry.StatusText}（变更 {changedToMissing}），恢复文件后→{onlineEntry.StatusText}（变更 {changedToOnline}）");
 
             // ---------- 10c. 入库模块：探测失败 / 指纹失败 / 重复入库 ----------
-            var intakeStore = new LibraryStore(Path.Combine(tempDir, "intake.db"));
+            var intakeStore = new LibraryStore(Path.Combine(tempDir, "intake.db"), assets);
             intakeStore.Initialize();
             string fakeFfprobe = Path.Combine(tempDir, "fake-ffprobe.exe");
             await File.WriteAllTextAsync(fakeFfprobe, "fake");

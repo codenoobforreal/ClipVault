@@ -10,16 +10,13 @@ public sealed partial class SettingsDialog : Window
 {
     private readonly Func<int> _clearCache;
     private AppConfig? _result;
-    private AppConfig _base;
-    private int _preservedVolume = AppConfig.DefaultVolumePercent;
-    private bool _preservedMuted;
+    private AppConfig _draft;
 
     private SettingsDialog(AppConfig current, int cacheCount, Func<int> clearCache)
     {
         InitializeComponent();
         _clearCache = clearCache;
-        _base = current.Clone();
-        (_preservedVolume, _preservedMuted) = (current.VolumePercent, current.Muted);
+        _draft = current.Clone();
         SetRangeLabels();
         Populate(current.Clone());
         CacheCountTextBlock.Text = $"当前缓存 {cacheCount} 条";
@@ -109,7 +106,7 @@ public sealed partial class SettingsDialog : Window
             var file = await picker.PickSaveFileAsync();
             if (file is null || string.IsNullOrEmpty(file.Path))
                 return;
-            if (cfg!.TryExportToFile(file.Path, out string error))
+            if (SettingsModule.TryExportDraft(cfg!, file.Path, out string error))
                 ShowInfo("已导出设置：" + file.Path);
             else
                 ShowError("导出设置失败：" + error);
@@ -133,13 +130,12 @@ public sealed partial class SettingsDialog : Window
             var file = await picker.PickSingleFileAsync();
             if (file is null || string.IsNullOrEmpty(file.Path))
                 return;
-            if (!AppConfig.TryImportFromFile(file.Path, out AppConfig? imported, out string error) || imported is null)
+            if (!SettingsModule.TryImportDraft(file.Path, out AppConfig? imported, out string error) || imported is null)
             {
                 ShowError("导入设置失败：" + error);
                 return;
             }
-            _base = imported.Clone();
-            (_preservedVolume, _preservedMuted) = (imported.VolumePercent, imported.Muted);
+            _draft = imported.Clone();
             Populate(imported);
             ShowInfo($"已导入设置（schemaVersion {imported.SchemaVersion}），点击「保存」后生效");
         }
@@ -155,7 +151,7 @@ public sealed partial class SettingsDialog : Window
         {
             nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             if (hwnd != IntPtr.Zero)
-                await ShortcutsDialog.ShowAsync(hwnd, AppServices.Config);
+                await ShortcutsDialog.ShowAsync(hwnd, AppServices.Settings.Current);
         }
         catch (Exception ex)
         {
@@ -190,7 +186,7 @@ public sealed partial class SettingsDialog : Window
             || !TryReadInt(KeyframeCacheTtlBox, AppConfig.MinKeyframeCacheTtlDays, AppConfig.MaxKeyframeCacheTtlDays, "缓存保留天数", out int ttl)
             || !TryReadInt(WheelSensitivityBox, AppConfig.MinWheelSensitivity, AppConfig.MaxWheelSensitivity, "滚轮灵敏度", out int sensitivity))
             return false;
-        cfg = _base.Clone();
+        cfg = _draft.Clone();
         cfg.FfmpegPath = FfmpegPathBox.Text;
         cfg.FfprobePath = FfprobePathBox.Text;
         cfg.LibmpvPath = LibmpvPathBox.Text;
@@ -217,8 +213,6 @@ public sealed partial class SettingsDialog : Window
         cfg.WheelKeyframeModifierKey = TagOf(WheelKeyframeModifierBox, "shift");
         cfg.WheelSensitivity = sensitivity;
         cfg.WheelInvert = WheelInvertCheck.IsChecked == true;
-        cfg.VolumePercent = _preservedVolume;
-        cfg.Muted = _preservedMuted;
         cfg.Normalize();
         return true;
     }

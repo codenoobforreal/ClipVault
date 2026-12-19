@@ -69,7 +69,7 @@ public sealed partial class MainWindow
         {
             return false;
         }
-        string reportPath = _selfTestReportPath ?? Path.Combine(AppPaths.Root, defaultReport);
+        string reportPath = _selfTestReportPath ?? Path.Combine(AppServices.Layout.Root, defaultReport);
         DiagLog.Write($"selftest dispatch: mode={mode} video={video} report={reportPath}");
         _ = runner(video, reportPath);
         return true;

@@ -42,7 +42,7 @@ internal static class DialogUtil
         if (ownerHwnd == nint.Zero) return cancelResult;
         TDialog dlg = create();
         if (dlg.Content is FrameworkElement dialogRoot)
-            ThemeUtil.Apply(dialogRoot, AppServices.Config.ThemeMode);
+            ThemeUtil.Apply(dialogRoot, AppServices.Settings.Current.ThemeMode);
         var tcs = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool ownerDisabled = false;
         void RestoreOwner()

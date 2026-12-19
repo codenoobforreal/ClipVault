@@ -40,7 +40,7 @@ internal sealed class ImportBenchmarkVerification
         report.Metrics["real_clip_count"] = realCount;
         var total = Stopwatch.StartNew();
 
-        string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m5-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m5-{Guid.NewGuid():N}");
         string syntheticDir = Path.Combine(tempDir, "synthetic");
         string realDir = Path.Combine(tempDir, "real-clips");
         string backupDir = Path.Combine(tempDir, "backup");
@@ -51,6 +51,7 @@ internal sealed class ImportBenchmarkVerification
             Directory.CreateDirectory(syntheticDir);
             Directory.CreateDirectory(realDir);
             Directory.CreateDirectory(backupDir);
+            var assets = new AssetStore(Path.Combine(tempDir, "assets"));
             if (_tools.FfprobePath.Length == 0 || _tools.FfmpegPath.Length == 0)
                 throw new InvalidOperationException("未找到 ffmpeg.exe / ffprobe.exe，无法运行 M5 压测自测");
 
@@ -116,7 +117,7 @@ internal sealed class ImportBenchmarkVerification
             report.AddCheck("M5 压测夹具准备（合成条目 + 真实小视频）", fixturesOk,
                 $"合成 {syntheticCount} 个文件；真实视频 {realCount} 个（320×180 H.264，{8 / 24.0:0.00}–{(8 + (realCount - 1) * 2) / 24.0:0.00}s，指纹互不相同），耗时 {setup.ElapsedMilliseconds} ms；ffmpeg={_tools.FfmpegPath}");
 
-            var store = new LibraryStore(Path.Combine(tempDir, "bench.db"));
+            var store = new LibraryStore(Path.Combine(tempDir, "bench.db"), assets);
             store.Initialize();
 
             // ---------- 1. 合成大批量入库（单事务批量写入） ----------
@@ -258,12 +259,12 @@ internal sealed class ImportBenchmarkVerification
             // ---------- 7. 大库备份导出与重建导入 ----------
             string backupPath = Path.Combine(backupDir, "bench.mblib");
             var swExport = Stopwatch.StartNew();
-            var exportRes = BackupService.Export(store, backupPath);
+            var exportRes = BackupService.Export(store, backupPath, assets);
             swExport.Stop();
-            var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"));
+            var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"), assets);
             rebuilt.Initialize();
             var swImport = Stopwatch.StartNew();
-            var importRes = BackupService.Import(rebuilt, backupPath, ImportMode.Replace);
+            var importRes = BackupService.Import(rebuilt, backupPath, assets, ImportMode.Replace);
             swImport.Stop();
             var rebuiltMeta = rebuilt.Search(new EntryQuery { Code = "M5-0000" }).Entries.FirstOrDefault();
             bool backupOk = exportRes.EntryCount == syntheticCount
@@ -285,11 +286,12 @@ internal sealed class ImportBenchmarkVerification
                 $"导出 {syntheticCount} 条耗时 {swExport.ElapsedMilliseconds} ms，归档 {MediaProbe.FormatSize(exportRes.SizeBytes)}；重建导入耗时 {swImport.ElapsedMilliseconds} ms，新增 {importRes.Created} 条，重建库缺失 {rebuilt.CountMissing()} 条，重建后 Alpha 命中 {rebuilt.Search(new EntryQuery { Keyword = "Alpha" }).TotalCount}");
 
             // ---------- 8. 真实视频经界面入口批量入库（并行探测 + 批量事务） ----------
-            var uiStore = new LibraryStore(Path.Combine(tempDir, "ui.db"));
+            var uiStore = new LibraryStore(Path.Combine(tempDir, "ui.db"), assets);
             uiStore.Initialize();
-            var uiWorkspace = new LibraryWorkspace(new FakeLibraryWorkspaceUi(), _tools.FfprobePath);
+            var uiWorkspace = new LibraryWorkspace(new FakeLibraryWorkspaceUi(), _tools.FfprobePath, assets);
             uiWorkspace.PageSize = 200;
-            uiWorkspace.UseStore(uiStore);
+            uiWorkspace.AttachStore(uiStore);
+            await uiWorkspace.ReloadAsync();
             var lvm = uiWorkspace.ViewModel;
             var swReal = Stopwatch.StartNew();
             var realRes = await uiWorkspace.IngestFilesAsync(realPaths);

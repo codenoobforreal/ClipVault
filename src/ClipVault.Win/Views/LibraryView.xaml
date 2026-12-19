@@ -334,67 +334,67 @@
                         <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="编号" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="CodeBox" AutomationProperties.AutomationId="CodeBox" Height="30" PlaceholderText="业务标识，例如 ABC-001" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="CodeBox" AutomationProperties.AutomationId="CodeBox" Height="30" PlaceholderText="业务标识，例如 ABC-001" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="标题" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="TitleBox" AutomationProperties.AutomationId="TitleBox" Height="30" PlaceholderText="原标题" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="TitleBox" AutomationProperties.AutomationId="TitleBox" Height="30" PlaceholderText="原标题" />
                             </StackPanel>
                         </Grid>
                         <StackPanel>
                             <TextBlock Text="中文标题（翻译）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                            <TextBox x:Name="TitleZhBox" AutomationProperties.AutomationId="TitleZhBox" Height="30" PlaceholderText="标题中文翻译" TextChanged="OnEditBoxTextChanged" />
+                            <TextBox x:Name="TitleZhBox" AutomationProperties.AutomationId="TitleZhBox" Height="30" PlaceholderText="标题中文翻译" />
                         </StackPanel>
                         <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="评分（0–10 整数，留空未评分）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
-                                <TextBox x:Name="RatingBox" AutomationProperties.AutomationId="RatingBox" Height="30" PlaceholderText="未评分" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="RatingBox" AutomationProperties.AutomationId="RatingBox" Height="30" PlaceholderText="未评分" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="系列" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="SeriesBox" AutomationProperties.AutomationId="SeriesBox" Height="30" PlaceholderText="系列名称（可新建）" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="SeriesBox" AutomationProperties.AutomationId="SeriesBox" Height="30" PlaceholderText="系列名称（可新建）" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="出版商" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="PublisherBox" AutomationProperties.AutomationId="PublisherBox" Height="30" PlaceholderText="出版商名称（可新建）" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="PublisherBox" AutomationProperties.AutomationId="PublisherBox" Height="30" PlaceholderText="出版商名称（可新建）" />
                             </StackPanel>
                         </Grid>
                         <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="发行日期（yyyy-MM-dd）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
-                                <TextBox x:Name="ReleaseDateBox" AutomationProperties.AutomationId="ReleaseDateBox" Height="30" PlaceholderText="例如 2026-12-19" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="ReleaseDateBox" AutomationProperties.AutomationId="ReleaseDateBox" Height="30" PlaceholderText="例如 2026-12-19" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="字幕策略" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <ComboBox x:Name="SubtitleModeBox" AutomationProperties.AutomationId="SubtitleModeBox" HorizontalAlignment="Stretch" SelectionChanged="OnEditComboSelectionChanged">
+                                <ComboBox x:Name="SubtitleModeBox" AutomationProperties.AutomationId="SubtitleModeBox" HorizontalAlignment="Stretch">
                                     <ComboBoxItem Content="自动探测（内封/同名字幕）" Tag="auto" />
                                     <ComboBoxItem Content="有字幕" Tag="yes" />
                                     <ComboBoxItem Content="无字幕" Tag="no" />
                                 </ComboBox>
                             </StackPanel>
                             <StackPanel Grid.Column="2" VerticalAlignment="Bottom" Spacing="2">
-                                <CheckBox x:Name="WatchedCheck" AutomationProperties.AutomationId="WatchedCheck" Content="已看过" Checked="OnEditCheckChanged" Unchecked="OnEditCheckChanged" />
-                                <CheckBox x:Name="FavoriteCheck" AutomationProperties.AutomationId="FavoriteCheck" Content="收藏" Checked="OnEditCheckChanged" Unchecked="OnEditCheckChanged" />
+                                <CheckBox x:Name="WatchedCheck" AutomationProperties.AutomationId="WatchedCheck" Content="已看过" />
+                                <CheckBox x:Name="FavoriteCheck" AutomationProperties.AutomationId="FavoriteCheck" Content="收藏" />
                             </StackPanel>
                         </Grid>
                         <StackPanel>
                             <TextBlock Text="磁力链接（一行一条）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                            <TextBox x:Name="MagnetBox" AutomationProperties.AutomationId="MagnetBox" AcceptsReturn="True" TextWrapping="Wrap" Height="64" TextChanged="OnEditBoxTextChanged" />
+                            <TextBox x:Name="MagnetBox" AutomationProperties.AutomationId="MagnetBox" AcceptsReturn="True" TextWrapping="Wrap" Height="64" />
                         </StackPanel>
                         <StackPanel>
                             <TextBlock Text="备注" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                            <TextBox x:Name="NotesBox" AutomationProperties.AutomationId="NotesBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72" TextChanged="OnEditBoxTextChanged" />
+                            <TextBox x:Name="NotesBox" AutomationProperties.AutomationId="NotesBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72" />
                         </StackPanel>
                         <TextBlock Text="演员（逗号、顿号或分号分隔）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <TextBox x:Name="ActorsBox" AutomationProperties.AutomationId="ActorsBox" Height="30" PlaceholderText="多个演员用 、 或逗号分隔" TextChanged="OnEditBoxTextChanged" />
+                        <TextBox x:Name="ActorsBox" AutomationProperties.AutomationId="ActorsBox" Height="30" PlaceholderText="多个演员用 、 或逗号分隔" />
                         <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="导演（分隔同上）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="DirectorsBox" AutomationProperties.AutomationId="DirectorsBox" Height="30" PlaceholderText="导演" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="DirectorsBox" AutomationProperties.AutomationId="DirectorsBox" Height="30" PlaceholderText="导演" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="类别（分隔同上）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="CategoriesBox" AutomationProperties.AutomationId="CategoriesBox" Height="30" PlaceholderText="类别" TextChanged="OnEditBoxTextChanged" />
+                                <TextBox x:Name="CategoriesBox" AutomationProperties.AutomationId="CategoriesBox" Height="30" PlaceholderText="类别" />
                             </StackPanel>
                         </Grid>
                         <TextBlock Text="视频预览图（最多 50 张，首张为封面；单张不超过 20 MB）" Style="{StaticResource CaptionTextBlockStyle}"

@@ -11,6 +11,7 @@ public sealed class SettingsTransferTests
     public void ExportThenImportRoundTripsAllNewFieldsAndSchemaVersion() => TestPaths.WithDir("settings-transfer", dir =>
     {
         string path = Path.Combine(dir, "clipvault-settings.json");
+        var module = new SettingsModule(Path.Combine(dir, "config.json"));
         var cfg = new AppConfig
         {
             ThemeMode = "light",
@@ -41,11 +42,11 @@ public sealed class SettingsTransferTests
             ExportRevealAfter = true,
             ExportAutoIngest = false,
         };
-        Assert.IsTrue(cfg.TryExportToFile(path, out string exportError), exportError);
+        Assert.IsTrue(SettingsModule.TryExportDraft(cfg, path, out string exportError), exportError);
         string json = File.ReadAllText(path);
         StringAssert.Contains(json, "\"schemaVersion\": 1");
         StringAssert.Contains(json, "\"themeMode\": \"light\"");
-        Assert.IsTrue(AppConfig.TryImportFromFile(path, out AppConfig? imported, out string importError), importError);
+        Assert.IsTrue(SettingsModule.TryImportDraft(path, out AppConfig? imported, out string importError), importError);
         Assert.IsNotNull(imported);
         Assert.AreEqual((cfg.ThemeMode, cfg.VideoScaling, cfg.TimecodeDisplay), (imported!.ThemeMode, imported.VideoScaling, imported.TimecodeDisplay));
         Assert.AreEqual((cfg.WaveformHeight, cfg.ShowKeyframeDensity, cfg.HardwareDecode), (imported.WaveformHeight, imported.ShowKeyframeDensity, imported.HardwareDecode));
@@ -65,10 +66,10 @@ public sealed class SettingsTransferTests
     {
         string path = Path.Combine(dir, "future.json");
         File.WriteAllText(path, "{\"schemaVersion\": 2, \"themeMode\": \"light\"}");
-        Assert.IsFalse(AppConfig.TryImportFromFile(path, out AppConfig? imported, out string error));
+        Assert.IsFalse(SettingsModule.TryImportDraft(path, out AppConfig? imported, out string error));
         Assert.IsNull(imported);
         StringAssert.Contains(error, "schemaVersion");
-        var loaded = AppConfig.LoadOrCreate(path);
+        var loaded = new SettingsModule(path).Current;
         Assert.AreEqual(AppConfig.DefaultThemeMode, loaded.ThemeMode);
     });
 
@@ -76,15 +77,15 @@ public sealed class SettingsTransferTests
     public void ImportRejectsMissingEmptyAndCorruptFiles() => TestPaths.WithDir("settings-bad", dir =>
     {
         string missing = Path.Combine(dir, "missing.json");
-        Assert.IsFalse(AppConfig.TryImportFromFile(missing, out _, out string missingError));
+        Assert.IsFalse(SettingsModule.TryImportDraft(missing, out _, out string missingError));
         StringAssert.Contains(missingError, "不存在");
         string empty = Path.Combine(dir, "empty.json");
         File.WriteAllText(empty, "   ");
-        Assert.IsFalse(AppConfig.TryImportFromFile(empty, out _, out string emptyError));
+        Assert.IsFalse(SettingsModule.TryImportDraft(empty, out _, out string emptyError));
         StringAssert.Contains(emptyError, "为空");
         string corrupt = Path.Combine(dir, "corrupt.json");
         File.WriteAllText(corrupt, "{ not json");
-        Assert.IsFalse(AppConfig.TryImportFromFile(corrupt, out _, out string corruptError));
+        Assert.IsFalse(SettingsModule.TryImportDraft(corrupt, out _, out string corruptError));
         StringAssert.Contains(corruptError, "无法读取");
     });
 
@@ -97,7 +98,7 @@ public sealed class SettingsTransferTests
             " \"waveformHeight\": 999, \"wheelSensitivity\": -5, \"segmentModifierKey\": \"meta\"," +
             " \"exportContainer\": \"avi\", \"exportCutMode\": \"keep\", \"exportOverwrite\": \"explode\"," +
             " \"exportFileNameTemplate\": \"   \", \"unknownField\": 42}");
-        Assert.IsTrue(AppConfig.TryImportFromFile(path, out AppConfig? imported, out string error), error);
+        Assert.IsTrue(SettingsModule.TryImportDraft(path, out AppConfig? imported, out string error), error);
         Assert.IsNotNull(imported);
         Assert.AreEqual(AppConfig.DefaultThemeMode, imported!.ThemeMode);
         Assert.AreEqual(AppConfig.DefaultVideoScaling, imported.VideoScaling);
@@ -120,5 +121,55 @@ public sealed class SettingsTransferTests
         target.ThemeMode = "dark";
         Assert.AreEqual("light", source.ThemeMode);
         Assert.AreEqual(AppConfig.CurrentSchemaVersion, new AppConfig().SchemaVersion);
+    }
+
+    [TestMethod]
+    public void SettingsModuleOwnsWritesPreservesLiveVolumeAndRaisesChangedSnapshots()
+    {
+        TestPaths.WithDir("settings-module", dir =>
+        {
+            string path = Path.Combine(dir, "config.json");
+            var module = new SettingsModule(path);
+            var changes = new List<(AppConfig Previous, AppConfig Current)>();
+            module.Changed += (previous, current) => changes.Add((previous, current));
+
+            Assert.IsTrue(module.SetPlaybackVolume(40, true));
+            Assert.AreEqual((40, true), (module.Current.VolumePercent, module.Current.Muted));
+
+            var draft = module.CreateDraft();
+            draft.SeekStepSeconds = 15;
+            draft.VolumePercent = 99;
+            draft.Muted = false;
+            Assert.IsTrue(module.Commit(draft));
+            Assert.AreEqual((15, 40, true), (module.Current.SeekStepSeconds, module.Current.VolumePercent, module.Current.Muted));
+            Assert.AreEqual(2, changes.Count);
+            Assert.AreEqual(AppConfig.DefaultVolumePercent, changes[0].Previous.VolumePercent);
+            Assert.AreEqual(40, changes[1].Previous.VolumePercent);
+            Assert.AreEqual(AppConfig.DefaultSeekStepSeconds, changes[1].Previous.SeekStepSeconds);
+            Assert.AreEqual(15, changes[1].Current.SeekStepSeconds);
+
+            var reloaded = new SettingsModule(path).Current;
+            Assert.AreEqual((15, 40, true), (reloaded.SeekStepSeconds, reloaded.VolumePercent, reloaded.Muted));
+
+            Assert.IsTrue(module.SaveEditDisplayFlags(false, false));
+            var toggles = new SettingsModule(path).Current;
+            Assert.AreEqual((false, false), (toggles.ShowThumbnails, toggles.ShowWaveform));
+
+            var options = module.CurrentExportOptions;
+            options.Container = "mkv";
+            options.AutoIngest = false;
+            Assert.IsTrue(module.SaveExportDefaults(options, skipDialog: true));
+            var saved = new SettingsModule(path).Current;
+            Assert.AreEqual(("mkv", false, false), (saved.ExportContainer, saved.ExportAutoIngest, saved.ShowExportDialog));
+
+            string fileAsDir = Path.Combine(dir, "not-a-dir");
+            File.WriteAllText(fileAsDir, "x");
+            var failing = new SettingsModule(Path.Combine(fileAsDir, "config.json"));
+            int failChanges = 0;
+            failing.Changed += (_, _) => failChanges++;
+            Assert.IsFalse(failing.SetPlaybackVolume(30, false));
+            Assert.AreEqual(30, failing.Current.VolumePercent);
+            Assert.AreEqual(1, failChanges);
+        });
     }
 }

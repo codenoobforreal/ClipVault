@@ -196,8 +196,8 @@ public sealed partial class MainWindow
             RaiseWindowKey(VirtualKey.M);
             RaiseWindowKey(VirtualKey.Up);
             await Task.Delay(700); // 固定等待：音量防抖 400ms 后写盘落定
-            var cfgVol = ClipVault.Config.AppConfig.LoadOrCreate(AppPaths.ConfigPath);
-            string cfgVolJson = File.Exists(AppPaths.ConfigPath) ? File.ReadAllText(AppPaths.ConfigPath) : "";
+            var cfgVol = new ClipVault.Config.SettingsModule(AppServices.Layout.ConfigPath).Current;
+            string cfgVolJson = File.Exists(AppServices.Layout.ConfigPath) ? File.ReadAllText(AppServices.Layout.ConfigPath) : "";
             bool volRestoredOk = !_vm.IsMuted && Math.Abs(_vm.VolumePercent - 100) < 0.01 && MuteButton.IsChecked != true && VolumeTextBlock.Text == "100%"
                 && (player.GetPropertyString("mute") ?? "") is "no" or "false" or "0" && cfgVol.VolumePercent == 100 && !cfgVol.Muted
                 && cfgVolJson.Contains("\"volumePercent\": 100") && cfgVolJson.Contains("\"muted\": false");

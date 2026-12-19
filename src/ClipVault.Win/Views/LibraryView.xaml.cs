@@ -25,21 +25,10 @@ public sealed partial class LibraryView : UserControl
     public event Action<LibraryEntry>? EditRequested;
     public event Action<LibraryEntry>? SystemOpenRequested;
 
-    private enum PageKind
-    {
-        Home,
-        Browse,
-        EntryDetail,
-        Person,
-        NamedEntity,
-    }
-
-    private sealed record NavTarget(PageKind Page, long Id, string EntityKind);
-
     private static readonly string[] BackupExtensions = [".mblib"];
-    private static readonly string[] ImageExtensions = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"];
 
     public LibraryWorkspace Workspace { get; }
+    public LibraryNavigator Navigator { get; }
     private LibraryViewModel Vm => Workspace.ViewModel;
 
     /// <summary>宿主窗口句柄：WinUI 3 选择器与对话框需经 InitializeWithWindow 挂到顶层窗口。</summary>
@@ -50,24 +39,19 @@ public sealed partial class LibraryView : UserControl
     private readonly ObservableCollection<LibraryEntry> _personActorEntries = new();
     private readonly ObservableCollection<LibraryEntry> _personDirectorEntries = new();
     private readonly ObservableCollection<LibraryEntry> _entityEntries = new();
-    private readonly List<NavTarget> _history = new();
 
-    private PageKind _page = PageKind.Home;
-    private long _currentEntryId;
-    private long _currentPersonId;
-    private long _currentEntityId;
-    private string _currentEntityKind = LibraryStore.EntityCategory;
-    private PersonDetail? _personDetail;
-    private NamedEntityDetail? _entityDetail;
     private bool _syncingVm;
     private bool _syncingList;
     private bool _syncingFilterCombos;
+    private bool _syncingEditToggle;
 
     public LibraryView()
     {
         // Workspace 先于 InitializeComponent 就绪：筛选下拉与控制绑定在构造末尾统一从 Vm 同步。
-        Workspace = new LibraryWorkspace(new LibraryViewUi(this), AppServices.Tools.FfprobePath);
+        Workspace = new LibraryWorkspace(new LibraryViewUi(this), AppServices.Tools.FfprobePath, AppServices.Assets);
+        Navigator = new LibraryNavigator(Workspace);
         InitializeComponent();
+        InitEditFieldControls();
         InitFilterComboItems();
         EntryList.ItemsSource = Vm.Entries;
         ActivityList.ItemsSource = _activities;
@@ -76,8 +60,9 @@ public sealed partial class LibraryView : UserControl
         PersonDirectorList.ItemsSource = _personDirectorEntries;
         EntityWorksList.ItemsSource = _entityEntries;
         Vm.PropertyChanged += OnVmPropertyChanged;
+        Navigator.Changed += OnNavigationChanged;
         SyncVmState();
-        ShowPage(PageKind.Home);
+        RenderNavigation(Navigator.Snapshot);
     }
 
     // ---------------------------------------------------------------- 页面导航
@@ -85,175 +70,51 @@ public sealed partial class LibraryView : UserControl
     /// <summary>主窗口切到媒体库视图后调用：刷新当前页数据（主页统计/当前详情）。</summary>
     public async Task OnLibraryShownAsync()
     {
-        switch (_page)
+        if (!await Workspace.ConfirmDiscardDraftAsync()) return;
+        await Navigator.RefreshCurrentAsync();
+    }
+
+    /// <summary>导航快照变化：视图按快照重新渲染页面、标题、编辑态与各页内容。</summary>
+    private void OnNavigationChanged(LibraryNavigationSnapshot snapshot) => RenderNavigation(snapshot);
+
+    private void RenderNavigation(LibraryNavigationSnapshot snapshot)
+    {
+        NavTitleTextBlock.Text = snapshot.Title;
+        ShowPage(snapshot.Page);
+        switch (snapshot.Page)
         {
-            case PageKind.Home:
-                await RefreshHomeAsync();
+            case LibraryPage.Home:
+                RenderHome(snapshot.Home);
                 break;
-            case PageKind.EntryDetail:
-                await ReloadEntryPageAsync();
+            case LibraryPage.EntryDetail:
+                RenderEntryDetail();
                 break;
-            case PageKind.Person:
-                await ReloadPersonPageAsync();
+            case LibraryPage.Person:
+                RenderPersonPage(snapshot.Person);
                 break;
-            case PageKind.NamedEntity:
-                await ReloadEntityPageAsync();
+            case LibraryPage.NamedEntity:
+                RenderEntityPage(snapshot.Entity);
                 break;
         }
+        ApplyEditModeToCurrentPage();
     }
 
-    private NavTarget CurrentTarget() => _page switch
+    private void ShowPage(LibraryPage page)
     {
-        PageKind.EntryDetail => new NavTarget(PageKind.EntryDetail, _currentEntryId, ""),
-        PageKind.Person => new NavTarget(PageKind.Person, _currentPersonId, ""),
-        PageKind.NamedEntity => new NavTarget(PageKind.NamedEntity, _currentEntityId, _currentEntityKind),
-        PageKind.Browse => new NavTarget(PageKind.Browse, 0, ""),
-        _ => new NavTarget(PageKind.Home, 0, ""),
-    };
-
-    private async Task GoAsync(NavTarget target, bool record = true)
-    {
-        if (record && _page != PageKind.Home)
-            _history.Add(CurrentTarget());
-        await ShowTargetAsync(target);
-    }
-
-    private async Task ShowTargetAsync(NavTarget target)
-    {
-        switch (target.Page)
-        {
-            case PageKind.Home:
-                _page = PageKind.Home;
-                NavTitleTextBlock.Text = "媒体库主页";
-                ShowPage(PageKind.Home);
-                await RefreshHomeAsync();
-                break;
-            case PageKind.Browse:
-                _page = PageKind.Browse;
-                NavTitleTextBlock.Text = "全部条目";
-                ShowPage(PageKind.Browse);
-                await Workspace.RefreshFromStoreAsync();
-                UpdateBrowseEmptyHint();
-                break;
-            case PageKind.EntryDetail:
-                await LoadAndShowEntryAsync(target.Id);
-                break;
-            case PageKind.Person:
-                await LoadAndShowPersonAsync(target.Id);
-                break;
-            case PageKind.NamedEntity:
-                await LoadAndShowEntityAsync(target.EntityKind, target.Id);
-                break;
-        }
-    }
-
-    private void ShowPage(PageKind page)
-    {
-        HomePanel.Visibility = Vis(page == PageKind.Home);
-        BrowsePagePanel.Visibility = Vis(page == PageKind.Browse);
-        EntryDetailPanel.Visibility = Vis(page == PageKind.EntryDetail);
-        PersonPagePanel.Visibility = Vis(page == PageKind.Person);
-        EntityPagePanel.Visibility = Vis(page == PageKind.NamedEntity);
+        HomePanel.Visibility = Vis(page == LibraryPage.Home);
+        BrowsePagePanel.Visibility = Vis(page == LibraryPage.Browse);
+        EntryDetailPanel.Visibility = Vis(page == LibraryPage.EntryDetail);
+        PersonPagePanel.Visibility = Vis(page == LibraryPage.Person);
+        EntityPagePanel.Visibility = Vis(page == LibraryPage.NamedEntity);
         UpdateBrowseEmptyHint();
     }
 
-    private async Task LoadAndShowEntryAsync(long id)
-    {
-        var entry = await Workspace.LoadEntryAsync(id);
-        if (entry == null)
-        {
-            Workspace.SetDetailMessage("条目不存在或已被删除");
-            return;
-        }
-        _currentEntryId = entry.Id;
-        _page = PageKind.EntryDetail;
-        NavTitleTextBlock.Text = "条目详情";
-        ShowPage(PageKind.EntryDetail);
-        Vm.SelectedEntry = entry;
-        RenderEntryDetail();
-    }
-
-    private async Task LoadAndShowPersonAsync(long id)
-    {
-        var detail = await Workspace.LoadPersonDetailAsync(id);
-        if (detail == null)
-        {
-            Workspace.SetDetailMessage("人员不存在或已被删除");
-            return;
-        }
-        _currentPersonId = id;
-        _personDetail = detail;
-        _page = PageKind.Person;
-        NavTitleTextBlock.Text = "人员详情";
-        ShowPage(PageKind.Person);
-        RenderPersonPage();
-    }
-
-    private async Task LoadAndShowEntityAsync(string kind, long id)
-    {
-        var detail = await Workspace.LoadNamedEntityDetailAsync(kind, id);
-        if (detail == null)
-        {
-            Workspace.SetDetailMessage("分类实体不存在或已被删除");
-            return;
-        }
-        _currentEntityKind = kind;
-        _currentEntityId = id;
-        _entityDetail = detail;
-        _page = PageKind.NamedEntity;
-        NavTitleTextBlock.Text = EntityLabel(kind) + "详情";
-        ShowPage(PageKind.NamedEntity);
-        RenderEntityPage();
-    }
-
-    private async Task ReloadEntryPageAsync()
-    {
-        var entry = await Workspace.LoadEntryAsync(_currentEntryId);
-        if (entry == null) return;
-        Vm.SelectedEntry = entry;
-        RenderEntryDetail();
-    }
-
-    private async Task ReloadPersonPageAsync()
-    {
-        var detail = await Workspace.LoadPersonDetailAsync(_currentPersonId);
-        if (detail == null) return;
-        _personDetail = detail;
-        RenderPersonPage();
-    }
-
-    private async Task ReloadEntityPageAsync()
-    {
-        var detail = await Workspace.LoadNamedEntityDetailAsync(_currentEntityKind, _currentEntityId);
-        if (detail == null) return;
-        _entityDetail = detail;
-        RenderEntityPage();
-    }
-
-    private async Task RefreshCurrentPageDataAsync()
-    {
-        switch (_page)
-        {
-            case PageKind.Home:
-                await RefreshHomeAsync();
-                break;
-            case PageKind.EntryDetail:
-                await ReloadEntryPageAsync();
-                break;
-            case PageKind.Person:
-                await ReloadPersonPageAsync();
-                break;
-            case PageKind.NamedEntity:
-                await ReloadEntityPageAsync();
-                break;
-        }
-    }
+    private async Task RefreshCurrentPageDataAsync() => await Navigator.RefreshCurrentAsync();
 
     // ---------------------------------------------------------------- 主页
 
-    private async Task RefreshHomeAsync()
+    private void RenderHome(HomeSummary? summary)
     {
-        var summary = await Workspace.LoadHomeSummaryAsync();
         if (summary == null) return;
         StatTotalText.Text = summary.TotalEntries.ToString("N0", CultureInfo.InvariantCulture);
         StatStatusText.Text = $"在线 {summary.OnlineCount} · 丢失 {summary.MissingCount} · 待关联 {summary.PendingCount}";
@@ -284,53 +145,13 @@ public sealed partial class LibraryView : UserControl
             : $"{ts.Minutes} 分钟 {ts.Seconds} 秒";
     }
 
-    private async Task DoHomeSearchAsync()
-    {
-        string keyword = (HomeSearchBox.Text ?? "").Trim();
-        _history.Clear();
-        _page = PageKind.Browse;
-        NavTitleTextBlock.Text = "全部条目";
-        ShowPage(PageKind.Browse);
-        if (keyword.Length == 0)
-        {
-            await Workspace.ResetFilterAsync();
-        }
-        else
-        {
-            Vm.ResetFilters();
-            Vm.FilterKeyword = keyword;
-            await Workspace.ApplyFilterAsync();
-        }
-        UpdateBrowseEmptyHint();
-    }
+    private async Task DoHomeSearchAsync() => await Navigator.SearchAsync(HomeSearchBox.Text ?? "");
 
-    private async void OnHomeClick(object sender, RoutedEventArgs e)
-    {
-        _history.Clear();
-        await ShowTargetAsync(new NavTarget(PageKind.Home, 0, ""));
-    }
+    private async void OnHomeClick(object sender, RoutedEventArgs e) => await Navigator.HomeAsync();
 
-    private async void OnBrowseClick(object sender, RoutedEventArgs e)
-    {
-        _history.Clear();
-        _page = PageKind.Browse;
-        NavTitleTextBlock.Text = "全部条目";
-        ShowPage(PageKind.Browse);
-        await Workspace.ResetFilterAsync();
-        UpdateBrowseEmptyHint();
-    }
+    private async void OnBrowseClick(object sender, RoutedEventArgs e) => await Navigator.BrowseAsync();
 
-    private async void OnBackClick(object sender, RoutedEventArgs e)
-    {
-        if (_history.Count > 0)
-        {
-            var target = _history[^1];
-            _history.RemoveAt(_history.Count - 1);
-            await ShowTargetAsync(target);
-            return;
-        }
-        await ShowTargetAsync(new NavTarget(PageKind.Home, 0, ""));
-    }
+    private async void OnBackClick(object sender, RoutedEventArgs e) => await Navigator.BackAsync();
 
     private void OnHomeSearchClick(object sender, RoutedEventArgs e) => _ = DoHomeSearchAsync();
 
@@ -344,13 +165,13 @@ public sealed partial class LibraryView : UserControl
     private async void OnActivityItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is ActivityItem { EntryId: long id })
-            await GoAsync(new NavTarget(PageKind.EntryDetail, id, ""));
+            await Navigator.GoAsync(LibraryNavTarget.Entry(id));
     }
 
     private async void OnRecentEntryClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is LibraryEntry entry)
-            await GoAsync(new NavTarget(PageKind.EntryDetail, entry.Id, ""));
+            await Navigator.GoAsync(LibraryNavTarget.Entry(entry.Id));
     }
 
     // ---------------------------------------------------------------- 全部条目：筛选与列表
@@ -430,19 +251,26 @@ public sealed partial class LibraryView : UserControl
     private async void OnEntryItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is LibraryEntry entry)
-            await GoAsync(new NavTarget(PageKind.EntryDetail, entry.Id, ""));
+            await Navigator.GoAsync(LibraryNavTarget.Entry(entry.Id));
     }
 
-    private void OnEntrySelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnEntrySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingList) return;
         if (EntryList.SelectedItem is LibraryEntry entry && !ReferenceEquals(Vm.SelectedEntry, entry))
+        {
+            if (!await Workspace.ConfirmDiscardDraftAsync())
+            {
+                SyncListSelection();
+                return;
+            }
             Vm.SelectedEntry = entry;
+        }
     }
 
     private void UpdateBrowseEmptyHint()
     {
-        bool show = _page == PageKind.Browse && Vm.Entries.Count == 0;
+        bool show = Navigator.CurrentPage == LibraryPage.Browse && Vm.Entries.Count == 0;
         EmptyHintTextBlock.Text = Vm.EmptyHintText;
         EmptyHintTextBlock.Visibility = Vis(show);
     }
@@ -475,10 +303,10 @@ public sealed partial class LibraryView : UserControl
         EntryNotesText.Text = string.IsNullOrWhiteSpace(e.Notes) ? "（无）" : e.Notes;
         EntryViewSourceText.Text = e.SourceEntryId is long sid ? $"来源：由来源条目 #{sid} 的合并导出自动入库" : "";
         EntryViewSourceText.Visibility = Vis(e.SourceEntryId is long);
-        FillEntryLinks(EntryActorsPanel, e.Actors, e.ActorIds, id => _ = GoAsync(new NavTarget(PageKind.Person, id, "")));
-        FillEntryLinks(EntryDirectorsPanel, e.Directors, e.DirectorIds, id => _ = GoAsync(new NavTarget(PageKind.Person, id, "")));
+        FillEntryLinks(EntryActorsPanel, e.Actors, e.ActorIds, id => _ = Navigator.GoAsync(LibraryNavTarget.Person(id)));
+        FillEntryLinks(EntryDirectorsPanel, e.Directors, e.DirectorIds, id => _ = Navigator.GoAsync(LibraryNavTarget.Person(id)));
         FillEntryLinks(EntryCategoriesPanel, e.Categories, e.CategoryIds,
-            id => _ = GoAsync(new NavTarget(PageKind.NamedEntity, id, LibraryStore.EntityCategory)));
+            id => _ = Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntityCategory, id)));
         SetImageSource(EntryCoverImage, EntryCoverPlaceholder, e.Images.FirstOrDefault());
         DetailStatusText.Text = Vm.StatusTextDetail;
         TechnicalSummaryText.Text = Vm.TechnicalSummary;
@@ -519,12 +347,12 @@ public sealed partial class LibraryView : UserControl
         }
     }
 
-    private static void SetImageSource(Image image, TextBlock? placeholder, string? asset)
+    private void SetImageSource(Image image, TextBlock? placeholder, string? asset)
     {
         BitmapImage? bitmap = null;
-        if (LibraryStore.IsValidAssetName(asset))
+        if (AssetStore.IsValidAssetName(asset))
         {
-            string path = LibraryStore.GetAssetPath(asset!);
+            string path = Workspace.Assets.PathOf(asset);
             if (File.Exists(path))
             {
                 try
@@ -551,8 +379,8 @@ public sealed partial class LibraryView : UserControl
         for (int i = 0; i < e.Images.Count; i++)
         {
             string asset = e.Images[i];
-            if (!LibraryStore.IsValidAssetName(asset)) continue;
-            string path = LibraryStore.GetAssetPath(asset);
+            if (!AssetStore.IsValidAssetName(asset)) continue;
+            string path = Workspace.Assets.PathOf(asset);
             if (!File.Exists(path)) continue;
             var stack = new StackPanel { Spacing = 4, Width = 150 };
             try
@@ -582,7 +410,7 @@ public sealed partial class LibraryView : UserControl
             remove.Click += async (_, _) =>
             {
                 await Workspace.RemoveEntryImageAsync(entryId, capturedAsset);
-                await ReloadEntryPageAsync();
+                await Workspace.RefreshSelectedImagesAsync(entryId);
             };
             row.Children.Add(remove);
             stack.Children.Add(row);
@@ -593,26 +421,22 @@ public sealed partial class LibraryView : UserControl
     private async void OnEntrySeriesClick(object sender, RoutedEventArgs e)
     {
         if (Vm.SelectedEntry?.SeriesId is long id)
-            await GoAsync(new NavTarget(PageKind.NamedEntity, id, LibraryStore.EntitySeries));
+            await Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntitySeries, id));
     }
 
     private async void OnEntryPublisherClick(object sender, RoutedEventArgs e)
     {
         if (Vm.SelectedEntry?.PublisherId is long id)
-            await GoAsync(new NavTarget(PageKind.NamedEntity, id, LibraryStore.EntityPublisher));
+            await Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntityPublisher, id));
     }
 
     private void OnEntryEditClick(object sender, RoutedEventArgs e) => EditModeToggle.IsChecked = true;
 
-    private async void OnCancelEditClick(object sender, RoutedEventArgs e)
-    {
-        EditModeToggle.IsChecked = false;
-        await ReloadEntryPageAsync();
-    }
+    private async void OnCancelEditClick(object sender, RoutedEventArgs e) => await Navigator.CancelEditAsync();
 
     private async void OnAddEntryImageClick(object sender, RoutedEventArgs e)
     {
-        long entryId = _currentEntryId;
+        long entryId = Navigator.Snapshot.CurrentEntryId;
         var files = await PickImagesAsync(multiple: true);
         if (files.Count == 0) return;
         bool any = false;
@@ -622,14 +446,13 @@ public sealed partial class LibraryView : UserControl
             if (asset == null) break;
             any = true;
         }
-        if (any) await ReloadEntryPageAsync();
+        if (any) await Workspace.RefreshSelectedImagesAsync(entryId);
     }
 
     // ---------------------------------------------------------------- 人员页
 
-    private void RenderPersonPage()
+    private void RenderPersonPage(PersonDetail? detail)
     {
-        var detail = _personDetail;
         if (detail == null) return;
         var p = detail.Person;
         PersonHeaderText.Text = $"{p.Name} · 人员详情";
@@ -667,8 +490,8 @@ public sealed partial class LibraryView : UserControl
         long personId = p.Id;
         foreach (string asset in p.Photos)
         {
-            if (!LibraryStore.IsValidAssetName(asset)) continue;
-            string path = LibraryStore.GetAssetPath(asset);
+            if (!AssetStore.IsValidAssetName(asset)) continue;
+            string path = Workspace.Assets.PathOf(asset);
             if (!File.Exists(path)) continue;
             var stack = new StackPanel { Spacing = 4, Width = 150 };
             try
@@ -691,7 +514,7 @@ public sealed partial class LibraryView : UserControl
             remove.Click += async (_, _) =>
             {
                 await Workspace.RemovePersonImageAsync(personId, capturedAsset, avatar: false);
-                await ReloadPersonPageAsync();
+                await Navigator.RefreshCurrentAsync();
             };
             stack.Children.Add(remove);
             PersonPhotosEditPanel.Children.Add(stack);
@@ -702,7 +525,7 @@ public sealed partial class LibraryView : UserControl
 
     private async void OnSavePersonClick(object sender, RoutedEventArgs e)
     {
-        if (_personDetail == null) return;
+        if (Navigator.Snapshot.Person is null) return;
         var input = new PersonUpdateInput
         {
             Name = PersonNameBox.Text ?? "",
@@ -712,32 +535,25 @@ public sealed partial class LibraryView : UserControl
             Birthplace = BirthplaceBox.Text ?? "",
             Bio = BioBox.Text ?? "",
         };
-        if (await Workspace.UpdatePersonAsync(_currentPersonId, input))
-        {
-            EditModeToggle.IsChecked = false;
-            await ReloadPersonPageAsync();
-        }
+        await Navigator.SavePersonAsync(input);
     }
 
-    private void OnCancelPersonEditClick(object sender, RoutedEventArgs e)
-    {
-        EditModeToggle.IsChecked = false;
-        if (_personDetail != null) RenderPersonPage();
-    }
+    private async void OnCancelPersonEditClick(object sender, RoutedEventArgs e) => await Navigator.CancelEditAsync();
 
     private async void OnSetAvatarClick(object sender, RoutedEventArgs e)
     {
         var files = await PickImagesAsync(multiple: false);
         if (files.Count == 0) return;
-        if (await Workspace.SetPersonAvatarAsync(_currentPersonId, files[0]))
-            await ReloadPersonPageAsync();
+        if (await Workspace.SetPersonAvatarAsync(Navigator.Snapshot.CurrentPersonId, files[0]))
+            await Navigator.RefreshCurrentAsync();
     }
 
     private async void OnRemoveAvatarClick(object sender, RoutedEventArgs e)
     {
-        if (_personDetail == null || _personDetail.Person.AvatarAsset.Length == 0) return;
-        await Workspace.RemovePersonImageAsync(_currentPersonId, _personDetail.Person.AvatarAsset, avatar: true);
-        await ReloadPersonPageAsync();
+        var person = Navigator.Snapshot.Person;
+        if (person == null || person.Person.AvatarAsset.Length == 0) return;
+        await Workspace.RemovePersonImageAsync(Navigator.Snapshot.CurrentPersonId, person.Person.AvatarAsset, avatar: true);
+        await Navigator.RefreshCurrentAsync();
     }
 
     private async void OnAddPersonPhotoClick(object sender, RoutedEventArgs e)
@@ -747,32 +563,24 @@ public sealed partial class LibraryView : UserControl
         bool any = false;
         foreach (string file in files)
         {
-            if (!await Workspace.AddPersonPhotoAsync(_currentPersonId, file)) break;
+            if (!await Workspace.AddPersonPhotoAsync(Navigator.Snapshot.CurrentPersonId, file)) break;
             any = true;
         }
-        if (any) await ReloadPersonPageAsync();
+        if (any) await Navigator.RefreshCurrentAsync();
     }
 
     private async void OnWorkItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is LibraryEntry entry)
-            await GoAsync(new NavTarget(PageKind.EntryDetail, entry.Id, ""));
+            await Navigator.GoAsync(LibraryNavTarget.Entry(entry.Id));
     }
 
     // ---------------------------------------------------------------- 类别/系列/出版商页
 
-    private static string EntityLabel(string kind) => kind switch
+    private void RenderEntityPage(NamedEntityDetail? detail)
     {
-        LibraryStore.EntitySeries => "系列",
-        LibraryStore.EntityPublisher => "出版商",
-        _ => "类别",
-    };
-
-    private void RenderEntityPage()
-    {
-        var detail = _entityDetail;
         if (detail == null) return;
-        string label = EntityLabel(detail.Kind);
+        string label = LibraryNavigator.EntityLabel(detail.Kind);
         EntityHeaderText.Text = $"{label}详情";
         EntityEditHeaderText.Text = $"编辑{label}名称与说明";
         EntityNameText.Text = detail.Name;
@@ -794,35 +602,36 @@ public sealed partial class LibraryView : UserControl
 
     private async void OnSaveEntityClick(object sender, RoutedEventArgs e)
     {
-        if (_entityDetail == null) return;
-        if (await Workspace.UpdateNamedEntityAsync(_currentEntityKind, _currentEntityId,
-                EntityNameBox.Text ?? "", EntityDescriptionBox.Text ?? ""))
-        {
-            EditModeToggle.IsChecked = false;
-            await ReloadEntityPageAsync();
-        }
+        if (Navigator.Snapshot.Entity is null) return;
+        await Navigator.SaveEntityAsync(EntityNameBox.Text ?? "", EntityDescriptionBox.Text ?? "");
     }
 
-    private void OnCancelEntityEditClick(object sender, RoutedEventArgs e)
-    {
-        EditModeToggle.IsChecked = false;
-        if (_entityDetail != null) RenderEntityPage();
-    }
+    private async void OnCancelEntityEditClick(object sender, RoutedEventArgs e) => await Navigator.CancelEditAsync();
 
     // ---------------------------------------------------------------- 查看 / 编辑模式
 
-    private void OnEditModeToggleChanged(object sender, RoutedEventArgs e)
+    private async void OnEditModeToggleChanged(object sender, RoutedEventArgs e)
     {
-        if (EditModeToggle.IsChecked == true && _page == PageKind.EntryDetail && Vm.SelectedEntry != null)
-            Vm.RefreshDetailFromStore(Vm.SelectedEntry);
-        ApplyEditModeToCurrentPage();
+        if (_syncingEditToggle) return;
+        await Navigator.SetEditingAsync(EditModeToggle.IsChecked == true);
     }
 
     private void ApplyEditModeToCurrentPage()
     {
         if (EntryViewPanel == null) return;
-        bool edit = EditModeToggle.IsChecked == true;
-        if (_page == PageKind.EntryDetail)
+        bool edit = Navigator.Snapshot.IsEditing;
+        _syncingEditToggle = true;
+        try
+        {
+            if (EditModeToggle.IsChecked != edit)
+                EditModeToggle.IsChecked = edit;
+        }
+        finally
+        {
+            _syncingEditToggle = false;
+        }
+        var page = Navigator.CurrentPage;
+        if (page == LibraryPage.EntryDetail)
         {
             EntryViewPanel.Visibility = Vis(!edit);
             EntryEditPanel.Visibility = Vis(edit);
@@ -832,12 +641,12 @@ public sealed partial class LibraryView : UserControl
                 BuildEntryImagesEditPanel();
             }
         }
-        if (_page == PageKind.Person)
+        if (page == LibraryPage.Person)
         {
             PersonViewPanel.Visibility = Vis(!edit);
             PersonEditPanel.Visibility = Vis(edit);
         }
-        if (_page == PageKind.NamedEntity)
+        if (page == LibraryPage.NamedEntity)
         {
             EntityViewPanel.Visibility = Vis(!edit);
             EntityEditPanel.Visibility = Vis(edit);
@@ -877,7 +686,7 @@ public sealed partial class LibraryView : UserControl
                 break;
             case nameof(Vm.SelectedEntry):
                 SyncListSelection();
-                if (_page == PageKind.EntryDetail) RenderEntryDetail();
+                if (Navigator.CurrentPage == LibraryPage.EntryDetail) RenderEntryDetail();
                 break;
             case nameof(Vm.DetailMessage) or nameof(Vm.HasDetailMessage):
                 LibraryMessageText.Text = Vm.DetailMessage;
@@ -885,10 +694,7 @@ public sealed partial class LibraryView : UserControl
                 break;
             case nameof(Vm.FilterKeyword) or nameof(Vm.FilterCode) or nameof(Vm.FilterActor) or nameof(Vm.FilterDirector)
                 or nameof(Vm.FilterCategory) or nameof(Vm.FilterMinDuration) or nameof(Vm.FilterMaxDuration)
-                or nameof(Vm.EditCode) or nameof(Vm.EditTitle) or nameof(Vm.EditActors) or nameof(Vm.EditDirectors)
-                or nameof(Vm.EditCategories) or nameof(Vm.EditTitleZh) or nameof(Vm.EditRating) or nameof(Vm.EditSeries)
-                or nameof(Vm.EditPublisher) or nameof(Vm.EditReleaseDate) or nameof(Vm.EditMagnet)
-                or nameof(Vm.EditSubtitleMode) or nameof(Vm.EditWatched) or nameof(Vm.EditFavorite) or nameof(Vm.EditNotes):
+                or nameof(Vm.EditDraft):
                 PushInputs();
                 break;
             case nameof(Vm.SelectedResolution) or nameof(Vm.SelectedVideoCodec) or nameof(Vm.SelectedAudioCodec)
@@ -925,28 +731,35 @@ public sealed partial class LibraryView : UserControl
                 (FilterCategoryBox, Vm.FilterCategory),
                 (FilterMinDurationBox, Vm.FilterMinDuration),
                 (FilterMaxDurationBox, Vm.FilterMaxDuration),
-                (CodeBox, Vm.EditCode),
-                (TitleBox, Vm.EditTitle),
-                (TitleZhBox, Vm.EditTitleZh),
-                (RatingBox, Vm.EditRating),
-                (SeriesBox, Vm.EditSeries),
-                (PublisherBox, Vm.EditPublisher),
-                (ReleaseDateBox, Vm.EditReleaseDate),
-                (MagnetBox, Vm.EditMagnet),
-                (NotesBox, Vm.EditNotes),
-                (ActorsBox, Vm.EditActors),
-                (DirectorsBox, Vm.EditDirectors),
-                (CategoriesBox, Vm.EditCategories),
             })
             {
                 if (box.Text != value)
                     box.Text = value;
             }
-            if (WatchedCheck.IsChecked != Vm.EditWatched)
-                WatchedCheck.IsChecked = Vm.EditWatched;
-            if (FavoriteCheck.IsChecked != Vm.EditFavorite)
-                FavoriteCheck.IsChecked = Vm.EditFavorite;
-            SelectTaggedCombo(SubtitleModeBox, Vm.EditSubtitleMode);
+            var draft = Vm.EditDraft;
+            foreach (var field in EntryMetadataDraft.Fields)
+            {
+                if (field.Kind == MetadataFieldKind.Flag)
+                {
+                    if (FindName(field.Key + "Check") is CheckBox check)
+                    {
+                        bool flag = draft.GetFlag(field.Key);
+                        if (check.IsChecked != flag)
+                            check.IsChecked = flag;
+                    }
+                    continue;
+                }
+                string value = draft.GetText(field.Key);
+                if (FindName(field.Key + "Box") is TextBox box)
+                {
+                    if (box.Text != value)
+                        box.Text = value;
+                }
+                else if (FindName(field.Key + "Box") is ComboBox combo)
+                {
+                    SelectTaggedCombo(combo, value);
+                }
+            }
         }
         finally
         {
@@ -969,8 +782,42 @@ public sealed partial class LibraryView : UserControl
 
     private static Visibility Vis(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
+    private void InitEditFieldControls()
+    {
+        foreach (var field in EntryMetadataDraft.Fields)
+        {
+            if (field.Kind == MetadataFieldKind.Flag)
+            {
+                if (FindName(field.Key + "Check") is CheckBox check)
+                {
+                    check.Checked += OnEditCheckChanged;
+                    check.Unchecked += OnEditCheckChanged;
+                }
+                continue;
+            }
+            if (FindName(field.Key + "Box") is TextBox box)
+            {
+                box.TextChanged += OnEditBoxTextChanged;
+            }
+            else if (FindName(field.Key + "Box") is ComboBox combo)
+            {
+                combo.SelectionChanged += OnEditComboSelectionChanged;
+            }
+        }
+    }
+
+    private static string EditFieldKeyOf(string controlName, string suffix)
+        => controlName.EndsWith(suffix, StringComparison.Ordinal) ? controlName[..^suffix.Length] : "";
+
     private void OnFilterBoxTextChanged(object sender, TextChangedEventArgs e) => OnInputTextChanged((TextBox)sender);
-    private void OnEditBoxTextChanged(object sender, TextChangedEventArgs e) => OnInputTextChanged((TextBox)sender);
+
+    private void OnEditBoxTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_syncingVm || sender is not TextBox box) return;
+        string key = EditFieldKeyOf(box.Name, "Box");
+        if (key.Length == 0) return;
+        Vm.SetEditField(key, box.Text);
+    }
 
     private void OnInputTextChanged(TextBox box)
     {
@@ -999,56 +846,23 @@ public sealed partial class LibraryView : UserControl
             case nameof(FilterMaxDurationBox):
                 Vm.FilterMaxDuration = text;
                 break;
-            case nameof(CodeBox):
-                Vm.EditCode = text;
-                break;
-            case nameof(TitleBox):
-                Vm.EditTitle = text;
-                break;
-            case nameof(TitleZhBox):
-                Vm.EditTitleZh = text;
-                break;
-            case nameof(RatingBox):
-                Vm.EditRating = text;
-                break;
-            case nameof(SeriesBox):
-                Vm.EditSeries = text;
-                break;
-            case nameof(PublisherBox):
-                Vm.EditPublisher = text;
-                break;
-            case nameof(ReleaseDateBox):
-                Vm.EditReleaseDate = text;
-                break;
-            case nameof(MagnetBox):
-                Vm.EditMagnet = text;
-                break;
-            case nameof(NotesBox):
-                Vm.EditNotes = text;
-                break;
-            case nameof(ActorsBox):
-                Vm.EditActors = text;
-                break;
-            case nameof(DirectorsBox):
-                Vm.EditDirectors = text;
-                break;
-            case nameof(CategoriesBox):
-                Vm.EditCategories = text;
-                break;
         }
     }
 
     private void OnEditCheckChanged(object sender, RoutedEventArgs e)
     {
-        if (_syncingVm) return;
-        Vm.EditWatched = WatchedCheck.IsChecked == true;
-        Vm.EditFavorite = FavoriteCheck.IsChecked == true;
+        if (_syncingVm || sender is not CheckBox check) return;
+        string key = EditFieldKeyOf(check.Name, "Check");
+        if (key.Length == 0) return;
+        Vm.SetEditFlag(key, check.IsChecked == true);
     }
 
     private void OnEditComboSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncingVm || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: string mode } }) return;
-        Vm.EditSubtitleMode = mode;
+        if (_syncingVm || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: string mode } } combo) return;
+        string key = EditFieldKeyOf(combo.Name, "Box");
+        if (key.Length == 0) return;
+        Vm.SetEditField(key, mode);
     }
 
     private void SyncListSelection()
@@ -1082,7 +896,7 @@ public sealed partial class LibraryView : UserControl
     private async void OnLinkFileClick(object sender, RoutedEventArgs e)
     {
         await Workspace.LinkSelectedFileAsync();
-        await ReloadEntryPageAsync();
+        await Navigator.RefreshCurrentAsync();
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
@@ -1129,14 +943,7 @@ public sealed partial class LibraryView : UserControl
     }
     private async void OnLoadMoreClick(object sender, RoutedEventArgs e) => await Workspace.LoadMoreAsync();
 
-    private async void OnSaveClick(object sender, RoutedEventArgs e)
-    {
-        if (await Workspace.SaveSelectedMetadataAsync())
-        {
-            EditModeToggle.IsChecked = false;
-            await ReloadEntryPageAsync();
-        }
-    }
+    private async void OnSaveClick(object sender, RoutedEventArgs e) => await Navigator.SaveEntryMetadataAsync();
 
     private void ShowUnlinkedHint() => Workspace.SetDetailMessage(UnlinkedHint);
 
@@ -1173,7 +980,7 @@ public sealed partial class LibraryView : UserControl
         else
         {
             await Workspace.ReprobeSelectedAsync();
-            await ReloadEntryPageAsync();
+            await Navigator.RefreshCurrentAsync();
         }
     }
 
@@ -1182,10 +989,7 @@ public sealed partial class LibraryView : UserControl
         var entry = Vm.SelectedEntry;
         if (entry == null) return;
         if (await Workspace.RequestDeleteSelectedAsync())
-        {
-            _history.Clear();
-            await ShowTargetAsync(new NavTarget(PageKind.Home, 0, ""));
-        }
+            await Navigator.HomeAsync();
     }
 
     // ---------------------------------------------------------------- 图片选择
@@ -1195,7 +999,7 @@ public sealed partial class LibraryView : UserControl
         if (OwnerHwnd == nint.Zero) return [];
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, OwnerHwnd);
-        foreach (string ext in ImageExtensions)
+        foreach (string ext in AssetStore.AllowedExtensions)
             picker.FileTypeFilter.Add(ext);
         if (!multiple)
         {

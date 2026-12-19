@@ -30,7 +30,7 @@ internal sealed class SearchVerification
         report.Metrics["selftest_mode"] = "m2";
         var total = Stopwatch.StartNew();
 
-        string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m2-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m2-{Guid.NewGuid():N}");
         string tempDb = Path.Combine(tempDir, "m2.db");
         string videosDir = Path.Combine(tempDir, "videos");
         string relocOldDir = Path.Combine(tempDir, "reloc-old");
@@ -47,10 +47,11 @@ internal sealed class SearchVerification
             Directory.CreateDirectory(relocHistory);
             Directory.CreateDirectory(relocNewDir);
             Directory.CreateDirectory(relocWrongDir);
+            var assets = new AssetStore(Path.Combine(tempDir, "assets"));
             if (_tools.FfprobePath.Length == 0)
                 throw new InvalidOperationException("未找到 ffprobe.exe，无法运行 M2 自测");
 
-            store = new LibraryStore(tempDb);
+            store = new LibraryStore(tempDb, assets);
             store.Initialize();
 
             // ---------- 准备测试条目 ----------
@@ -213,9 +214,10 @@ internal sealed class SearchVerification
 
             // ---------- 14. 界面筛选栏：多条件应用 / 空结果 / 非法时长 / 重置 ----------
             var m2Ui = new FakeLibraryWorkspaceUi();
-            var ws = new LibraryWorkspace(m2Ui, _tools.FfprobePath);
+            var ws = new LibraryWorkspace(m2Ui, _tools.FfprobePath, assets);
             ws.PageSize = 200;
-            ws.UseStore(store);
+            ws.AttachStore(store);
+            await ws.ReloadAsync();
             var vm = ws.ViewModel;
             vm.FilterKeyword = "试片";
             vm.FilterActor = "演员甲";
@@ -226,7 +228,7 @@ internal sealed class SearchVerification
             vm.SelectedVideoCodec = vm.VideoCodecOptions.First(o => o.Key == "h264");
             vm.SelectedAudioCodec = vm.AudioCodecOptions.First(o => o.Key == "aac");
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "online");
-            bool applied = ws.ApplyFilter();
+            bool applied = await ws.ApplyFilterAsync();
             bool uiFilterOk = applied && vm.Entries.Count == 1 && vm.Entries[0].Id == aId
                 && vm.CountText.Contains("匹配 1 条") && vm.StatusText.Contains("已应用筛选");
             int uiFilteredCount = vm.Entries.Count;
@@ -240,18 +242,18 @@ internal sealed class SearchVerification
             vm.SelectedVideoCodec = vm.VideoCodecOptions.First(o => o.Key == "");
             vm.SelectedAudioCodec = vm.AudioCodecOptions.First(o => o.Key == "");
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "");
-            bool emptyApplied = ws.ApplyFilter();
+            bool emptyApplied = await ws.ApplyFilterAsync();
             bool emptyOk = emptyApplied && vm.Entries.Count == 0 && vm.HasNoSelection && vm.EmptyHintText.StartsWith("没有匹配", StringComparison.Ordinal);
 
             vm.FilterKeyword = "";
             vm.FilterMinDuration = "abc";
-            bool badApplied = ws.ApplyFilter();
+            bool badApplied = await ws.ApplyFilterAsync();
             vm.FilterMinDuration = "100";
             vm.FilterMaxDuration = "10";
-            bool badRange = ws.ApplyFilter();
+            bool badRange = await ws.ApplyFilterAsync();
             bool invalidOk = !badApplied && !badRange && vm.StatusText.Contains("筛选条件错误");
 
-            ws.ResetFilter();
+            await ws.ResetFilterAsync();
             bool resetOk = vm.Entries.Count == 4 && vm.FilterKeyword == "" && vm.FilterMinDuration == ""
                 && vm.SelectedResolution?.Key == "" && vm.StatusText.Contains("已重置筛选");
             int uiResetCount = vm.Entries.Count;
@@ -260,14 +262,14 @@ internal sealed class SearchVerification
 
             // ---------- 15. 界面分页加载更多 ----------
             ws.PageSize = 2;
-            ws.Reload();
+            await ws.ReloadAsync();
             bool p1Ok = vm.Entries.Count == 2 && vm.HasMore && vm.CountText.Contains("匹配 4 条");
             int page1Count = vm.Entries.Count;
-            ws.LoadMore();
+            await ws.LoadMoreAsync();
             bool pEndOk = vm.Entries.Count == 4 && !vm.HasMore && vm.Entries.Select(e => e.Id).Distinct().Count() == 4;
             int loadedCount = vm.Entries.Count;
             ws.PageSize = 200;
-            ws.ResetFilter();
+            await ws.ResetFilterAsync();
             report.AddCheck("界面分页「加载更多」（PageSize=2 逐页追加 4 条）", p1Ok && pEndOk,
                 $"首页 {page1Count} 条 HasMore=true={p1Ok}；加载后 {loadedCount} 条 HasMore=false={pEndOk}");
 
@@ -335,9 +337,10 @@ internal sealed class SearchVerification
 
             // ---------- 19. 界面「重定位目录…」：选中丢失条目定向重定位 ----------
             ws.PageSize = 200;
-            ws.UseStore(store); // 重置筛选条件
+            ws.AttachStore(store);
+            await ws.ReloadAsync(); // 重置筛选条件
             vm = ws.ViewModel;
-            ws.ReloadSelecting(r2Id);
+            await ws.ReloadAsync(r2Id);
             bool pickerCalled = false;
             m2Ui.OnPickFolder = _ =>
             {
@@ -360,7 +363,7 @@ internal sealed class SearchVerification
                 $"选择器调用={pickerCalled}，重定位 {(pickRes?.Relocated.Count ?? 0)} 条：{r2After.FilePath}；状态={pickStatus}；详情={pickDetail}");
 
             // ---------- 20. 界面「重定位目录…」：选中在线条目时重定位其余丢失条目 ----------
-            ws.ReloadSelecting(aId);
+            await ws.ReloadAsync(aId);
             pickerCalled = false;
             m2Ui.OnPickFolder = _ =>
             {
@@ -383,14 +386,14 @@ internal sealed class SearchVerification
 
             // ---------- 21. 界面按丢失状态筛选 ----------
             vm.SelectedFileStatus = vm.FileStatusOptions.First(o => o.Key == "missing");
-            bool appliedMissing = ws.ApplyFilter();
+            bool appliedMissing = await ws.ApplyFilterAsync();
             bool finalFilterOk = appliedMissing && vm.Entries.Count == 1 && vm.Entries[0].Id == dId
                 && vm.CountText.Contains("匹配 1 条") && vm.CountText.Contains("丢失 1");
             int missingFilteredCount = vm.Entries.Count;
             string missingCountText = vm.CountText;
             report.AddCheck("界面按丢失状态筛选（重定位后仅剩 D 丢失）", finalFilterOk,
                 $"应用={appliedMissing}，条目数={missingFilteredCount}，计数={missingCountText}");
-            ws.ResetFilter();
+            await ws.ResetFilterAsync();
         }
         catch (Exception ex)
         {

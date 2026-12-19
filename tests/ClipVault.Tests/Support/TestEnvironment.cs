@@ -1,6 +1,11 @@
+using ClipVault.Media;
+
 namespace ClipVault.Tests;
 
-/// <summary>测试进程级隔离：把可写根目录重定向到独立临时目录并清理；必须在访问 AppPaths 之前设置 CLIPVAULT_ROOT。</summary>
+/// <summary>
+/// 测试进程级隔离：建立独立临时根，配置媒体缓存目录与诊断日志路径并在结束时清理。
+/// 用例级隔离由 TestPaths.NewLayout()/NewStoreIn()/NewAssetsIn() 提供，不依赖进程环境变量。
+/// </summary>
 [TestClass]
 public sealed class TestEnvironment
 {
@@ -17,12 +22,16 @@ public sealed class TestEnvironment
         {
             _root = Path.GetFullPath(env);
             _owned = false;
-            return;
         }
-        _root = Path.Combine(Path.GetTempPath(), "clipvault-tests-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_root);
-        Environment.SetEnvironmentVariable("CLIPVAULT_ROOT", _root);
-        _owned = true;
+        else
+        {
+            _root = Path.Combine(Path.GetTempPath(), "clipvault-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_root);
+            _owned = true;
+        }
+        var layout = new WorkspaceLayout(_root, AppPaths.ResolveBundleRoot());
+        MediaCache.Configure(layout);
+        DiagLog.Initialize(layout.LogPath);
     }
 
     [AssemblyCleanup]

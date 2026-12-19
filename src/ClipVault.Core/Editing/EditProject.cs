@@ -53,12 +53,14 @@ public static class EditProjectStore
 
     public static string SidecarPath(string videoPath) => Path.GetFullPath(videoPath) + ".cvproj.json";
 
-    public static string FallbackPath(string videoPath)
+    /// <summary>回退工程路径（sidecar 不可写时使用）；projectsDirectory 为空表示只写侧车。</summary>
+    public static string FallbackPath(string videoPath, string projectsDirectory)
     {
+        if (string.IsNullOrWhiteSpace(projectsDirectory)) return "";
         string normalized = Path.GetFullPath(videoPath).ToLowerInvariant();
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
         string name = Convert.ToHexString(hash.AsSpan(0, 12)).ToLowerInvariant();
-        return Path.Combine(AppPaths.DataDir, "projects", name + ".cvproj.json");
+        return Path.Combine(projectsDirectory, name + ".cvproj.json");
     }
 
     public static EditProject BuildState(string videoPath, IReadOnlyList<ClipSegment> segments, int generationHighWater)
@@ -82,10 +84,10 @@ public static class EditProjectStore
         return project;
     }
 
-    public static ProjectLoadResult Load(string videoPath)
+    public static ProjectLoadResult Load(string videoPath, string projectsDirectory = "")
     {
-        string sidecar = SidecarPath(videoPath), fallback = FallbackPath(videoPath);
-        string path = File.Exists(sidecar) ? sidecar : File.Exists(fallback) ? fallback : "";
+        string sidecar = SidecarPath(videoPath), fallback = FallbackPath(videoPath, projectsDirectory);
+        string path = File.Exists(sidecar) ? sidecar : fallback.Length > 0 && File.Exists(fallback) ? fallback : "";
         if (path.Length == 0)
             return new ProjectLoadResult(ProjectLoadStatus.NotFound, null, "");
         try
@@ -115,7 +117,7 @@ public static class EditProjectStore
     }
 
     /// <summary>保存项目（覆盖写）；优先侧车，失败回退 data/projects/。片段为空时由调用方改为删除。</summary>
-    public static bool Save(string videoPath, EditProject project)
+    public static bool Save(string videoPath, EditProject project, string projectsDirectory = "")
     {
         project.SchemaVersion = CurrentSchemaVersion;
         project.SourcePath = Path.GetFullPath(videoPath);
@@ -127,9 +129,11 @@ public static class EditProjectStore
         {
             /* 目录只读或无权限时回退应用数据目录 */
         }
+        string fallback = FallbackPath(videoPath, projectsDirectory);
+        if (fallback.Length == 0) return false;
         try
         {
-            return TryWrite(FallbackPath(videoPath), project);
+            return TryWrite(fallback, project);
         }
         catch
         {
@@ -137,10 +141,11 @@ public static class EditProjectStore
         }
     }
 
-    public static void Delete(string videoPath)
+    public static void Delete(string videoPath, string projectsDirectory = "")
     {
         TryDelete(SidecarPath(videoPath));
-        TryDelete(FallbackPath(videoPath));
+        string fallback = FallbackPath(videoPath, projectsDirectory);
+        if (fallback.Length > 0) TryDelete(fallback);
     }
 
     private static bool TryWrite(string path, EditProject project)

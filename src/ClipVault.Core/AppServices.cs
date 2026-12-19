@@ -6,7 +6,9 @@ namespace ClipVault;
 
 public static class AppServices
 {
-    public static AppConfig Config { get; private set; } = new();
+    public static WorkspaceLayout Layout { get; private set; } = AppPaths.Create();
+    public static SettingsModule Settings { get; private set; } = null!;
+    public static AssetStore Assets { get; private set; } = null!;
     public static MediaTools Tools { get; private set; } = new();
     public static LibraryStore Library { get; private set; } = null!;
     public static KeyframeCache Keyframes { get; private set; } = null!;
@@ -17,19 +19,15 @@ public static class AppServices
     {
         if (_initialized) return;
         _initialized = true;
-        Config = new AppConfig();
-        try
-        {
-            Config = AppConfig.LoadOrCreate(AppPaths.ConfigPath);
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("config load failed: " + ex.Message);
-        }
-
-        Tools = MediaTools.Create(Config);
-        Library = new LibraryStore(AppPaths.LibraryDbPath);
-        Keyframes = new KeyframeCache(AppPaths.LibraryDbPath, Config.KeyframeCacheCapacity, Config.KeyframeCacheTtlDays);
+        var layout = Layout;
+        DiagLog.Initialize(layout.LogPath);
+        MediaCache.Configure(layout);
+        Settings = new SettingsModule(layout.ConfigPath);
+        var cfg = Settings.Current;
+        Tools = MediaTools.Create(cfg, layout);
+        Assets = new AssetStore(layout.AssetsDir);
+        Library = new LibraryStore(layout.LibraryDbPath, Assets);
+        Keyframes = new KeyframeCache(layout.LibraryDbPath, cfg.KeyframeCacheCapacity, cfg.KeyframeCacheTtlDays);
         try
         {
             Library.Initialize();
@@ -45,7 +43,7 @@ public static class AppServices
         }
         Keyframes.PruneExpired();
         DiagLog.Write(
-            $"startup: root={AppPaths.Root}; ffmpeg={Tools.FfmpegPath}; ffprobe={Tools.FfprobePath}; " +
-            $"libmpv={Tools.LibmpvPath}; db={AppPaths.LibraryDbPath}");
+            $"startup: root={layout.Root}; ffmpeg={Tools.FfmpegPath}; ffprobe={Tools.FfprobePath}; " +
+            $"libmpv={Tools.LibmpvPath}; db={layout.LibraryDbPath}");
     }
 }

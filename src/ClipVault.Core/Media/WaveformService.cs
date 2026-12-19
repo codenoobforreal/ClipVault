@@ -22,14 +22,14 @@ public static class WaveformService
     private const int HeaderSize = 4 + 1 + 8 + 4 + 4, ErrorTailLength = 300;
     private static readonly byte[] CacheMagicBytes = Encoding.ASCII.GetBytes(CacheMagic);
 
-    public static string WaveformPath(string fingerprint) => Path.Combine(AppPaths.ThumbsDir, $"{fingerprint}_wave.bin");
+    public static string WaveformPath(string fingerprint, string? directory = null) => Path.Combine(directory ?? MediaCache.ThumbsDirectory, $"{fingerprint}_wave.bin");
 
     public static async Task<WaveformData> EnsureWaveformAsync(string ffmpegPath, string sourcePath, string fingerprint, double durationSeconds,
-        IMediaProcess? process = null, CancellationToken ct = default)
+        IMediaProcess? process = null, string? directory = null, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(fingerprint)) throw new InvalidOperationException("缺少内容指纹，无法生成声波图");
         if (string.IsNullOrEmpty(ffmpegPath) || !File.Exists(ffmpegPath)) throw new InvalidOperationException("未找到 ffmpeg.exe，无法生成声波图");
-        string outPath = WaveformPath(fingerprint);
+        string outPath = WaveformPath(fingerprint, directory);
         var cached = TryReadCache(outPath);
         if (cached != null)
         {

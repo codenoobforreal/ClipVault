@@ -87,7 +87,7 @@ public sealed class ProxyServiceTests
         StringAssert.Contains(failError, "proxy-broken-ERRTAIL");
         StringAssert.Contains(failError, "ffmpeg 失败（退出码 7）");
         Assert.IsFalse(File.Exists(ProxyService.ProxyPath(fpFail, 720)));
-        Assert.IsFalse(Directory.EnumerateFiles(AppPaths.ProxiesDir, fpFail + "*").Any());
+        Assert.IsFalse(Directory.EnumerateFiles(MediaCache.ProxiesDirectory, fpFail + "*").Any());
         using var cancelCts = new CancellationTokenSource();
         fake.Handler = (call, _, _) =>
         {
@@ -107,6 +107,6 @@ public sealed class ProxyServiceTests
         }
         Assert.IsTrue(canceled);
         Assert.IsFalse(File.Exists(ProxyService.ProxyPath(fpCancel, 480)));
-        Assert.IsFalse(Directory.EnumerateFiles(AppPaths.ProxiesDir, fpCancel + "*").Any());
+        Assert.IsFalse(Directory.EnumerateFiles(MediaCache.ProxiesDirectory, fpCancel + "*").Any());
     });
 }

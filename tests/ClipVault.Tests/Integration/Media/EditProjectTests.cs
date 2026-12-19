@@ -75,11 +75,17 @@ public sealed class EditProjectTests
     public void DeleteRemovesSidecarAndFallback() => TestPaths.WithDir("project-delete", dir =>
     {
         string video = TestPaths.NewFile(dir, "clip.mp4", 64);
-        Assert.IsTrue(EditProjectStore.Save(video, EditProjectStore.BuildState(video, [new ClipSegment { StartSeconds = 0, EndSeconds = 5, GenerationIndex = 1 }], 1)));
+        string projects = Path.Combine(dir, "projects");
+        Directory.CreateDirectory(projects);
+        Assert.IsTrue(EditProjectStore.Save(video, EditProjectStore.BuildState(video, [new ClipSegment { StartSeconds = 0, EndSeconds = 5, GenerationIndex = 1 }], 1), projects));
         Assert.IsTrue(File.Exists(EditProjectStore.SidecarPath(video)));
-        EditProjectStore.Delete(video);
+        // 回退工程文件（sidecar 不可写时使用）单独落盘，删除时应一并清除。
+        string fallback = EditProjectStore.FallbackPath(video, projects);
+        File.WriteAllText(fallback, "{}");
+        Assert.IsTrue(File.Exists(fallback));
+        EditProjectStore.Delete(video, projects);
         Assert.IsFalse(File.Exists(EditProjectStore.SidecarPath(video)));
-        Assert.IsFalse(File.Exists(EditProjectStore.FallbackPath(video)));
-        Assert.AreEqual(ProjectLoadStatus.NotFound, EditProjectStore.Load(video).Status);
+        Assert.IsFalse(File.Exists(fallback));
+        Assert.AreEqual(ProjectLoadStatus.NotFound, EditProjectStore.Load(video, projects).Status);
     });
 }

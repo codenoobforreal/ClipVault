@@ -49,7 +49,7 @@ public sealed partial class Phase1ValidationWindow : Window
                     break;
             }
         }
-        VideoPath = videoOverride ?? Path.Combine(AppPaths.BundleRoot, "testdata", "clip_4k_h264.mp4");
+        VideoPath = videoOverride ?? Path.Combine(AppServices.Layout.BundleRoot, "testdata", "clip_4k_h264.mp4");
         try
         {
             // AppWindow.Resize 使用物理像素：按窗口 DPI 缩放，保持 1280×800 逻辑尺寸

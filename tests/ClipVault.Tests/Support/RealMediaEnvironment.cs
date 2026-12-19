@@ -15,14 +15,14 @@ internal static class RealMediaEnvironment
 
     private static string ResolveVideo()
     {
-        string path = Path.Combine(AppPaths.BundleRoot, "testdata", "clip_4k_h264.mp4");
+        string path = Path.Combine(AppPaths.ResolveBundleRoot(), "testdata", "clip_4k_h264.mp4");
         return File.Exists(path) ? path : throw new InvalidOperationException(MissingVideoHint);
     }
 
     private static MediaTools ResolveTools()
     {
         _ = VideoPath();
-        var tools = MediaTools.Create(new AppConfig());
+        var tools = MediaTools.Create(new AppConfig(), new WorkspaceLayout(TestEnvironment.Root, AppPaths.ResolveBundleRoot()));
         return tools.FfmpegPath.Length > 0 && tools.FfprobePath.Length > 0 ? tools : throw new InvalidOperationException(MissingToolsHint);
     }
 }

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 
 namespace ClipVault.Library;
@@ -402,12 +401,9 @@ public sealed partial class LibraryStore
 
     // ---------------------------------------------------------------- 图片资产
 
-    public static string GetAssetPath(string asset)
-        => IsValidAssetName(asset) ? Path.Combine(AppPaths.AssetsDir, asset) : "";
-
     public string AddEntryImage(long entryId, string sourceFilePath)
     {
-        string asset = CopyAssetToStore(sourceFilePath);
+        string asset = Assets.ImportFromFile(sourceFilePath);
         using var conn = Open();
         using var tx = conn.BeginTransaction();
         if (ScalarLong(conn, tx, "SELECT COUNT(*) FROM entries WHERE id=$id", ("$id", entryId)) == 0)
@@ -428,7 +424,7 @@ public sealed partial class LibraryStore
 
     public void RemoveEntryImage(long entryId, string asset)
     {
-        if (!IsValidAssetName(asset)) return;
+        if (!AssetStore.IsValidAssetName(asset)) return;
         using (var conn = Open())
         using (var tx = conn.BeginTransaction())
         {
@@ -440,7 +436,7 @@ public sealed partial class LibraryStore
 
     public string SetPersonAvatar(long personId, string sourceFilePath)
     {
-        string asset = CopyAssetToStore(sourceFilePath);
+        string asset = Assets.ImportFromFile(sourceFilePath);
         string? old = null;
         using (var conn = Open())
         using (var tx = conn.BeginTransaction())
@@ -460,7 +456,7 @@ public sealed partial class LibraryStore
 
     public string AddPersonPhoto(long personId, string sourceFilePath)
     {
-        string asset = CopyAssetToStore(sourceFilePath);
+        string asset = Assets.ImportFromFile(sourceFilePath);
         using (var conn = Open())
         using (var tx = conn.BeginTransaction())
         {
@@ -484,7 +480,7 @@ public sealed partial class LibraryStore
 
     public void RemovePersonImage(long personId, string asset, bool avatar)
     {
-        if (!IsValidAssetName(asset)) return;
+        if (!AssetStore.IsValidAssetName(asset)) return;
         using (var conn = Open())
         using (var tx = conn.BeginTransaction())
         {
@@ -495,44 +491,9 @@ public sealed partial class LibraryStore
         DeleteAssetIfUnreferenced(asset);
     }
 
-    private static string CopyAssetToStore(string sourceFilePath)
-    {
-        if (string.IsNullOrWhiteSpace(sourceFilePath)) throw new InvalidOperationException("图片路径为空");
-        string src = Path.GetFullPath(sourceFilePath);
-        if (!File.Exists(src)) throw new InvalidOperationException("图片文件不存在：" + src);
-        string ext = Path.GetExtension(src).ToLowerInvariant();
-        if (Array.IndexOf(AssetExtensions, ext) < 0)
-            throw new InvalidOperationException("不支持的图片格式（支持 jpg/jpeg/png/webp/gif/bmp）：" + ext);
-        var info = new FileInfo(src);
-        if (info.Length <= 0) throw new InvalidOperationException("图片文件为空：" + src);
-        if (info.Length > MaxAssetBytes)
-            throw new InvalidOperationException($"单张图片不能超过 {MaxAssetBytes / (1024 * 1024)} MB：{info.Name}");
-        string hash;
-        using (var stream = File.OpenRead(src))
-            hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-        string asset = hash + ext;
-        string dir = AppPaths.AssetsDir;
-        Directory.CreateDirectory(dir);
-        string dest = Path.Combine(dir, asset);
-        if (!File.Exists(dest))
-        {
-            string temp = Path.Combine(dir, asset + "." + Guid.NewGuid().ToString("N") + ".part");
-            try
-            {
-                File.Copy(src, temp, overwrite: true);
-                File.Move(temp, dest, overwrite: true);
-            }
-            finally
-            {
-                if (File.Exists(temp)) File.Delete(temp);
-            }
-        }
-        return asset;
-    }
-
     private void DeleteAssetIfUnreferenced(string? asset)
     {
-        if (!IsValidAssetName(asset)) return;
+        if (!AssetStore.IsValidAssetName(asset)) return;
         try
         {
             using var conn = Open();
@@ -540,8 +501,7 @@ public sealed partial class LibraryStore
                 "SELECT (SELECT COUNT(*) FROM entry_images WHERE asset=$asset) + (SELECT COUNT(*) FROM person_images WHERE asset=$asset)",
                 ("$asset", asset!)), CultureInfo.InvariantCulture);
             if (refs > 0) return;
-            string path = Path.Combine(AppPaths.AssetsDir, asset!);
-            if (File.Exists(path)) File.Delete(path);
+            Assets.DeleteFile(asset!);
         }
         catch (Exception ex)
         {

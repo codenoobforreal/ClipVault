@@ -14,11 +14,16 @@ public sealed class ImportOutcome
 public sealed class BackupModule
 {
     private readonly LibraryStore _store;
+    private readonly AssetStore _assets;
 
-    public BackupModule(LibraryStore store) => _store = store;
+    public BackupModule(LibraryStore store, AssetStore assets)
+    {
+        _store = store;
+        _assets = assets;
+    }
 
     public Task<BackupExportResult> ExportBackupAsync(string outputPath, CancellationToken ct = default)
-        => Task.Run(() => BackupService.Export(_store, outputPath), ct);
+        => Task.Run(() => BackupService.Export(_store, outputPath, _assets), ct);
 
     public static string DescribeImport(ImportMode mode, BackupImportSummary summary)
     {
@@ -38,7 +43,7 @@ public sealed class BackupModule
     {
         try
         {
-            var summary = await Task.Run(() => BackupService.Import(_store, archivePath, mode), ct).ConfigureAwait(false);
+            var summary = await Task.Run(() => BackupService.Import(_store, archivePath, _assets, mode), ct).ConfigureAwait(false);
             var msg = DescribeImport(mode, summary);
             RelocationResult? relocation = null;
             if (summary.MissingCreatedIds.Count > 0)

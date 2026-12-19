@@ -40,7 +40,7 @@ public static class EditService
         }
 
         outputPath = Path.GetFullPath(outputPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? AppPaths.Root);
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? Path.GetTempPath());
         string workDir = Path.Combine(Path.GetTempPath(), "clipvault-edit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(workDir);
         var totalSw = Stopwatch.StartNew();

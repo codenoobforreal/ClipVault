@@ -28,16 +28,18 @@ public sealed partial class LibraryStore
     public const int MaxEntryImages = 50;
     /// <summary>每个人员最多图片数（头像另计 1 张）。</summary>
     public const int MaxPersonPhotos = 50;
-    /// <summary>单张图片大小上限（字节）。</summary>
-    public const int MaxAssetBytes = 20 * 1024 * 1024;
     /// <summary>活动记录保留条数，超出自动删除最旧。</summary>
     public const int MaxActivities = 10000;
 
-    private static readonly string[] AssetExtensions = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"];
-
     public string DbPath { get; }
 
-    public LibraryStore(string dbPath) => DbPath = Path.GetFullPath(dbPath);
+    public AssetStore Assets { get; }
+
+    public LibraryStore(string dbPath, AssetStore assets)
+    {
+        DbPath = Path.GetFullPath(dbPath);
+        Assets = assets ?? throw new ArgumentNullException(nameof(assets));
+    }
 
     private SqliteConnection Open()
     {
@@ -508,12 +510,11 @@ public sealed partial class LibraryStore
         string code = (meta.Code ?? "").Trim();
         string title = (meta.Title ?? "").Trim();
         string titleZh = (meta.TitleZh ?? "").Trim();
-        if (meta.Rating is int rating && (rating < 0 || rating > 10))
-            throw new InvalidOperationException("评分必须为 0–10 的整数");
+        if (!EntryMetadataRules.TryValidateRating(meta.Rating, out string ratingError))
+            throw new InvalidOperationException(ratingError);
         string releaseDate = (meta.ReleaseDate ?? "").Trim();
-        if (releaseDate.Length > 0
-            && !DateOnly.TryParseExact(releaseDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-            throw new InvalidOperationException("发行日期格式需为 yyyy-MM-dd");
+        if (!EntryMetadataRules.TryValidateReleaseDate(releaseDate, out string releaseDateError))
+            throw new InvalidOperationException(releaseDateError);
         string subtitleMode = NormalizeSubtitleMode(meta.SubtitleMode);
         string series = (meta.Series ?? "").Trim();
         string publisher = (meta.Publisher ?? "").Trim();
@@ -561,16 +562,9 @@ public sealed partial class LibraryStore
         }
     }
 
-    private static string NormalizeSubtitleMode(string? mode)
-        => (mode ?? "").Trim().ToLowerInvariant() switch
-        {
-            SubtitleModeYes => SubtitleModeYes,
-            SubtitleModeNo => SubtitleModeNo,
-            _ => SubtitleModeAuto,
-        };
+    private static string NormalizeSubtitleMode(string? mode) => EntryMetadataRules.NormalizeSubtitleMode(mode);
 
-    private static string NormalizeMagnet(string? value)
-        => string.IsNullOrWhiteSpace(value) ? "" : value.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+    private static string NormalizeMagnet(string? value) => EntryMetadataRules.NormalizeMagnet(value);
 
     private static string DisplayTitle(string? title, string? fallback)
         => !string.IsNullOrWhiteSpace(title) ? title!.Trim() : (fallback ?? "").Trim();
@@ -1140,7 +1134,7 @@ public sealed partial class LibraryStore
 
     private static void AddPersonImageAsset(SqliteConnection conn, SqliteTransaction tx, long personId, string? asset, string kind)
     {
-        if (!IsValidAssetName(asset)) return;
+        if (!AssetStore.IsValidAssetName(asset)) return;
         ExecTx(conn, tx,
             "INSERT OR IGNORE INTO person_images(person_id, asset, kind, position) " +
             "SELECT $id, $asset, $kind, COALESCE((SELECT MAX(position) + 1 FROM person_images WHERE person_id=$id AND kind=$kind), 0) " +
@@ -1151,7 +1145,7 @@ public sealed partial class LibraryStore
 
     private static bool AttachPersonPhoto(SqliteConnection conn, SqliteTransaction tx, long personId, string? asset)
     {
-        if (!IsValidAssetName(asset)) return false;
+        if (!AssetStore.IsValidAssetName(asset)) return false;
         int pos = Convert.ToInt32(Scalar(conn, tx,
             "SELECT COALESCE(MAX(position) + 1, 0) FROM person_images WHERE person_id=$id AND kind='photo'",
             ("$id", personId)), CultureInfo.InvariantCulture);
@@ -1172,7 +1166,7 @@ public sealed partial class LibraryStore
         foreach (string asset in assets)
         {
             if (count >= MaxEntryImages) break;
-            if (!IsValidAssetName(asset)) continue;
+            if (!AssetStore.IsValidAssetName(asset)) continue;
             int affected = ExecTx(conn, tx,
                 "INSERT OR IGNORE INTO entry_images(entry_id, asset, position) VALUES($id, $asset, $pos)",
                 ("$id", entryId), ("$asset", asset), ("$pos", pos));
@@ -1183,15 +1177,6 @@ public sealed partial class LibraryStore
             }
         }
     }
-
-    internal static bool IsValidAssetName(string? asset)
-    {
-        if (string.IsNullOrWhiteSpace(asset)) return false;
-        if (asset.Contains('/') || asset.Contains('\\') || asset.Contains(':') || asset.Contains("..")) return false;
-        if (!string.Equals(Path.GetFileName(asset), asset, StringComparison.Ordinal)) return false;
-        return asset.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
-    }
-
 
     private static (string Code, string Title, List<string> Actors, List<string> Directors, List<string> Categories)
         ReadMetaTx(SqliteConnection conn, SqliteTransaction tx, long id)

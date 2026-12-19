@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using ClipVault.Config;
 using ClipVault.Library;
+using ClipVault.Media;
 
 namespace ClipVault.Backup;
 
@@ -16,9 +17,6 @@ public static class BackupService
     public const string LibraryEntryName = "library.json";
     public const string AssetsFolder = "assets/";
     public const string Extension = ".mblib";
-
-    private static readonly Regex AssetNamePattern = new(
-        "^[0-9a-f]{64}\\.(jpg|jpeg|png|webp|gif|bmp)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -47,15 +45,11 @@ public static class BackupService
         }
     }
 
-    private static bool IsAssetName(string? asset) => asset != null && AssetNamePattern.IsMatch(asset);
-
-    private static string AssetDiskPath(string asset) => Path.Combine(AppPaths.AssetsDir, asset);
-
     /// <summary>可移植性断言：备份只携带媒体库数据（元数据/编号/指纹/原片路径/用户图片资产），不得夹带 proxies/thumbs 缓存（导出前与导入时都执行）。</summary>
     private static void EnsurePortable(BackupLibrary library)
     {
         // 只禁止派生缓存目录；data/ 仍可放原片（自测夹具与用户自定义位置都可能落在 data 下）
-        string[] cacheRoots = [AppPaths.ProxiesDir, AppPaths.ThumbsDir];
+        string[] cacheRoots = [MediaCache.ProxiesDirectory, MediaCache.ThumbsDirectory];
         var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in library.Entries)
         {
@@ -63,7 +57,7 @@ public static class BackupService
                 throw new InvalidDataException($"备份包条目编号重复：{e.Code}");
             foreach (string asset in e.Images ?? [])
             {
-                if (!IsAssetName(asset))
+                if (!AssetStore.IsValidAssetName(asset))
                     throw new InvalidDataException($"备份包条目图片引用无效：{asset}");
             }
             string fp = e.Fingerprint ?? "";
@@ -91,20 +85,17 @@ public static class BackupService
         }
         foreach (var p in library.People)
         {
-            if (p.AvatarAsset.Length > 0 && !IsAssetName(p.AvatarAsset))
+            if (p.AvatarAsset.Length > 0 && !AssetStore.IsValidAssetName(p.AvatarAsset))
                 throw new InvalidDataException($"备份包人员头像引用无效：{p.AvatarAsset}");
             foreach (string asset in p.PhotoAssets ?? [])
             {
-                if (!IsAssetName(asset))
+                if (!AssetStore.IsValidAssetName(asset))
                     throw new InvalidDataException($"备份包人员图片引用无效：{asset}");
             }
         }
     }
 
-    private static bool ExistingAsset(string? asset)
-        => IsAssetName(asset) && File.Exists(AssetDiskPath(asset!));
-
-    public static BackupExportResult Export(LibraryStore store, string outputPath)
+    public static BackupExportResult Export(LibraryStore store, string outputPath, AssetStore assets)
     {
         if (string.IsNullOrWhiteSpace(outputPath)) throw new ArgumentException("导出路径为空", nameof(outputPath));
         outputPath = Path.GetFullPath(outputPath);
@@ -118,14 +109,14 @@ public static class BackupService
                 roleMap[name] = roles = new List<string>();
             if (!roles.Contains(role)) roles.Add(role);
         }
-        var assets = new HashSet<string>(StringComparer.Ordinal);
+        var assetNames = new HashSet<string>(StringComparer.Ordinal);
         var libEntries = new List<BackupEntry>(entries.Count);
         foreach (var e in entries)
         {
             foreach (var a in e.Actors) AddRole(a, LibraryStore.RoleActor);
             foreach (var d in e.Directors) AddRole(d, LibraryStore.RoleDirector);
-            var images = e.Images.Where(ExistingAsset).Distinct(StringComparer.Ordinal).ToList();
-            foreach (string img in images) assets.Add(img);
+            var images = e.Images.Where(assets.Exists).Distinct(StringComparer.Ordinal).ToList();
+            foreach (string img in images) assetNames.Add(img);
             libEntries.Add(new BackupEntry
             {
                 Code = e.Code,
@@ -176,10 +167,10 @@ public static class BackupService
         {
             if (!roleMap.TryGetValue(p.Name, out var roles) || roles.Count == 0)
                 continue;
-            string avatar = ExistingAsset(p.AvatarAsset) ? p.AvatarAsset : "";
-            if (avatar.Length > 0) assets.Add(avatar);
-            var photos = p.Photos.Where(ExistingAsset).Distinct(StringComparer.Ordinal).ToList();
-            foreach (string photo in photos) assets.Add(photo);
+            string avatar = assets.Exists(p.AvatarAsset) ? p.AvatarAsset : "";
+            if (avatar.Length > 0) assetNames.Add(avatar);
+            var photos = p.Photos.Where(assets.Exists).Distinct(StringComparer.Ordinal).ToList();
+            foreach (string photo in photos) assetNames.Add(photo);
             people.Add(new BackupPerson
             {
                 Name = p.Name,
@@ -208,7 +199,7 @@ public static class BackupService
             Publishers = publisherRecords.Select(c => new BackupNamedEntity { Name = c.Name, Description = c.Description }).ToList(),
         };
         EnsurePortable(library);
-        var assetList = assets.OrderBy(a => a, StringComparer.Ordinal).ToList();
+        var assetList = assetNames.OrderBy(a => a, StringComparer.Ordinal).ToList();
         var manifest = new BackupManifest
         {
             Format = "ClipVault.mblib",
@@ -234,7 +225,7 @@ public static class BackupService
                 foreach (string asset in assetList)
                 {
                     var entry = zip.CreateEntry(AssetsFolder + asset, CompressionLevel.Optimal);
-                    using var input = File.OpenRead(AssetDiskPath(asset));
+                    using var input = File.OpenRead(assets.PathOf(asset));
                     using var output = entry.Open();
                     input.CopyTo(output);
                 }
@@ -293,7 +284,7 @@ public static class BackupService
                     || string.Equals(e.FullName, LibraryEntryName, StringComparison.Ordinal))
                     continue;
                 if (e.FullName.StartsWith(AssetsFolder, StringComparison.Ordinal)
-                    && IsAssetName(e.FullName[AssetsFolder.Length..]))
+                    && AssetStore.IsValidAssetName(e.FullName[AssetsFolder.Length..]))
                 {
                     assetEntries.Add(e.FullName[AssetsFolder.Length..]);
                     continue;
@@ -365,7 +356,7 @@ public static class BackupService
         }
     }
 
-    public static BackupImportSummary Import(LibraryStore store, string archivePath, ImportMode mode = ImportMode.Merge)
+    public static BackupImportSummary Import(LibraryStore store, string archivePath, AssetStore assets, ImportMode mode = ImportMode.Merge)
     {
         var archive = ReadArchive(archivePath);
         var referenced = new HashSet<string>(StringComparer.Ordinal);
@@ -376,7 +367,7 @@ public static class BackupService
             if (p.AvatarAsset.Length > 0) referenced.Add(p.AvatarAsset);
             foreach (string asset in p.PhotoAssets) referenced.Add(asset);
         }
-        int importedAssets = ExtractAssets(archivePath, referenced);
+        int importedAssets = assets.ImportFromArchive(archivePath, AssetsFolder, referenced);
         var entries = archive.Library.Entries.Select(ToLibraryEntry).ToList();
         var people = new List<PersonImportRecord>();
         foreach (var p in archive.Library.People)
@@ -414,39 +405,6 @@ public static class BackupService
             MissingCreatedIds = apply.MissingCreatedIds,
             ImportedAssets = importedAssets,
         };
-    }
-
-    private static int ExtractAssets(string archivePath, HashSet<string> referenced)
-    {
-        if (referenced.Count == 0) return 0;
-        Directory.CreateDirectory(AppPaths.AssetsDir);
-        using var zip = ZipFile.OpenRead(archivePath);
-        int extracted = 0;
-        foreach (string asset in referenced)
-        {
-            var entry = zip.GetEntry(AssetsFolder + asset)
-                ?? throw new InvalidDataException($"备份包缺少图片资产：{asset}");
-            string dest = AssetDiskPath(asset);
-            if (File.Exists(dest))
-            {
-                extracted++;
-                continue;
-            }
-            string temp = dest + "." + Guid.NewGuid().ToString("N") + ".part";
-            try
-            {
-                using (var input = entry.Open())
-                using (var output = File.Create(temp))
-                    input.CopyTo(output);
-                File.Move(temp, dest, overwrite: true);
-            }
-            finally
-            {
-                if (File.Exists(temp)) File.Delete(temp);
-            }
-            extracted++;
-        }
-        return extracted;
     }
 
     private static LibraryEntry ToLibraryEntry(BackupEntry b) => new()

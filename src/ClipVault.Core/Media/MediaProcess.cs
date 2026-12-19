@@ -280,7 +280,7 @@ public sealed class MediaTempFile : IDisposable
     public static MediaTempFile Beside(string targetPath)
     {
         targetPath = Path.GetFullPath(targetPath);
-        string dir = Path.GetDirectoryName(targetPath) ?? AppPaths.Root;
+        string dir = Path.GetDirectoryName(targetPath) ?? Path.GetTempPath();
         Directory.CreateDirectory(dir);
         return new MediaTempFile(
             targetPath,

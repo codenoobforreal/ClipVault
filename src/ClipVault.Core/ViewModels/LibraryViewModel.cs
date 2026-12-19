@@ -9,27 +9,11 @@ public sealed record FilterOption(string Key, string Label);
 public sealed class LibraryViewModel : ObservableObject
 {
     private LibraryEntry? _selectedEntry;
-    private string _editCode = "";
-    private string _editTitle = "";
-    private string _editActors = "";
-    private string _editDirectors = "";
-    private string _editCategories = "";
-    private string _editTitleZh = "";
-    private string _editRating = "";
-    private string _editSeries = "";
-    private string _editPublisher = "";
-    private string _editReleaseDate = "";
-    private string _editMagnet = "";
-    private string _editSubtitleMode = "auto";
-    private bool _editWatched;
-    private bool _editFavorite;
-    private string _editNotes = "";
     private string _statusText = "";
     private string _detailMessage = "";
     private string _countText = "";
     private string _emptyHintText = "媒体库为空。点击「入库视频…」选择本地视频，或点击「新建条目」只录入元数据；把视频拖入播放器窗口也可自动入库。";
     private bool _isBusy;
-    private bool _hasChanges;
     private bool _hasMore;
 
     // 筛选条件
@@ -127,21 +111,24 @@ public sealed class LibraryViewModel : ObservableObject
         set => Set(ref _hasMore, value);
     }
 
-    public string EditCode { get => _editCode; set { if (Set(ref _editCode, value)) MarkDirty(); } }
-    public string EditTitle { get => _editTitle; set { if (Set(ref _editTitle, value)) MarkDirty(); } }
-    public string EditActors { get => _editActors; set { if (Set(ref _editActors, value)) MarkDirty(); } }
-    public string EditDirectors { get => _editDirectors; set { if (Set(ref _editDirectors, value)) MarkDirty(); } }
-    public string EditCategories { get => _editCategories; set { if (Set(ref _editCategories, value)) MarkDirty(); } }
-    public string EditTitleZh { get => _editTitleZh; set { if (Set(ref _editTitleZh, value)) MarkDirty(); } }
-    public string EditRating { get => _editRating; set { if (Set(ref _editRating, value)) MarkDirty(); } }
-    public string EditSeries { get => _editSeries; set { if (Set(ref _editSeries, value)) MarkDirty(); } }
-    public string EditPublisher { get => _editPublisher; set { if (Set(ref _editPublisher, value)) MarkDirty(); } }
-    public string EditReleaseDate { get => _editReleaseDate; set { if (Set(ref _editReleaseDate, value)) MarkDirty(); } }
-    public string EditMagnet { get => _editMagnet; set { if (Set(ref _editMagnet, value)) MarkDirty(); } }
-    public string EditSubtitleMode { get => _editSubtitleMode; set { if (Set(ref _editSubtitleMode, value)) MarkDirty(); } }
-    public bool EditWatched { get => _editWatched; set { if (Set(ref _editWatched, value)) MarkDirty(); } }
-    public bool EditFavorite { get => _editFavorite; set { if (Set(ref _editFavorite, value)) MarkDirty(); } }
-    public string EditNotes { get => _editNotes; set { if (Set(ref _editNotes, value)) MarkDirty(); } }
+    public EntryMetadataDraft EditDraft { get; } = new();
+
+    public void SetEditField(string key, string? value)
+    {
+        EditDraft.SetText(key, value);
+        ClearDetailOnEdit();
+    }
+
+    public void SetEditFlag(string key, bool value)
+    {
+        EditDraft.SetFlag(key, value);
+        ClearDetailOnEdit();
+    }
+
+    private void ClearDetailOnEdit()
+    {
+        if (HasDetailMessage) DetailMessage = "";
+    }
 
     // ---------------------------------------------------------------- 筛选绑定
 
@@ -222,12 +209,6 @@ public sealed class LibraryViewModel : ObservableObject
         SelectedEntryFlag = EntryFlagOptions[0];
     }
 
-    public bool HasChanges
-    {
-        get => _hasChanges;
-        private set => Set(ref _hasChanges, value);
-    }
-
     public string StatusText
     {
         get => _statusText;
@@ -286,31 +267,21 @@ public sealed class LibraryViewModel : ObservableObject
         set => Set(ref _isBusy, value);
     }
 
-    private bool _suppressDirty;
-
     public void LoadEntries(IEnumerable<LibraryEntry> entries, long? selectId, bool hasMore = false)
     {
         var list = entries.ToList();
-        _suppressDirty = true;
-        try
-        {
-            Entries.Clear();
-            foreach (var e in list) Entries.Add(e);
-            HasMore = hasMore;
-            LibraryEntry? selected = null;
-            if (selectId is long id) selected = list.FirstOrDefault(e => e.Id == id);
-            selected ??= _selectedEntry != null ? list.FirstOrDefault(e => e.Id == _selectedEntry.Id) : null;
-            selected ??= list.FirstOrDefault();
-            _selectedEntry = selected;
-            OnPropertyChanged(nameof(SelectedEntry));
-            OnPropertyChanged(nameof(HasSelection));
-            OnPropertyChanged(nameof(HasNoSelection));
-            LoadDetailFromSelectionInternal();
-        }
-        finally
-        {
-            _suppressDirty = false;
-        }
+        Entries.Clear();
+        foreach (var e in list) Entries.Add(e);
+        HasMore = hasMore;
+        LibraryEntry? selected = null;
+        if (selectId is long id) selected = list.FirstOrDefault(e => e.Id == id);
+        selected ??= _selectedEntry != null ? list.FirstOrDefault(e => e.Id == _selectedEntry.Id) : null;
+        selected ??= list.FirstOrDefault();
+        _selectedEntry = selected;
+        OnPropertyChanged(nameof(SelectedEntry));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(HasNoSelection));
+        LoadDetailFromSelectionInternal();
     }
 
     /// <summary>分页追加：保留当前选中项。</summary>
@@ -323,57 +294,14 @@ public sealed class LibraryViewModel : ObservableObject
     private void LoadDetailFromSelection()
     {
         DetailMessage = "";
-        _suppressDirty = true;
-        try
-        {
-            LoadDetailFromSelectionInternal();
-        }
-        finally
-        {
-            _suppressDirty = false;
-        }
-        HasChanges = false;
+        LoadDetailFromSelectionInternal();
     }
 
     private void LoadDetailFromSelectionInternal()
     {
-        var e = _selectedEntry;
-        if (e == null)
-        {
-            EditCode = "";
-            EditTitle = "";
-            EditActors = "";
-            EditDirectors = "";
-            EditCategories = "";
-            EditTitleZh = "";
-            EditRating = "";
-            EditSeries = "";
-            EditPublisher = "";
-            EditReleaseDate = "";
-            EditMagnet = "";
-            EditSubtitleMode = "auto";
-            EditWatched = false;
-            EditFavorite = false;
-            EditNotes = "";
-            RaiseDetailReadProps();
-            return;
-        }
-        EditCode = e.Code;
-        EditTitle = e.Title;
-        EditActors = string.Join("、", e.Actors);
-        EditDirectors = string.Join("、", e.Directors);
-        EditCategories = string.Join("、", e.Categories);
-        EditTitleZh = e.TitleZh;
-        EditRating = e.Rating is int rating ? rating.ToString(CultureInfo.InvariantCulture) : "";
-        EditSeries = e.SeriesName;
-        EditPublisher = e.PublisherName;
-        EditReleaseDate = e.ReleaseDate;
-        EditMagnet = e.Magnet;
-        EditSubtitleMode = e.SubtitleMode;
-        EditWatched = e.Watched;
-        EditFavorite = e.Favorite;
-        EditNotes = e.Notes;
+        EditDraft.Load(_selectedEntry);
         RaiseDetailReadProps();
+        OnPropertyChanged(nameof(EditDraft));
     }
 
     private void RaiseDetailReadProps()
@@ -399,14 +327,15 @@ public sealed class LibraryViewModel : ObservableObject
         LoadDetailFromSelection();
     }
 
-    public void RaiseDetailReadProps2() => RaiseDetailReadProps();
-
-    private void MarkDirty()
+    /// <summary>图片等非元数据变更后更新选中条目并刷新只读详情，不重载元数据草稿。</summary>
+    public void RefreshSelectedEntryKeepDraft(LibraryEntry entry)
     {
-        if (_suppressDirty) return;
-        HasChanges = true;
-        if (HasDetailMessage) DetailMessage = "";
+        _selectedEntry = entry;
+        OnPropertyChanged(nameof(SelectedEntry));
+        RaiseDetailReadProps();
     }
+
+    public void RaiseDetailReadProps2() => RaiseDetailReadProps();
 
     // 只读详情（直接读当前选中条目）
     public string FilePath => _selectedEntry?.FilePath ?? "";

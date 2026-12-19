@@ -55,7 +55,7 @@ public sealed class WaveformServiceTests
         Assert.AreEqual(1.0, cached.DurationSeconds, 1e-9);
         Assert.AreEqual(WaveformService.PeaksPerSecond, cached.PeaksPerSecond);
         CollectionAssert.AreEqual(expectedPeaks, cached.Peaks);
-        Assert.IsFalse(Directory.EnumerateFiles(AppPaths.ThumbsDir, fp + "*.part-*").Any(), "不应残留临时输出文件");
+        Assert.IsFalse(Directory.EnumerateFiles(MediaCache.ThumbsDirectory, fp + "*.part-*").Any(), "不应残留临时输出文件");
     });
 
     [TestMethod]
@@ -95,7 +95,7 @@ public sealed class WaveformServiceTests
         StringAssert.Contains(failure, "声波图生成失败：退出码 7：");
         StringAssert.Contains(failure, "Invalid data found when processing input");
         Assert.IsFalse(File.Exists(WaveformService.WaveformPath(fpFail)));
-        Assert.IsFalse(Directory.EnumerateFiles(AppPaths.ThumbsDir, fpFail + "*").Any(), "失败后不应残留临时文件或缓存");
+        Assert.IsFalse(Directory.EnumerateFiles(MediaCache.ThumbsDirectory, fpFail + "*").Any(), "失败后不应残留临时文件或缓存");
     });
 
     [TestMethod]
@@ -179,7 +179,7 @@ public sealed class WaveformServiceTests
         bool canceled = false;
         try
         {
-            await WaveformService.EnsureWaveformAsync(ffmpeg, video, fpCancel, 1.0, cancelFake, cts.Token);
+            await WaveformService.EnsureWaveformAsync(ffmpeg, video, fpCancel, 1.0, cancelFake, ct: cts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -188,7 +188,7 @@ public sealed class WaveformServiceTests
         Assert.IsTrue(canceled, "取消令牌应中止声波图生成");
         Assert.AreEqual(1, cancelFake.Calls.Count);
         Assert.IsFalse(File.Exists(WaveformService.WaveformPath(fpCancel)));
-        Assert.IsFalse(Directory.EnumerateFiles(AppPaths.ThumbsDir, fpCancel + "*").Any(), "取消后不应残留临时文件或缓存");
+        Assert.IsFalse(Directory.EnumerateFiles(MediaCache.ThumbsDirectory, fpCancel + "*").Any(), "取消后不应残留临时文件或缓存");
     });
 
     /// <summary>构造 4 个峰桶的 PCM：每桶 40 采样（8000 Hz / 200 peaks/s），前 3 桶满、末桶仅 20 采样，末尾附加 1 个奇数字节。</summary>

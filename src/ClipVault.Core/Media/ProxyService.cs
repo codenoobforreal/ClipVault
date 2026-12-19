@@ -20,7 +20,7 @@ public sealed class ProxyService
     {
         try
         {
-            string dir = directory ?? AppPaths.ProxiesDir;
+            string dir = directory ?? MediaCache.ProxiesDirectory;
             if (!Directory.Exists(dir)) return;
             long cutoff = (clock ?? (() => DateTimeOffset.UtcNow))().ToUnixTimeMilliseconds() - ProxyTtlDays * MillisecondsPerDay;
             foreach (string stale in Directory.GetFiles(dir, "*_*p.mp4")
@@ -53,14 +53,16 @@ public sealed class ProxyService
 
     private readonly string _ffmpegPath;
     private readonly IMediaProcess _process;
+    private readonly string _proxiesDirectory;
 
-    public ProxyService(string ffmpegPath, IMediaProcess? process = null)
+    public ProxyService(string ffmpegPath, IMediaProcess? process = null, string? proxiesDirectory = null)
     {
         _ffmpegPath = ffmpegPath;
         _process = process ?? SystemMediaProcess.Instance;
+        _proxiesDirectory = proxiesDirectory ?? MediaCache.ProxiesDirectory;
     }
 
-    public static string ProxyPath(string fingerprint, int height) => Path.Combine(AppPaths.ProxiesDir, $"{fingerprint}_{height}p.mp4");
+    public static string ProxyPath(string fingerprint, int height, string? directory = null) => Path.Combine(directory ?? MediaCache.ProxiesDirectory, $"{fingerprint}_{height}p.mp4");
     public static bool IsUsableFile(string path) => MediaFiles.IsUsable(path, MinUsableBytes);
 
     public async Task<string> EnsureProxyAsync(
@@ -72,7 +74,7 @@ public sealed class ProxyService
         CancellationToken ct)
     {
         if (string.IsNullOrEmpty(_ffmpegPath) || !File.Exists(_ffmpegPath)) throw new InvalidOperationException("未找到 ffmpeg.exe");
-        var outPath = ProxyPath(fingerprint, height);
+        var outPath = ProxyPath(fingerprint, height, _proxiesDirectory);
         if (IsUsableFile(outPath))
         {
             File.SetLastAccessTimeUtc(outPath, DateTime.UtcNow);

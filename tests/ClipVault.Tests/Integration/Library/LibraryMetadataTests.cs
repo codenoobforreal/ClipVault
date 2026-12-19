@@ -142,14 +142,14 @@ public sealed class LibraryMetadataTests
         File.WriteAllBytes(imgB, [5, 6, 7, 8, 9]);
         string asset = store.AddEntryImage(entry.Id, imgA);
         Assert.IsTrue(asset.EndsWith(".png", StringComparison.Ordinal));
-        Assert.IsTrue(File.Exists(LibraryStore.GetAssetPath(asset)));
+        Assert.IsTrue(File.Exists(store.Assets.PathOf(asset)));
         Assert.AreEqual(asset, store.AddEntryImage(entry.Id, imgA));
         Assert.AreEqual(1, store.GetById(entry.Id)!.Images.Count);
         store.AddEntryImage(entry.Id, imgB);
         Assert.AreEqual(2, store.GetById(entry.Id)!.Images.Count);
         store.RemoveEntryImage(entry.Id, asset);
         Assert.AreEqual(1, store.GetById(entry.Id)!.Images.Count);
-        Assert.IsFalse(File.Exists(LibraryStore.GetAssetPath(asset)));
+        Assert.IsFalse(File.Exists(store.Assets.PathOf(asset)));
 
         string badExt = Path.Combine(dir, "a.txt");
         File.WriteAllBytes(badExt, [1, 2, 3]);
@@ -157,17 +157,17 @@ public sealed class LibraryMetadataTests
 
         string avatar = store.SetPersonAvatar(person.Id, imgA);
         Assert.AreEqual(avatar, store.GetPerson(person.Id)!.AvatarAsset);
-        Assert.IsTrue(File.Exists(LibraryStore.GetAssetPath(avatar)));
+        Assert.IsTrue(File.Exists(store.Assets.PathOf(avatar)));
         string photoFile = Path.Combine(dir, "person-photo.jpg");
         File.WriteAllBytes(photoFile, [15, 16, 17, 18]);
         string photo = store.AddPersonPhoto(person.Id, photoFile);
         Assert.AreEqual(photo, store.GetPerson(person.Id)!.Photos.Single());
         store.RemovePersonImage(person.Id, photo, avatar: false);
         Assert.AreEqual(0, store.GetPerson(person.Id)!.Photos.Count);
-        Assert.IsFalse(File.Exists(LibraryStore.GetAssetPath(photo)));
+        Assert.IsFalse(File.Exists(store.Assets.PathOf(photo)));
         store.RemovePersonImage(person.Id, avatar, avatar: true);
         Assert.AreEqual("", store.GetPerson(person.Id)!.AvatarAsset);
-        Assert.IsFalse(File.Exists(LibraryStore.GetAssetPath(avatar)));
+        Assert.IsFalse(File.Exists(store.Assets.PathOf(avatar)));
 
         // 预览图上限 50 张：塞满后第 51 张被拒绝。
         var fill = store.CreateManual("P-LIMIT", "图片上限", [], [], []);
@@ -234,7 +234,7 @@ public sealed class LibraryMetadataTests
         string photoAsset = source.AddPersonPhoto(stored.ActorIds[0], photo);
 
         string archive = Path.Combine(dir, "full.mblib");
-        var export = BackupService.Export(source, archive);
+        var export = BackupService.Export(source, archive, source.Assets);
         Assert.AreEqual(3, export.AssetCount);
         using (var zip = ZipFile.OpenRead(archive))
         {
@@ -254,21 +254,21 @@ public sealed class LibraryMetadataTests
             (read.Library.Series.Single().Description, read.Library.Publishers.Single().Description, read.Library.CategoryDetails.Single().Description));
 
         // 模拟换机：删除本地资产文件后导入应恢复。
-        File.Delete(LibraryStore.GetAssetPath(entryAsset));
-        File.Delete(LibraryStore.GetAssetPath(avatarAsset));
-        File.Delete(LibraryStore.GetAssetPath(photoAsset));
+        File.Delete(source.Assets.PathOf(entryAsset));
+        File.Delete(source.Assets.PathOf(avatarAsset));
+        File.Delete(source.Assets.PathOf(photoAsset));
 
         var target = TestPaths.NewStoreIn(dir, "target.db");
-        var summary = BackupService.Import(target, archive, ImportMode.Replace);
+        var summary = BackupService.Import(target, archive, target.Assets, ImportMode.Replace);
         Assert.AreEqual((1, 3), (summary.Created, summary.ImportedAssets));
         var restored = target.GetAll().Single();
         Assert.AreEqual(("BK-001", "源标题", "备份中文名", 9, "备份系列", "备份出版商", "2026-01-02", "magnet:?xt=urn:btih:ccc"),
             (restored.Code, restored.Title, restored.TitleZh, restored.Rating, restored.SeriesName, restored.PublisherName, restored.ReleaseDate, restored.Magnet));
         Assert.AreEqual((LibraryStore.SubtitleModeNo, true, true, "备份备注"), (restored.SubtitleMode, restored.Watched, restored.Favorite, restored.Notes));
         Assert.AreEqual(entryAsset, restored.Images.Single());
-        Assert.IsTrue(File.Exists(LibraryStore.GetAssetPath(entryAsset)));
-        Assert.IsTrue(File.Exists(LibraryStore.GetAssetPath(avatarAsset)));
-        Assert.IsTrue(File.Exists(LibraryStore.GetAssetPath(photoAsset)));
+        Assert.IsTrue(File.Exists(target.Assets.PathOf(entryAsset)));
+        Assert.IsTrue(File.Exists(target.Assets.PathOf(avatarAsset)));
+        Assert.IsTrue(File.Exists(target.Assets.PathOf(photoAsset)));
         var targetPerson = target.GetPerson(restored.ActorIds[0])!;
         Assert.AreEqual(("演员真名", "演员旧名", avatarAsset, photoAsset),
             (targetPerson.RealName, targetPerson.FormerNames.Single(), targetPerson.AvatarAsset, targetPerson.Photos.Single()));
@@ -317,7 +317,7 @@ public sealed class LibraryMetadataTests
                 """;
             cmd.ExecuteNonQuery();
         }
-        var store = new LibraryStore(db);
+        var store = new LibraryStore(db, TestPaths.NewAssets());
         store.Initialize();
         long version = Convert.ToInt64(Scalar(db, "PRAGMA user_version"), System.Globalization.CultureInfo.InvariantCulture);
         Assert.AreEqual(LibraryStore.SchemaVersion, version);

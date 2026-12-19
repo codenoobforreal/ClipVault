@@ -15,16 +15,14 @@ namespace ClipVault.Win;
 
 public sealed partial class MainWindow
 {
-    private const int StripRangeDebounceMs = 300;
     private const double SegmentDragAutoScrollEdge = 16, SegmentDragAutoScrollStep = 16;
 
     private readonly EditWorkspace _edit;
-    private CancellationTokenSource? _thumbCts, _stripRangeCts, _waveCts;
-    private int _editGeneration, _stripRequestVersion, _thumbFramesReady, _thumbLoadCount, _thumbFramesShown, _waveLoadCount;
-    private bool _editAwaitingVideo, _syncingEdit, _thumbReady, _thumbFailed, _suppressZoomUi;
+    private readonly TimelineVisualSession _visuals;
+    private int _editGeneration;
+    private bool _editAwaitingVideo, _syncingEdit, _suppressZoomUi;
     private bool _showThumbnails = true, _showWaveform = true;
-    private bool _waveReady, _waveHasAudio, _waveFailed;
-    private string _baseStripPath = "";
+    private string _reportedStripError = "", _reportedWaveError = "";
 
     // 片段卡片拖拽排序（自绘插入指示线，手柄独占拖动避免误拖）
     private bool _draggingSegment;
@@ -40,27 +38,8 @@ public sealed partial class MainWindow
 
     public void Dispose()
     {
-        CancelStripRangeWork();
-        CancelWaveformWork();
-        var cts = _thumbCts;
-        _thumbCts = null;
-        // CTS 由异步加载方法的 finally 释放；此处只发取消，避免工作线程仍在使用 Token 时被提前 Dispose
-        CancelQuietly(cts);
+        _visuals.End();
         GC.SuppressFinalize(this);
-    }
-
-    private static void CancelQuietly(CancellationTokenSource? cts)
-    {
-        if (cts is null)
-            return;
-        try
-        {
-            cts.Cancel();
-        }
-        catch
-        {
-            /* 已取消或已释放 */
-        }
     }
 
     public bool IsEditing => _edit.IsEditing;
@@ -300,13 +279,14 @@ public sealed partial class MainWindow
         => SetEditDisplayFlags(_showThumbnails, WaveToggle.IsChecked == true, persist: true);
 
     private void ApplyEditDisplayFromConfig()
-        => SetEditDisplayFlags(AppServices.Config.ShowThumbnails, AppServices.Config.ShowWaveform, persist: false);
+        => SetEditDisplayFlags(AppServices.Settings.Current.ShowThumbnails, AppServices.Settings.Current.ShowWaveform, persist: false);
 
     private void SyncDisplayFlagsFromConfig()
     {
-        var cfg = AppServices.Config;
+        var cfg = AppServices.Settings.Current;
         (_showThumbnails, _showWaveform) = (cfg.ShowThumbnails, cfg.ShowWaveform);
         ApplyDisplayFlagsToUi();
+        _visuals.SetEnabled(_showThumbnails, _showWaveform);
     }
 
     private void ApplyDisplayFlagsToUi()
@@ -320,110 +300,60 @@ public sealed partial class MainWindow
 
     private void SetEditDisplayFlags(bool showThumbnails, bool showWaveform, bool persist)
     {
-        bool thumbChanged = _showThumbnails != showThumbnails, waveChanged = _showWaveform != showWaveform;
         (_showThumbnails, _showWaveform) = (showThumbnails, showWaveform);
+        if (Timeline is not null)
+        {
+            ApplyDisplayFlagsToUi();
+            UpdateEditTimelineHeight();
+        }
+        _visuals.SetEnabled(showThumbnails, showWaveform);
+        if (Timeline is not null)
+        {
+            if (_edit.IsEditing)
+                UpdateEditKeyframeText();
+            else if (_editAwaitingVideo)
+                Timeline.WaveformPlaceholder = showWaveform ? "打开视频后生成声波图" : "";
+        }
         if (persist)
-        {
-            var cfg = AppServices.Config;
-            (cfg.ShowThumbnails, cfg.ShowWaveform) = (showThumbnails, showWaveform);
-            cfg.TrySave(AppPaths.ConfigPath);
-        }
-        if (Timeline is null)
-            return;
-        ApplyDisplayFlagsToUi();
-        UpdateEditTimelineHeight();
-        if (_edit.IsEditing)
-        {
-            if (thumbChanged)
-                SetThumbnailWork(showThumbnails);
-            if (waveChanged)
-                SetWaveformWork(showWaveform);
-            UpdateEditKeyframeText();
-        }
-        else if (_editAwaitingVideo)
-        {
-            if (thumbChanged && !showThumbnails)
-                StopThumbnailWork();
-            if (waveChanged && !showWaveform)
-                StopWaveformWork();
-        }
-    }
-
-    private void SetThumbnailWork(bool enabled)
-    {
-        if (!enabled)
-        {
-            StopThumbnailWork();
-            return;
-        }
-        ResetThumbState();
-        Observe(LoadThumbnailStripAsync(), "thumbnail strip");
-    }
-
-    private void SetWaveformWork(bool enabled)
-    {
-        if (!enabled)
-        {
-            StopWaveformWork();
-            return;
-        }
-        _waveReady = false;
-        _waveFailed = false;
-        Observe(LoadWaveformAsync(), "waveform");
+            AppServices.Settings.SaveEditDisplayFlags(showThumbnails, showWaveform);
     }
 
     private void UpdateEditTimelineHeight()
     {
         if (Timeline is null || (!_edit.IsEditing && !_editAwaitingVideo))
             return;
-        int bands = (_showThumbnails ? 1 : 0) + (_showWaveform ? 1 : 0);
-        double wave = Math.Clamp(AppServices.Config.WaveformHeight, AppConfig.MinWaveformHeight, AppConfig.MaxWaveformHeight);
-        // 声波带最小高度由配置保证：两带同开时总高度 = 顶距 2 + 缩略图 44 + 间隔 2 + 声波 + 底部轨道区 24。
-        double both = 44 + 2 + wave + 24;
-        double single = bands == 1 ? (_showThumbnails ? 68 : Math.Max(68, wave + 2 + 24)) : 48;
-        Timeline.Height = bands == 2 ? both : single;
+        Timeline.Height = TimelineVisualSession.ComputeTimelineHeight(
+            _showThumbnails, _showWaveform, AppServices.Settings.Current.WaveformHeight);
     }
 
-    private void ResetThumbState() => (_thumbReady, _thumbFailed, _thumbFramesReady) = (false, false, 0);
-    private void ResetWaveState() => (_waveReady, _waveHasAudio, _waveFailed) = (false, false, false);
-
-    private void StopThumbnailWork()
+    internal void ApplyVisualState(TimelineVisualSnapshot state)
     {
-        CancelStripRangeWork();
-        var cts = _thumbCts;
-        _thumbCts = null;
-        CancelQuietly(cts);
-        ResetThumbState();
-        _baseStripPath = "";
-        Timeline.ClearStrip();
-    }
-
-    private void StopWaveformWork()
-    {
-        CancelWaveformWork();
-        ResetWaveState();
-        Timeline.ClearWaveform();
-    }
-
-    private void CancelWaveformWork()
-    {
-        var cts = _waveCts;
-        _waveCts = null;
-        CancelQuietly(cts);
-    }
-
-    private void ResetEditVisualization()
-    {
-        ResetThumbState();
-        _baseStripPath = "";
-        CancelStripRangeWork();
-        var thumbCts = _thumbCts;
-        _thumbCts = null;
-        CancelQuietly(thumbCts);
-        ResetWaveState();
-        CancelWaveformWork();
-        Timeline.ClearStrip();
-        Timeline.ClearWaveform();
+        if (Timeline is null) return;
+        Timeline.WaveformPlaceholder = state.WavePhase switch
+        {
+            TimelineVisualWavePhase.Loading => "声波图加载中…",
+            TimelineVisualWavePhase.NoAudio => "无音频",
+            TimelineVisualWavePhase.Failed => "声波图生成失败",
+            _ => "",
+        };
+        if (state.StripError.Length == 0)
+            _reportedStripError = "";
+        else if (state.StripError != _reportedStripError)
+        {
+            _reportedStripError = state.StripError;
+            if (_edit.IsEditing)
+                _vm.ReportEditFeedback("缩略图条生成失败：" + state.StripError, severity: EditFeedbackSeverity.Warning);
+        }
+        if (state.WaveError.Length == 0)
+            _reportedWaveError = "";
+        else if (state.WaveError != _reportedWaveError)
+        {
+            _reportedWaveError = state.WaveError;
+            if (_edit.IsEditing)
+                _vm.ReportEditFeedback("声波图生成失败：" + state.WaveError, severity: EditFeedbackSeverity.Warning);
+        }
+        if (_edit.IsEditing)
+            UpdateEditKeyframeText();
     }
 
     private void OnEditClearSegmentsClick(object sender, RoutedEventArgs e)
@@ -462,24 +392,20 @@ public sealed partial class MainWindow
     {
         if (_mainHwnd == IntPtr.Zero)
             return;
-        var cfg = AppServices.Config;
-        var options = ExportOptions.FromConfig(cfg);
+        var settings = AppServices.Settings;
+        var options = settings.CurrentExportOptions;
         if (!_vm.HasSegments)
         {
             await _edit.ExportWithPickerAsync(options);
             return;
         }
-        if (cfg.ShowExportDialog)
+        if (settings.Current.ShowExportDialog)
         {
             var result = await Views.ExportOptionsDialog.ShowAsync(_mainHwnd, options);
             if (result is null)
                 return;
             options = result.Options.Clone().Normalize();
-            options.ApplyToConfig(cfg);
-            if (result.SkipDialogFuture)
-                cfg.ShowExportDialog = false;
-            cfg.Normalize();
-            cfg.TrySave(AppPaths.ConfigPath);
+            AppServices.Settings.SaveExportDefaults(options, result.SkipDialogFuture);
         }
         string? outputPath = await ResolveExportOutputPathAsync(options);
         if (string.IsNullOrEmpty(outputPath))
@@ -591,15 +517,10 @@ public sealed partial class MainWindow
     {
         if (_mainHwnd == IntPtr.Zero)
             return;
-        var cfg = AppServices.Config;
-        var result = await Views.ExportOptionsDialog.ShowAsync(_mainHwnd, ExportOptions.FromConfig(cfg));
+        var result = await Views.ExportOptionsDialog.ShowAsync(_mainHwnd, AppServices.Settings.CurrentExportOptions);
         if (result is null)
             return;
-        result.Options.ApplyToConfig(cfg);
-        if (result.SkipDialogFuture)
-            cfg.ShowExportDialog = false;
-        cfg.Normalize();
-        cfg.TrySave(AppPaths.ConfigPath);
+        AppServices.Settings.SaveExportDefaults(result.Options, result.SkipDialogFuture);
         _vm.ReportStatus(result.SkipDialogFuture
             ? "导出默认设置已保存；以后不再显示导出对话框（可在设置中重新开启）"
             : "导出默认设置已保存（每次导出仍会弹出导出选项对话框）");
@@ -624,8 +545,7 @@ public sealed partial class MainWindow
             Timeline.ResetZoom();
             UpdateZoomUi();
             Timeline.ShowKeyframes = true;
-            Timeline.ClearStrip();
-            Timeline.ClearWaveform();
+            _visuals.End();
             Timeline.WaveformPlaceholder = _showWaveform ? "打开视频后生成声波图" : "";
             RepositionChild();
             _vm.EditSourceText = "尚未打开视频 · 点击「打开视频…」或拖入视频";
@@ -644,8 +564,7 @@ public sealed partial class MainWindow
         UpdateZoomUi();
         _vm.EditSourceText = $"{Path.GetFileName(_source.OriginalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
         (_vm.KeyframesReady, _vm.Keyframes) = (false, Array.Empty<double>());
-        ResetEditVisualization();
-        Timeline.WaveformPlaceholder = _showWaveform ? "声波图加载中…" : "";
+        _visuals.End();
 
         // 关键帧只在进入剪辑台后才开始解析：播放态不解析；退出剪辑即停止
         StopKeyframeSession();
@@ -653,7 +572,7 @@ public sealed partial class MainWindow
         KeyframeSession? session = null;
         if (_tools.FfprobePath.Length > 0)
         {
-            var cfg = AppServices.Config;
+            var cfg = AppServices.Settings.Current;
             session = new KeyframeSession(
                 _tools.FfprobePath, path, AppServices.Keyframes,
                 windowRadiusSeconds: cfg.KeyframeWindowSeconds, threads: cfg.KeyframeThreads);
@@ -665,7 +584,11 @@ public sealed partial class MainWindow
         IReadOnlyList<double> kfs = session?.Snapshot() ?? Array.Empty<double>();
         _vm.Keyframes = kfs;
         _edit.BeginSession(path, _source.Duration, kfs);
+        // 会话开始后 _edit.IsEditing 才为 true：此时再刷新一次缩放 UI，滑块与视口条才进入可用态。
+        UpdateZoomUi();
         UpdateEditTimelineHeight();
+        if (_source.Fingerprint.Length > 0)
+            _visuals.Begin(new TimelineVisualInput(path, _source.Fingerprint, _source.Duration));
         if (session is null)
         {
             // 无 ffprobe：直接进入就绪（空列表），由校验给出提示
@@ -680,11 +603,6 @@ public sealed partial class MainWindow
             _edit.SetKeyframes(kfs, complete: true);
             UpdateEditKeyframeText();
         }
-        UpdateEditKeyframeText();
-        if (_showThumbnails)
-            Observe(LoadThumbnailStripAsync(), "thumbnail strip");
-        if (_showWaveform)
-            Observe(LoadWaveformAsync(), "waveform");
         UpdateEditKeyframeText();
         RepositionChild();
         DiagLog.Write(
@@ -720,15 +638,23 @@ public sealed partial class MainWindow
         string kfPart = !_vm.KeyframesReady ? $"关键帧 {kfs.Count} 个，补齐中…"
             : kfs.Count > 0 ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s"
             : "未获取到关键帧列表（检查 ffprobe），无法校验裁剪点";
-        string thumbPart = !_showThumbnails ? " · 缩略图已关闭"
-            : _thumbReady ? $" · 缩略图条 {ThumbnailService.StripFrames} 帧"
-            : _thumbFailed ? " · 缩略图条生成失败"
-            : _thumbFramesReady > 0 ? $" · 缩略图条 {_thumbFramesReady}/{ThumbnailService.StripFrames} 帧…"
-            : " · 缩略图条加载中…";
-        string wavePart = !_showWaveform ? " · 声波图已关闭"
-            : _waveFailed ? " · 声波图生成失败"
-            : _waveReady ? (_waveHasAudio ? " · 声波图已生成" : " · 无音频")
-            : " · 声波图加载中…";
+        var visual = _visuals.Snapshot;
+        string thumbPart = visual.StripPhase switch
+        {
+            TimelineVisualStripPhase.Disabled => " · 缩略图已关闭",
+            TimelineVisualStripPhase.Ready => $" · 缩略图条 {ThumbnailService.StripFrames} 帧",
+            TimelineVisualStripPhase.Failed => " · 缩略图条生成失败",
+            TimelineVisualStripPhase.Loading when visual.StripFramesReady > 0 => $" · 缩略图条 {visual.StripFramesReady}/{ThumbnailService.StripFrames} 帧…",
+            _ => " · 缩略图条加载中…",
+        };
+        string wavePart = visual.WavePhase switch
+        {
+            TimelineVisualWavePhase.Disabled => " · 声波图已关闭",
+            TimelineVisualWavePhase.Failed => " · 声波图生成失败",
+            TimelineVisualWavePhase.Ready => " · 声波图已生成",
+            TimelineVisualWavePhase.NoAudio => " · 无音频",
+            _ => " · 声波图加载中…",
+        };
         _vm.EditKeyframeText = kfPart + thumbPart + wavePart;
     }
 
@@ -742,12 +668,12 @@ public sealed partial class MainWindow
         {
             StopKeyframeSession();
             _vm.KeyframesReady = false;
-            ResetEditVisualization();
+            _visuals.End();
             _editGeneration++;
             _edit.EndSession();
         }
         else
-            ResetEditVisualization();
+            _visuals.End();
         (EditPanel.Visibility, TimelineZoomBar.Visibility, Timeline.Height) = (Visibility.Collapsed, Visibility.Collapsed, 40);
         Timeline.ResetZoom();
         UpdateZoomUi();
@@ -778,219 +704,14 @@ public sealed partial class MainWindow
         _ = await EnterEditModeAsync();
     }
 
-    private async Task LoadThumbnailStripAsync()
-    {
-        if (!_showThumbnails || _source.OriginalPath == null || _source.Fingerprint.Length == 0)
-            return;
-        (string originalPath, string fp, double dur, int gen) =
-            (_source.OriginalPath, _source.Fingerprint, _source.Duration, _editGeneration);
-        (_thumbLoadCount, _thumbFailed, _thumbFramesReady) = (_thumbLoadCount + 1, false, 0);
-        CancelQuietly(_thumbCts);
-        var cts = new CancellationTokenSource();
-        _thumbCts = cts;
-        var ct = cts.Token;
-        bool Stale() => ct.IsCancellationRequested || !_showThumbnails || !_edit.IsEditing || gen != _editGeneration;
-        try
-        {
-            string stripPath = await Task.Run(
-                () => ThumbnailService.EnsureStripProgressiveAsync(_tools.FfmpegPath, originalPath, fp, dur,
-                    async (index, framePath) =>
-                    {
-                        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                        bool queued = _dispatcher.TryEnqueue(async () =>
-                        {
-                            try
-                            {
-                                if (Stale())
-                                    tcs.TrySetResult(false);
-                                else
-                                {
-                                    bool frameOk = await Timeline.LoadStripFrameAsync(
-                                        index, ThumbnailService.StripFrames, framePath, 0, dur);
-                                    if (frameOk)
-                                    {
-                                        (_thumbFramesReady, _thumbFramesShown) = (Timeline.PartialStripFramesReady, _thumbFramesShown + 1);
-                                        UpdateEditKeyframeText();
-                                        DiagLog.Write($"edit thumbnail frame ready: {index + 1}/{ThumbnailService.StripFrames}");
-                                    }
-                                    tcs.TrySetResult(frameOk);
-                                }
-                            }
-                            catch (Exception ex)
-                            {
-                                DiagLog.Write($"edit thumbnail frame {index + 1} apply failed: {ex.Message}");
-                                tcs.TrySetResult(false);
-                            }
-                        });
-                        if (!queued)
-                            tcs.TrySetResult(false);
-                        await tcs.Task;
-                    },
-                    ct: ct), ct);
-            if (Stale())
-                return;
-            if (!await Timeline.LoadStripAsync(stripPath, 0, dur) || Stale())
-                return;
-            _baseStripPath = stripPath;
-            _thumbReady = true;
-            _thumbFramesReady = 0;
-            UpdateEditKeyframeText();
-            UpdateZoomUi();
-            DiagLog.Write($"edit thumbnails ready: {stripPath} ({new FileInfo(stripPath).Length} bytes)");
-        }
-        catch (OperationCanceledException)
-        {
-            /* 退出或换片取消 */
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("edit thumbnail strip failed: " + ex.Message);
-            if (_edit.IsEditing && gen == _editGeneration)
-            {
-                (_thumbFailed, _thumbFramesReady) = (true, 0);
-                UpdateEditKeyframeText();
-                _vm.ReportEditFeedback("缩略图条生成失败：" + ex.Message, severity: EditFeedbackSeverity.Warning);
-            }
-        }
-        finally
-        {
-            // 工作线程仍持有 Token 时不得提前 Dispose；由本方法在任务结束后统一释放
-            if (ReferenceEquals(_thumbCts, cts))
-                _thumbCts = null;
-            cts.Dispose();
-        }
-    }
-
-    private async Task LoadWaveformAsync()
-    {
-        if (!_showWaveform || _source.OriginalPath == null || _source.Fingerprint.Length == 0)
-            return;
-        (string originalPath, string fp, double dur, int gen) =
-            (_source.OriginalPath, _source.Fingerprint, _source.Duration, _editGeneration);
-        (_waveLoadCount, _waveReady, _waveHasAudio, _waveFailed) = (_waveLoadCount + 1, false, false, false);
-        CancelWaveformWork();
-        var cts = new CancellationTokenSource();
-        _waveCts = cts;
-        var ct = cts.Token;
-        Timeline.Waveform = null;
-        Timeline.WaveformPlaceholder = "声波图加载中…";
-        UpdateEditKeyframeText();
-        try
-        {
-            var data = await Task.Run(() => WaveformService.EnsureWaveformAsync(_tools.FfmpegPath, originalPath, fp, dur, ct: ct), ct);
-            if (ct.IsCancellationRequested || !_showWaveform || !_edit.IsEditing || gen != _editGeneration)
-                return;
-            _waveReady = true;
-            _waveHasAudio = data.HasAudio && data.HasPeaks;
-            Timeline.Waveform = data.HasPeaks ? data : null;
-            Timeline.WaveformPlaceholder = _waveHasAudio ? "" : "无音频";
-            UpdateEditKeyframeText();
-            DiagLog.Write($"edit waveform ready: peaks={data.Peaks.Length} rate={data.PeaksPerSecond} hasAudio={data.HasAudio}");
-        }
-        catch (OperationCanceledException)
-        {
-            /* 退出剪辑、关闭显示或换片取消 */
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("edit waveform failed: " + ex.Message);
-            if (_edit.IsEditing && gen == _editGeneration && _showWaveform)
-            {
-                (_waveFailed, _waveReady) = (true, false);
-                Timeline.Waveform = null;
-                Timeline.WaveformPlaceholder = "声波图生成失败";
-                UpdateEditKeyframeText();
-                _vm.ReportEditFeedback("声波图生成失败：" + ex.Message, severity: EditFeedbackSeverity.Warning);
-            }
-        }
-        finally
-        {
-            if (ReferenceEquals(_waveCts, cts))
-                _waveCts = null;
-            cts.Dispose();
-        }
-    }
-
-    private void CancelStripRangeWork()
-    {
-        _stripRequestVersion++;
-        var prev = _stripRangeCts;
-        _stripRangeCts = null;
-        CancelQuietly(prev);
-    }
-
     private void HandleTimelineZoomChanged()
     {
         if (_closing)
             return;
         UpdateZoomUi();
-        if (!_edit.IsEditing || !_thumbReady)
+        if (!_edit.IsEditing)
             return;
-        Observe(RefreshStripForViewportAsync(), "range strip");
-    }
-
-    private async Task RefreshStripForViewportAsync()
-    {
-        int version = ++_stripRequestVersion;
-        var prev = _stripRangeCts;
-        var cts = new CancellationTokenSource();
-        _stripRangeCts = cts;
-        CancelQuietly(prev);
-        var ct = cts.Token;
-        int gen = _editGeneration;
-        try
-        {
-            await Task.Delay(StripRangeDebounceMs, ct);
-            if (ct.IsCancellationRequested || version != _stripRequestVersion || !_edit.IsEditing
-                || !_thumbReady || gen != _editGeneration || _source.OriginalPath == null)
-                return;
-            (string originalPath, string fp, double dur) =
-                (_source.OriginalPath, _source.Fingerprint, _source.Duration);
-            if (dur <= 0)
-                return;
-            if (!Timeline.IsZoomed)
-            {
-                if (_baseStripPath.Length > 0
-                    && !(Timeline.StripStart <= 0.001 && Timeline.StripEnd >= dur - 0.001 && Timeline.StripPath == _baseStripPath))
-                    await Timeline.LoadStripAsync(_baseStripPath, 0, dur);
-                return;
-            }
-            double viewStart = Timeline.ViewStart, viewEnd = Timeline.ViewEnd;
-            string rangePath = await Task.Run(
-                () => ThumbnailService.EnsureRangeStripAsync(_tools.FfmpegPath, originalPath, fp, dur, viewStart, viewEnd, ct: ct),
-                ct);
-            if (ct.IsCancellationRequested || version != _stripRequestVersion || !_edit.IsEditing
-                || !_thumbReady || gen != _editGeneration)
-                return;
-            await Timeline.LoadStripAsync(rangePath, viewStart, viewEnd);
-            DiagLog.Write($"edit range strip ready: {viewStart:0.00}-{viewEnd:0.00}s path={rangePath}");
-        }
-        catch (OperationCanceledException)
-        {
-            /* 视口再次变化或退出剪辑取消 */
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("edit range strip failed: " + ex.Message);
-            // 回退整片条（保留视口映射，画质较低但可用）
-            if (version == _stripRequestVersion && _edit.IsEditing && _baseStripPath.Length > 0)
-            {
-                try
-                {
-                    await Timeline.LoadStripAsync(_baseStripPath, 0, _source.Duration);
-                }
-                catch (Exception fallbackEx)
-                {
-                    DiagLog.Write("edit range strip fallback failed: " + fallbackEx.Message);
-                }
-            }
-        }
-        finally
-        {
-            if (ReferenceEquals(_stripRangeCts, cts))
-                _stripRangeCts = null;
-            cts.Dispose();
-        }
+        Observe(_visuals.NotifyViewportChangedAsync(Timeline.ViewStart, Timeline.ViewEnd, Timeline.IsZoomed), "range strip");
     }
 
     private void OnTimelineZoomInClick(object sender, RoutedEventArgs e) => Timeline.ZoomIn();
@@ -1175,6 +896,77 @@ public sealed partial class MainWindow
     }
 
     private static Visibility Vis(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private sealed class TimelineVisualHostAdapter : ITimelineVisualHost
+    {
+        private readonly MainWindow _w;
+
+        public TimelineVisualHostAdapter(MainWindow window) => _w = window;
+
+        public async Task<bool> LoadStripAsync(string path, double stripStart, double stripEnd)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool queued = _w._dispatcher.TryEnqueue(async () =>
+            {
+                try
+                {
+                    tcs.TrySetResult(await _w.Timeline.LoadStripAsync(path, stripStart, stripEnd));
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write("timeline strip load failed: " + ex.Message);
+                    tcs.TrySetResult(false);
+                }
+            });
+            if (!queued) return false;
+            return await tcs.Task;
+        }
+
+        public async Task<bool> LoadStripFrameAsync(int index, int totalFrames, string path, double stripStart, double stripEnd)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool queued = _w._dispatcher.TryEnqueue(async () =>
+            {
+                try
+                {
+                    bool ok = await _w.Timeline.LoadStripFrameAsync(index, totalFrames, path, stripStart, stripEnd);
+                    if (ok) DiagLog.Write($"edit thumbnail frame ready: {index + 1}/{totalFrames}");
+                    tcs.TrySetResult(ok);
+                }
+                catch (Exception ex)
+                {
+                    DiagLog.Write($"edit thumbnail frame {index + 1} apply failed: {ex.Message}");
+                    tcs.TrySetResult(false);
+                }
+            });
+            if (!queued) return false;
+            return await tcs.Task;
+        }
+
+        public void ClearStrip() => RunOnUi(() => _w.Timeline.ClearStrip());
+
+        public Task SetWaveformAsync(WaveformData? waveform)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool queued = _w._dispatcher.TryEnqueue(() =>
+            {
+                _w.Timeline.Waveform = waveform;
+                tcs.TrySetResult(true);
+            });
+            if (!queued) tcs.TrySetResult(false);
+            return tcs.Task;
+        }
+
+        public void ClearWaveform() => RunOnUi(() => _w.Timeline.ClearWaveform());
+
+        public void ApplyState(TimelineVisualSnapshot state) => RunOnUi(() => _w.ApplyVisualState(state));
+
+        private void RunOnUi(Action action)
+        {
+            if (_w._dispatcher.HasThreadAccess) action();
+            else _w._dispatcher.TryEnqueue(() => action());
+        }
+    }
 
     private sealed class EditWorkspaceUi : IEditWorkspaceUi
     {

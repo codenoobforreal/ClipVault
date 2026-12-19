@@ -37,7 +37,7 @@ internal sealed class BackupVerification
         report.Metrics["selftest_mode"] = "m3";
         var total = Stopwatch.StartNew();
 
-        string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m3-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m3-{Guid.NewGuid():N}");
         string sourceMediaDir = Path.Combine(tempDir, "source-media");
         string targetDir = Path.Combine(tempDir, "target-media");
         string backupDir = Path.Combine(tempDir, "backup");
@@ -48,11 +48,12 @@ internal sealed class BackupVerification
             Directory.CreateDirectory(sourceMediaDir);
             Directory.CreateDirectory(targetDir);
             Directory.CreateDirectory(backupDir);
+            var assets = new AssetStore(Path.Combine(tempDir, "assets"));
             if (_tools.FfprobePath.Length == 0)
                 throw new InvalidOperationException("未找到 ffprobe.exe，无法运行 M3 自测");
 
             // ---------- 源媒体库与备份包 ----------
-            var source = new LibraryStore(Path.Combine(tempDir, "source.db"));
+            var source = new LibraryStore(Path.Combine(tempDir, "source.db"), assets);
             source.Initialize();
             var probeA = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath);
             string fpA = await Task.Run(() => Fingerprint.ComputeQuick(videoPath));
@@ -75,7 +76,7 @@ internal sealed class BackupVerification
                 LibraryStore.ParseNameList("备份、1080p"));
 
             string backupPath = Path.Combine(backupDir, "source.mblib");
-            var exportRes = await Task.Run(() => BackupService.Export(source, backupPath));
+            var exportRes = await Task.Run(() => BackupService.Export(source, backupPath, assets));
             var archive = BackupService.ReadArchive(backupPath);
             using (var zip = ZipFile.OpenRead(backupPath))
             {
@@ -100,10 +101,10 @@ internal sealed class BackupVerification
                     && libB != null && libB.Fingerprint == fpB && libB.Width == 1920 && libB.FileSize == 24000
                     && archive.Library.People.Count == 4 && archive.Library.Categories.Count == 3;
 
-                var empty = new LibraryStore(Path.Combine(tempDir, "empty.db"));
+                var empty = new LibraryStore(Path.Combine(tempDir, "empty.db"), assets);
                 empty.Initialize();
                 string emptyPath = Path.Combine(backupDir, "empty.mblib");
-                var emptyRes = BackupService.Export(empty, emptyPath);
+                var emptyRes = BackupService.Export(empty, emptyPath, assets);
                 var emptyArchive = BackupService.ReadArchive(emptyPath);
                 bool emptyOk = emptyRes.EntryCount == 0 && emptyArchive.Manifest.EntryCount == 0
                     && emptyArchive.Library.Entries.Count == 0;
@@ -117,9 +118,9 @@ internal sealed class BackupVerification
             }
 
             // ---------- 重建导入空库 + 往返一致 ----------
-            var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"));
+            var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"), assets);
             rebuilt.Initialize();
-            var sumRebuild = await Task.Run(() => BackupService.Import(rebuilt, backupPath, ImportMode.Replace));
+            var sumRebuild = await Task.Run(() => BackupService.Import(rebuilt, backupPath, assets, ImportMode.Replace));
             var srcEntries = source.GetAll().OrderBy(e => e.Code).ToList();
             var dstEntries = rebuilt.GetAll().OrderBy(e => e.Code).ToList();
             string Signature(LibraryEntry e) =>
@@ -143,7 +144,7 @@ internal sealed class BackupVerification
                 $"新增 {sumRebuild.Created}，合并 {sumRebuild.Merged}，缺失 {sumRebuild.MissingCount}；字段逐项一致={sameEntries}；FTS 演员甲={ftsRebuilt.TotalCount}，类别备份={ftsCat.TotalCount}");
 
             // ---------- 重建导入覆盖非空库，清理旧关联 ----------
-            var replaceStore = new LibraryStore(Path.Combine(tempDir, "replace-nonempty.db"));
+            var replaceStore = new LibraryStore(Path.Combine(tempDir, "replace-nonempty.db"), assets);
             replaceStore.Initialize();
             string xFile = Path.Combine(tempDir, "x-old.mp4");
             await File.WriteAllBytesAsync(xFile, SelfTestSupport.MakeBytes(12000, 5));
@@ -152,7 +153,7 @@ internal sealed class BackupVerification
             var xIngest = replaceStore.Ingest(xFile, xInfo, Fingerprint.ComputeQuick(xFile));
             replaceStore.UpdateMetadata(xIngest.EntryId, "X-OLD-001", "旧条目",
                 LibraryStore.ParseNameList("旧演员"), LibraryStore.ParseNameList("旧导演"), LibraryStore.ParseNameList("旧类别"));
-            var sumReplace = await Task.Run(() => BackupService.Import(replaceStore, backupPath, ImportMode.Replace));
+            var sumReplace = await Task.Run(() => BackupService.Import(replaceStore, backupPath, assets, ImportMode.Replace));
             bool replaceOk = sumReplace.ReplacedCleared == 1 && sumReplace.Created == 2 && sumReplace.Merged == 0
                 && replaceStore.CountEntries() == 2
                 && replaceStore.Search(new EntryQuery { Keyword = "旧条目" }).TotalCount == 0
@@ -163,7 +164,7 @@ internal sealed class BackupVerification
                 $"已清空旧条目 {sumReplace.ReplacedCleared} 条，新增 {sumReplace.Created} 条；导入后条目={replaceStore.CountEntries()}；旧人员={SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '旧%'")}，旧类别={SelfTestSupport.Scalar(replaceStore.DbPath, "SELECT COUNT(*) FROM categories WHERE name LIKE '旧%'")}");
 
             // ---------- 合并导入：编号匹配 + 指纹匹配 + 元数据并集 ----------
-            var mergeStore = new LibraryStore(Path.Combine(tempDir, "merge.db"));
+            var mergeStore = new LibraryStore(Path.Combine(tempDir, "merge.db"), assets);
             mergeStore.Initialize();
             string keepFile = Path.Combine(tempDir, "keep.mp4");
             await File.WriteAllBytesAsync(keepFile, SelfTestSupport.MakeBytes(13000, 6));
@@ -182,7 +183,7 @@ internal sealed class BackupVerification
             mergeStore.UpdateMetadata(localBIngest.EntryId, "", "",
                 LibraryStore.ParseNameList("本地演员B"), Array.Empty<string>(), LibraryStore.ParseNameList("本地分类B"));
 
-            var sumMerge = await Task.Run(() => BackupService.Import(mergeStore, backupPath, ImportMode.Merge));
+            var sumMerge = await Task.Run(() => BackupService.Import(mergeStore, backupPath, assets, ImportMode.Merge));
             var mergedA = mergeStore.GetById(localAIngest.EntryId)!;
             var mergedB = mergeStore.GetById(localBIngest.EntryId)!;
             bool mergeOk = sumMerge.Created == 0 && sumMerge.Merged == 2 && mergeStore.CountEntries() == 3
@@ -223,7 +224,7 @@ internal sealed class BackupVerification
             {
                 try
                 {
-                    BackupService.Import(new LibraryStore(Path.Combine(tempDir, "validate.db")), path);
+                    BackupService.Import(new LibraryStore(Path.Combine(tempDir, "validate.db"), assets), path, assets);
                     return "";
                 }
                 catch (Exception ex)
@@ -250,9 +251,9 @@ internal sealed class BackupVerification
             string bMoved = Path.Combine(targetDir, "moved", "b-renamed.mp4");
             File.Move(bFile, bMoved);
 
-            var missingStore = new LibraryStore(Path.Combine(tempDir, "import-missing.db"));
+            var missingStore = new LibraryStore(Path.Combine(tempDir, "import-missing.db"), assets);
             missingStore.Initialize();
-            var sumMissing = await Task.Run(() => BackupService.Import(missingStore, backupPath, ImportMode.Merge));
+            var sumMissing = await Task.Run(() => BackupService.Import(missingStore, backupPath, assets, ImportMode.Merge));
             var missB = missingStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
             var missA = missingStore.Search(new EntryQuery { Code = "A-4K-001" }).Entries.FirstOrDefault();
             bool missingOk = sumMissing.Created == 2 && sumMissing.MissingCreatedIds.Count == 1
@@ -262,9 +263,9 @@ internal sealed class BackupVerification
             report.AddCheck("导入时原片不可用标记丢失（保留原路径与指纹，不猜测绑定）", missingOk,
                 $"新增 {sumMissing.Created}，缺失 {sumMissing.MissingCount}；A={missA?.StatusText}，B={missB?.StatusText}，B 路径={missB?.FilePath}");
 
-            var relocImportStore = new LibraryStore(Path.Combine(tempDir, "import-reloc.db"));
+            var relocImportStore = new LibraryStore(Path.Combine(tempDir, "import-reloc.db"), assets);
             relocImportStore.Initialize();
-            var relocOutcome = await new BackupModule(relocImportStore).ImportRebuildAsync(
+            var relocOutcome = await new BackupModule(relocImportStore, assets).ImportRebuildAsync(
                 backupPath, ImportMode.Merge, relocateDirectory: targetDir);
             var sumReloc = relocOutcome.Summary!;
             var relocB = relocImportStore.Search(new EntryQuery { Code = "B-1080-002" }).Entries.FirstOrDefault();
@@ -278,9 +279,10 @@ internal sealed class BackupVerification
 
             // ---------- 界面导出备份 ----------
             var m3Ui = new FakeLibraryWorkspaceUi();
-            var ws = new LibraryWorkspace(m3Ui, _tools.FfprobePath);
+            var ws = new LibraryWorkspace(m3Ui, _tools.FfprobePath, assets);
             ws.PageSize = 200;
-            ws.UseStore(source);
+            ws.AttachStore(source);
+            await ws.ReloadAsync();
             var vm = ws.ViewModel;
             string uiExportPath = Path.Combine(backupDir, "ui-export.mblib");
             bool exportPickerCalled = false;
@@ -299,9 +301,10 @@ internal sealed class BackupVerification
                 $"选择器调用={exportPickerCalled}，条目={uiExport?.EntryCount}，状态栏={exportStatusText}");
 
             // ---------- 界面合并导入 + 自动扫描重绑定 ----------
-            var uiStore = new LibraryStore(Path.Combine(tempDir, "ui-store.db"));
+            var uiStore = new LibraryStore(Path.Combine(tempDir, "ui-store.db"), assets);
             uiStore.Initialize();
-            ws.UseStore(uiStore);
+            ws.AttachStore(uiStore);
+            await ws.ReloadAsync();
             vm = ws.ViewModel;
             bool importPathCalled = false, folderPickerCalls = false;
             int folderCalls = 0;

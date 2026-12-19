@@ -16,11 +16,16 @@ public interface ILibraryWorkspaceUi
     Task<bool> ConfirmAsync(string message, string confirmLabel);
 }
 
-/// <summary>媒体库工作台：持有视图模型并编排筛选/分页、入库、录入、重新探测、删除、备份导入导出与重定位。</summary>
+/// <summary>
+/// 媒体库工作台：持有视图模型并编排筛选/分页、入库、录入、重新探测、删除、备份导入导出与重定位。
+/// interface 只提供异步形状：在带同步上下文的线程（UI）调用；await 返回后 ViewModel 与集合已更新；
+/// module 内部把存储 IO、搜索与文件状态刷新放到 Task.Run，更新 ViewModel 前不使用 ConfigureAwait(false)。
+/// </summary>
 public sealed class LibraryWorkspace
 {
     private readonly ILibraryWorkspaceUi _ui;
     private readonly string _ffprobePath;
+    private readonly AssetStore _assets;
     private readonly Func<LibraryStore, LibraryIntake>? _intakeFactory;
     private readonly LibraryViewModel _vm = new();
     private LibraryStore? _store;
@@ -29,28 +34,24 @@ public sealed class LibraryWorkspace
     private int _reloadGeneration;
 
     /// <summary>自测/单测可注入假媒体进程的入库 module，避免工作台流程依赖真实 ffprobe。</summary>
-    internal LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath, Func<LibraryStore, LibraryIntake>? intakeFactory)
+    internal LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath, AssetStore assets, Func<LibraryStore, LibraryIntake>? intakeFactory)
     {
         _ui = ui;
         _ffprobePath = ffprobePath ?? "";
+        _assets = assets ?? throw new ArgumentNullException(nameof(assets));
         _intakeFactory = intakeFactory;
     }
 
-    public LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath) : this(ui, ffprobePath, null)
+    public LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath, AssetStore assets) : this(ui, ffprobePath, assets, null)
     {
     }
     public int PageSize { get; set; } = 200;
     public LibraryViewModel ViewModel => _vm;
     public LibraryStore? Store => _store;
+    public AssetStore Assets => _assets;
     private LibraryIntake? Intake => _store == null
         ? null
         : (_intake ??= _intakeFactory != null ? _intakeFactory(_store) : new LibraryIntake(_store, _ffprobePath));
-
-    public void UseStore(LibraryStore store)
-    {
-        AttachStore(store);
-        Reload();
-    }
 
     /// <summary>只挂接存储不加载（UI 启动路径：随后用异步加载避免阻塞界面线程）。</summary>
     public void AttachStore(LibraryStore store)
@@ -60,30 +61,25 @@ public sealed class LibraryWorkspace
         _query = new EntryQuery();
     }
 
-    public async Task UseStoreAsync(LibraryStore store)
+    /// <summary>草稿脏时替换或重载草稿前确认；取消返回 false，确认后丢弃未保存修改。</summary>
+    public async Task<bool> ConfirmDiscardDraftAsync()
     {
-        AttachStore(store);
-        await ReloadAsync();
-    }
-
-    public void Reload(long? selectId = null)
-    {
-        if (_store == null) return;
-        var store = _store;
-        int gen = ++_reloadGeneration;
-        try
-        {
-            store.RefreshFileStatuses();
-            ApplyReloadResult(store, gen, _query, store.Search(_query, PageSize, 0), selectId);
-        }
-        catch (Exception ex)
-        {
-            ReportError("library reload failed: ", "读取媒体库失败：", ex);
-        }
+        var draft = _vm.EditDraft;
+        if (!draft.IsDirty) return true;
+        bool discard = await _ui.ConfirmAsync("当前条目元数据有未保存的修改，继续将放弃这些修改。", "放弃修改");
+        if (!discard) return false;
+        draft.Load(_vm.SelectedEntry);
+        return true;
     }
 
     /// <summary>异步重载：文件状态刷新与查询放到后台线程，结果回到调用上下文写入视图模型。</summary>
     public async Task ReloadAsync(long? selectId = null)
+    {
+        if (!await ConfirmDiscardDraftAsync()) return;
+        await ReloadCoreAsync(selectId);
+    }
+
+    private async Task ReloadCoreAsync(long? selectId = null)
     {
         if (_store == null) return;
         var store = _store;
@@ -125,17 +121,11 @@ public sealed class LibraryWorkspace
         ReportError(logPrefix, statusPrefix, ex);
     }
 
-    public bool ApplyFilter()
-    {
-        if (!TryApplyFilter()) return false;
-        Reload();
-        ReportFilterApplied();
-        return true;
-    }
     public async Task<bool> ApplyFilterAsync()
     {
+        if (!await ConfirmDiscardDraftAsync()) return false;
         if (!TryApplyFilter()) return false;
-        await ReloadAsync();
+        await ReloadCoreAsync();
         ReportFilterApplied();
         return true;
     }
@@ -151,16 +141,11 @@ public sealed class LibraryWorkspace
         return true;
     }
     private void ReportFilterApplied() => _vm.StatusText = _query.IsEmpty ? "已显示全部条目" : "已应用筛选条件";
-    public void ResetFilter()
-    {
-        ResetFilterState(true);
-        Reload();
-        _vm.StatusText = "已重置筛选";
-    }
     public async Task ResetFilterAsync()
     {
+        if (!await ConfirmDiscardDraftAsync()) return;
         ResetFilterState(true);
-        await ReloadAsync();
+        await ReloadCoreAsync();
         _vm.StatusText = "已重置筛选";
     }
     private void ResetFilterState(bool clearDetail)
@@ -168,19 +153,6 @@ public sealed class LibraryWorkspace
         _vm.ResetFilters();
         _query = new EntryQuery();
         if (clearDetail) _vm.DetailMessage = "";
-    }
-
-    public void LoadMore()
-    {
-        if (_store == null || !_vm.HasMore) return;
-        try
-        {
-            ApplyLoadMoreResult(_store, _reloadGeneration, _vm.Entries.Count, _store.Search(_query, PageSize, _vm.Entries.Count));
-        }
-        catch (Exception ex)
-        {
-            ReportLoadMoreFailure(ex);
-        }
     }
 
     public async Task LoadMoreAsync()
@@ -214,24 +186,17 @@ public sealed class LibraryWorkspace
     private void BeginActivity(string status, string activityText)
         => (_vm.IsBusy, _vm.StatusText, _vm.HasActivity, _vm.ActivityProgress, _vm.ActivityText) =
             (true, status, true, 0, activityText);
-    public void ReloadSelecting(long? id) => Reload(id);
-    public void ReloadAll(long? selectId = null)
-    {
-        ResetFilterState(false);
-        Reload(selectId);
-    }
     public async Task ReloadAllAsync(long? selectId = null)
     {
+        if (!await ConfirmDiscardDraftAsync()) return;
         ResetFilterState(false);
-        await ReloadAsync(selectId);
-    }
-    public void RefreshFromStore()
-    {
-        if (_store != null) Reload(_vm.SelectedEntry?.Id);
+        await ReloadCoreAsync(selectId);
     }
     public async Task RefreshFromStoreAsync()
     {
-        if (_store != null) await ReloadAsync(_vm.SelectedEntry?.Id);
+        if (_store == null) return;
+        if (!await ConfirmDiscardDraftAsync()) return;
+        await ReloadCoreAsync(_vm.SelectedEntry?.Id);
     }
     public void SetStatus(string text) => _vm.StatusText = text;
     public void SetDetailMessage(string text) => _vm.DetailMessage = text;
@@ -245,7 +210,7 @@ public sealed class LibraryWorkspace
             if (string.IsNullOrWhiteSpace(path)) return null;
             var store = _store;
             BeginActivity("正在导出备份…", $"正在导出 {store.GetStats().TotalEntries} 条条目（生成中）");
-            var res = await new BackupModule(store).ExportBackupAsync(path!);
+            var res = await new BackupModule(store, _assets).ExportBackupAsync(path!);
             (_vm.ActivityProgress, _vm.ActivityText, _vm.HasActivity, _vm.IsBusy) = (1, "导出完成", false, false);
             _vm.StatusText = $"备份导出成功：{res.EntryCount} 条条目，{MediaProbe.FormatSize(res.SizeBytes)} → {res.FilePath}";
             DiagLog.Write($"backup export: {res.FilePath} entries={res.EntryCount} size={res.SizeBytes}");
@@ -261,6 +226,7 @@ public sealed class LibraryWorkspace
     public async Task<ImportOutcome> ImportBackupAsync(ImportMode mode)
     {
         if (_store == null) return new ImportOutcome { Message = "媒体库未初始化" };
+        if (!await ConfirmDiscardDraftAsync()) return new ImportOutcome { Message = "已取消导入备份" };
         var store = _store;
         try
         {
@@ -273,7 +239,7 @@ public sealed class LibraryWorkspace
             string? path = await _ui.PickBackupImportPathAsync();
             if (string.IsNullOrWhiteSpace(path)) return new ImportOutcome { Message = "未选择备份包" };
             BeginActivity($"正在导入备份：{Path.GetFileName(path)}…", "正在导入备份（解析中）");
-            var outcome = await new BackupModule(store).ImportRebuildAsync(path!, mode, chooseRelocateDirectory: async summary =>
+            var outcome = await new BackupModule(store, _assets).ImportRebuildAsync(path!, mode, chooseRelocateDirectory: async summary =>
             {
                 _vm.StatusText = BackupModule.DescribeImport(mode, summary)
                     + $"；有 {summary.MissingCreatedIds.Count} 条新导入原片缺失，请选择目标目录扫描重绑定…";
@@ -300,13 +266,18 @@ public sealed class LibraryWorkspace
         }
     }
 
-    public async Task<RelocationResult> RelocateHistoryAsync() => _store == null ? new RelocationResult() : await RunRelocationAsync(null, null, "历史媒体目录");
+    public async Task<RelocationResult> RelocateHistoryAsync()
+    {
+        if (_store == null || !await ConfirmDiscardDraftAsync()) return new RelocationResult();
+        return await RunRelocationAsync(null, null, "历史媒体目录");
+    }
 
     public async Task<RelocationResult?> PickAndRelocateDirectoryAsync()
     {
         if (_store == null) return null;
         try
         {
+            if (!await ConfirmDiscardDraftAsync()) return null;
             string? dir = await _ui.PickFolderAsync("选择要扫描重定位的目录");
             if (string.IsNullOrWhiteSpace(dir)) return null;
             IReadOnlyCollection<long>? only = _vm.SelectedEntry is { IsOnline: false } sel ? [sel.Id] : null;
@@ -349,7 +320,7 @@ public sealed class LibraryWorkspace
         long? selectId = _vm.SelectedEntry?.Id;
         var hit = result.Relocated.FirstOrDefault(r => r.EntryId == selectId) ?? result.Relocated.FirstOrDefault();
         if (hit != null) selectId = hit.EntryId;
-        await ReloadAsync(selectId);
+        await ReloadCoreAsync(selectId);
         var msg = $"重定位完成（{label}）：扫描 {result.ScannedFiles} 个文件，大小候选 {result.SizeCandidates}，"
             + $"重定位 {result.Relocated.Count} 条，仍丢失 {result.MissingRemaining} 条，耗时 {result.ElapsedMs} ms";
         if (result.Errors.Count > 0) msg += "；" + string.Join("；", result.Errors.Take(3));
@@ -366,6 +337,7 @@ public sealed class LibraryWorkspace
         var results = new List<IngestResult>();
         var intake = Intake;
         if (intake == null) return results;
+        if (!await ConfirmDiscardDraftAsync()) return results;
         _vm.IsBusy = true;
         var inputList = paths.ToList();
         try
@@ -375,7 +347,7 @@ public sealed class LibraryWorkspace
             (_vm.ActivityProgress, _vm.ActivityText) = (1, $"入库处理完成 {inputList.Count}/{inputList.Count}");
             results = outcome.ToIngestResults();
             foreach (var r in results) DiagLog.Write($"ingest {(r.Created ? "created" : "existing")}: id={r.EntryId} path={r.Entry.FilePath}");
-            await ReloadAsync(results.Count > 0 ? results[^1].EntryId : null);
+            await ReloadCoreAsync(results.Count > 0 ? results[^1].EntryId : null);
             var errors = outcome.Errors;
             _vm.StatusText = $"入库完成：新建 {outcome.CreatedCount} 条，已存在 {outcome.ExistingCount} 条"
                 + (errors.Count > 0 ? "；" + string.Join("；", errors) : "");
@@ -383,7 +355,7 @@ public sealed class LibraryWorkspace
         catch (Exception ex)
         {
             DiagLog.Write("ingest batch failed: " + ex);
-            await ReloadAsync(null);
+            await ReloadCoreAsync(null);
             _vm.StatusText = "入库完成：新建 0 条，已存在 0 条；" + ex.Message;
         }
         finally
@@ -398,6 +370,7 @@ public sealed class LibraryWorkspace
         if (_store == null) return [];
         try
         {
+            if (!await ConfirmDiscardDraftAsync()) return [];
             IReadOnlyList<string> paths = await _ui.PickIngestFilesAsync();
             return paths.Count > 0 ? await IngestFilesAsync(paths) : [];
         }
@@ -414,13 +387,14 @@ public sealed class LibraryWorkspace
         if (store == null) return;
         try
         {
+            if (!await ConfirmDiscardDraftAsync()) return;
             var input = await _ui.CreateManualEntryAsync();
             if (input == null) return;
             List<string> actors = LibraryStore.ParseNameList(input.Actors);
             List<string> directors = LibraryStore.ParseNameList(input.Directors);
             List<string> categories = LibraryStore.ParseNameList(input.Categories);
             var entry = await Task.Run(() => store.CreateManual(input.Code, input.Title, actors, directors, categories));
-            await ReloadAsync(entry.Id);
+            await ReloadCoreAsync(entry.Id);
             _vm.StatusText = $"已新建条目：{entry.TitleDisplay}（待关联原片）";
         }
         catch (Exception ex)
@@ -436,6 +410,7 @@ public sealed class LibraryWorkspace
         var entry = _vm.SelectedEntry;
         try
         {
+            if (!await ConfirmDiscardDraftAsync()) return false;
             string? path = await _ui.PickLinkFileAsync();
             if (string.IsNullOrWhiteSpace(path)) return false;
             var intake = Intake;
@@ -449,7 +424,7 @@ public sealed class LibraryWorkspace
                 return false;
             }
             _vm.DetailMessage = "";
-            await ReloadAsync(entry.Id);
+            await ReloadCoreAsync(entry.Id);
             _vm.StatusText = $"已关联原片：{Path.GetFileName(result.Path)}";
             return true;
         }
@@ -463,65 +438,13 @@ public sealed class LibraryWorkspace
 
     private bool TryReadEditMetadata(out EntryMetadata meta, out string error)
     {
-        error = "";
-        int? rating = null;
-        string ratingText = (_vm.EditRating ?? "").Trim();
-        if (ratingText.Length > 0)
+        if (_vm.EditDraft.TryBuildMetadata(out meta, out MetadataFieldError? fieldError))
         {
-            if (!int.TryParse(ratingText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed)
-                || parsed < 0 || parsed > 10)
-            {
-                meta = new EntryMetadata();
-                error = "评分必须为 0–10 的整数（留空表示未评分）";
-                return false;
-            }
-            rating = parsed;
-        }
-        meta = new EntryMetadata
-        {
-            Code = _vm.EditCode,
-            Title = _vm.EditTitle,
-            TitleZh = _vm.EditTitleZh,
-            Rating = rating,
-            Series = _vm.EditSeries,
-            Publisher = _vm.EditPublisher,
-            ReleaseDate = _vm.EditReleaseDate,
-            Magnet = _vm.EditMagnet,
-            SubtitleMode = _vm.EditSubtitleMode,
-            Watched = _vm.EditWatched,
-            Favorite = _vm.EditFavorite,
-            Notes = _vm.EditNotes,
-            Actors = LibraryStore.ParseNameList(_vm.EditActors),
-            Directors = LibraryStore.ParseNameList(_vm.EditDirectors),
-            Categories = LibraryStore.ParseNameList(_vm.EditCategories),
-        };
-        return true;
-    }
-
-    public bool SaveSelectedMetadata()
-    {
-        if (_store == null || _vm.SelectedEntry == null) return false;
-        var entry = _vm.SelectedEntry;
-        if (!TryReadEditMetadata(out var meta, out string error))
-        {
-            _vm.DetailMessage = error;
-            return false;
-        }
-        try
-        {
-            _store.UpdateMetadata(entry.Id, meta);
-            _vm.DetailMessage = "";
-            Reload(entry.Id);
-            var refreshed = _store.GetById(entry.Id);
-            if (refreshed != null) _vm.RefreshDetailFromStore(refreshed);
-            _vm.StatusText = $"已保存条目元数据：{_vm.SelectedEntry?.TitleDisplay ?? entry.Title}";
+            error = "";
             return true;
         }
-        catch (Exception ex)
-        {
-            _vm.DetailMessage = ex.Message;
-            return false;
-        }
+        error = fieldError?.Message ?? "元数据校验失败";
+        return false;
     }
 
     public async Task<bool> SaveSelectedMetadataAsync()
@@ -538,7 +461,7 @@ public sealed class LibraryWorkspace
         {
             await Task.Run(() => store.UpdateMetadata(entry.Id, meta));
             _vm.DetailMessage = "";
-            await ReloadAsync(entry.Id);
+            await ReloadCoreAsync(entry.Id);
             var refreshed = await Task.Run(() => store.GetById(entry.Id));
             if (refreshed != null) _vm.RefreshDetailFromStore(refreshed);
             _vm.StatusText = $"已保存条目元数据：{_vm.SelectedEntry?.TitleDisplay ?? entry.Title}";
@@ -549,6 +472,16 @@ public sealed class LibraryWorkspace
             _vm.DetailMessage = ex.Message;
             return false;
         }
+    }
+
+    /// <summary>图片增删后刷新选中条目的图片与只读详情，保留编辑中的元数据草稿。</summary>
+    public async Task RefreshSelectedImagesAsync(long entryId)
+    {
+        var store = _store;
+        if (store == null) return;
+        var refreshed = await Task.Run(() => store.GetById(entryId));
+        if (refreshed != null && _vm.SelectedEntry?.Id == entryId)
+            _vm.RefreshSelectedEntryKeepDraft(refreshed);
     }
 
     // ---------------------------------------------------------------- 页面/实体/图片异步操作（UI 线程安全）
@@ -730,16 +663,12 @@ public sealed class LibraryWorkspace
         }
     }
 
-    public async Task RefreshHomeSafeAsync()
-    {
-        if (_store != null) await ReloadAsync(_vm.SelectedEntry?.Id);
-    }
-
     public async Task<bool> ReprobeSelectedAsync()
     {
         if (_store == null || _vm.SelectedEntry == null) return false;
         var intake = Intake!;
         var entry = _vm.SelectedEntry;
+        if (!await ConfirmDiscardDraftAsync()) return false;
         _vm.StatusText = "正在重新探测：" + Path.GetFileName(entry.FilePath);
         var res = await intake.ReprobeAsync(entry.Id, entry.FilePath);
         if (res.Error.Length > 0)
@@ -748,7 +677,7 @@ public sealed class LibraryWorkspace
             return false;
         }
         _vm.DetailMessage = "";
-        await ReloadAsync(entry.Id);
+        await ReloadCoreAsync(entry.Id);
         _vm.StatusText = "已重新探测并回填技术参数：" + Path.GetFileName(entry.FilePath);
         return true;
     }
@@ -758,38 +687,22 @@ public sealed class LibraryWorkspace
         var entry = _vm.SelectedEntry;
         if (entry == null || _store == null) return false;
         bool confirmed = await _ui.ConfirmAsync($"确定删除条目「{entry.TitleDisplay}」？只删除媒体库记录，不会删除原片文件。", "删除");
-        return confirmed && await DeleteSelectedCoreAsync();
+        if (!confirmed) return false;
+        if (!await ConfirmDiscardDraftAsync()) return false;
+        return await DeleteSelectedCoreAsync();
     }
 
-    public async Task<bool> DeleteSelectedCoreAsync()
+    private async Task<bool> DeleteSelectedCoreAsync()
     {
         if (_store == null || _vm.SelectedEntry == null) return false;
+        if (!await ConfirmDiscardDraftAsync()) return false;
         var store = _store;
         var entry = _vm.SelectedEntry;
         try
         {
             await Task.Run(() => store.Delete(entry.Id));
             _vm.DetailMessage = "";
-            await ReloadAsync(null);
-            _vm.StatusText = $"已删除条目：{entry.TitleDisplay}（原片文件保留）";
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _vm.DetailMessage = "删除失败：" + ex.Message;
-            return false;
-        }
-    }
-
-    public bool DeleteSelectedCore()
-    {
-        if (_store == null || _vm.SelectedEntry == null) return false;
-        var entry = _vm.SelectedEntry;
-        try
-        {
-            _store.Delete(entry.Id);
-            _vm.DetailMessage = "";
-            Reload(null);
+            await ReloadCoreAsync(null);
             _vm.StatusText = $"已删除条目：{entry.TitleDisplay}（原片文件保留）";
             return true;
         }

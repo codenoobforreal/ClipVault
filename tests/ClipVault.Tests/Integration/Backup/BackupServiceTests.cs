@@ -29,7 +29,7 @@ public sealed class BackupServiceTests
         Assert.AreEqual(0L, legacy.PlaceholderNo);
         Assert.IsFalse(legacy.TitleIsPlaceholder);
         var store = TestPaths.NewStore("backup-legacy");
-        var import = BackupService.Import(store, archive, ImportMode.Replace);
+        var import = BackupService.Import(store, archive, store.Assets, ImportMode.Replace);
         Assert.AreEqual(1, import.Created);
         var restored = store.GetAll().Single();
         Assert.AreEqual("LEGACY-1", restored.Code);
@@ -111,7 +111,7 @@ public sealed class BackupServiceTests
             LibraryStore.ParseNameList("导演乙"),
             LibraryStore.ParseNameList("备份、1080p"));
         string archive = Path.Combine(dir, "source.mblib");
-        Assert.AreEqual(2, BackupService.Export(source, archive).EntryCount);
+        Assert.AreEqual(2, BackupService.Export(source, archive, source.Assets).EntryCount);
         using (var zip = ZipFile.OpenRead(archive))
         {
             Assert.AreEqual(2, zip.Entries.Count, "备份包只允许 manifest.json 与 library.json，不得夹带缓存文件");
@@ -129,7 +129,7 @@ public sealed class BackupServiceTests
         var localB = local.Ingest(localBPath, localBInfo, Fingerprint.ComputeQuick(localBPath));
         local.UpdateMetadata(localB.EntryId, "", "", LibraryStore.ParseNameList("本地演员B"), [], LibraryStore.ParseNameList("本地类别B"));
         var keeper = local.CreateManual("KEEP-1", "保留条目", [], [], []);
-        var merge = BackupService.Import(local, archive, ImportMode.Merge);
+        var merge = BackupService.Import(local, archive, local.Assets, ImportMode.Merge);
         Assert.AreEqual(0, merge.Created);
         Assert.AreEqual(2, merge.Merged);
         var mergedA = local.GetById(localA.Id)!;
@@ -143,7 +143,7 @@ public sealed class BackupServiceTests
         CollectionAssert.AreEqual(ExpectedMergedBActors, mergedB.Actors);
         CollectionAssert.AreEqual(ExpectedMergedBCategories, mergedB.Categories);
         Assert.AreEqual("保留条目", local.GetById(keeper.Id)!.Title);
-        var replace = BackupService.Import(local, archive, ImportMode.Replace);
+        var replace = BackupService.Import(local, archive, local.Assets, ImportMode.Replace);
         Assert.AreEqual(3, replace.ReplacedCleared);
         Assert.AreEqual(2, replace.Created);
         Assert.AreEqual(2, local.CountEntries());

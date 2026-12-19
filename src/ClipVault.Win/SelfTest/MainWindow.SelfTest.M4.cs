@@ -20,7 +20,7 @@ public sealed partial class MainWindow
         var report = NewSelfTestReport(videoPath, "m4");
         var total = Stopwatch.StartNew();
         int exitCode = 1;
-        string tempDir = Path.Combine(AppPaths.DataDir, $"selftest-m4-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m4-{Guid.NewGuid():N}");
         string outDir = Path.Combine(tempDir, "out");
         string hevcPath = Path.Combine(Path.GetDirectoryName(videoPath)!, "clip_4k_hevc10.mp4");
         try
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             if (!loaded) throw new InvalidOperationException("原片加载超时");
             player.SetPaused(true);
             ApplyPlaybackUi(true, false);
-            int thumbLoadsBeforeEdit = _thumbLoadCount;
+            int thumbLoadsBeforeEdit = _visuals.Snapshot.StripLoadCount;
             bool stripBeforeEdit = Timeline.HasThumbnailStrip;
 
             async Task SeekToAsync(double seconds)
@@ -93,7 +93,7 @@ public sealed partial class MainWindow
 
             bool entered = await EnterEditModeAsync();
             bool kfReady = entered && await WaitUntilAsync(() => _vm.KeyframesReady, 8000, 20);
-            bool waveEntered = entered && await WaitUntilAsync(() => _waveReady || _waveFailed, 12000, 20);
+            bool waveEntered = entered && await WaitUntilAsync(() => _visuals.Snapshot.WaveReady || _visuals.Snapshot.WaveFailed, 12000, 20);
             var kfs = _vm.Keyframes;
             var defaultSeg = _vm.Segments.Count == 1 ? _vm.Segments[0] : null;
             bool entryOk = entered && _edit.IsEditing && _vm.IsEditing && EditPanel.Visibility == Visibility.Visible
@@ -110,14 +110,15 @@ public sealed partial class MainWindow
                 && SegmentList.Items.Count == 1 && _vm.EditStartText == "0.000"
                 && _vm.EditEndText == sourceDuration.ToString("0.000", CultureInfo.InvariantCulture)
                 && _vm.EditModeText.Contains("已选中第 1 个片段（位置 1）") && Timeline.Segments is { Count: 1 } tlEntry && tlEntry[0].IsSelected
-                && _thumbLoadCount == 1 && thumbLoadsBeforeEdit == 0 && !stripBeforeEdit && !_vm.CanUndo && !_vm.CanRedo;
+                && _visuals.Snapshot.StripLoadCount == 1 && thumbLoadsBeforeEdit == 0 && !stripBeforeEdit && !_vm.CanUndo && !_vm.CanRedo;
+            var enterVisual = _visuals.Snapshot;
             var (timelineDefaultSelected, entryWaveReady, entryWaveFailed, entrySessionStarted, entryThumbLoadsAfter, entryPanelVisible,
                 entryZoomBarVisible, entryTimelineHeight) = (
                 Timeline.Segments is { Count: > 0 } tlDefault && tlDefault[0].IsSelected,
-                _waveReady,
-                _waveFailed,
+                enterVisual.WaveReady,
+                enterVisual.WaveFailed,
                 _keyframeSession is not null,
-                _thumbLoadCount,
+                enterVisual.StripLoadCount,
                 EditPanel.Visibility == Visibility.Visible,
                 TimelineZoomBar.Visibility == Visibility.Visible,
                 Timeline.Height);
@@ -152,7 +153,7 @@ public sealed partial class MainWindow
                 $"暂停={pausedSeekPlayerPaused}，落点={pausedSeekPlayerPosition:0.000}s，期望=3.500s");
 
             bool thumbLoaded = await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);
-            bool waveLoaded = await WaitUntilAsync(() => _waveReady, 15000, 30);
+            bool waveLoaded = await WaitUntilAsync(() => _visuals.Snapshot.WaveReady, 15000, 30);
             string stripPath = ThumbnailService.StripPath(_source.Fingerprint);
             bool stripFileOk = ThumbnailService.IsUsableFile(stripPath) && Path.GetFileName(stripPath) == $"{_source.Fingerprint}{ThumbnailService.Suffix}";
             DateTime mtime1 = stripFileOk ? File.GetLastWriteTimeUtc(stripPath) : default;
@@ -168,13 +169,14 @@ public sealed partial class MainWindow
                 && Math.Abs(Timeline.StripStart) < 0.001 && Math.Abs(Timeline.StripEnd - sourceDuration) < 0.001;
             string wavePath = WaveformService.WaveformPath(_source.Fingerprint);
             bool waveFileOk = File.Exists(wavePath) && new FileInfo(wavePath).Length > 21;
-            bool waveOk = waveLoaded && _waveHasAudio && waveFileOk && Timeline.Waveform is { HasPeaks: true }
+            bool waveOk = waveLoaded && _visuals.Snapshot.WaveHasAudio && waveFileOk && Timeline.Waveform is { HasPeaks: true }
                 && _vm.EditKeyframeText.Contains("声波图已生成");
             bool thumbOk = thumbLoaded && stripFileOk && bmpOk && cachedPath == stripPath && mtime2 == mtime1 && waveOk;
+            int stripFramesShownForReport = _visuals.Snapshot.StripFramesShown;
             SetMetrics(report, ("thumbnail_strip_path", stripPath), ("thumbnail_strip_size", stripFileOk ? new FileInfo(stripPath).Length : 0),
-                ("thumbnail_frames_shown", _thumbFramesShown), ("waveform_path", wavePath), ("waveform_peaks", Timeline.Waveform?.Peaks.Length ?? 0));
+                ("thumbnail_frames_shown", stripFramesShownForReport), ("waveform_path", wavePath), ("waveform_peaks", Timeline.Waveform?.Peaks.Length ?? 0));
             var (thumbFramesShownAtCheck, stripBitmapDetail, stripStartAtCheck, stripEndAtCheck, wavePeaksAtCheck, thumbCheckProgress) = (
-                _thumbFramesShown,
+                stripFramesShownForReport,
                 bmpOk ? $"{Timeline.StripPixelWidth}×{Timeline.StripPixelHeight}" : "无",
                 Timeline.StripStart,
                 Timeline.StripEnd,
@@ -192,24 +194,26 @@ public sealed partial class MainWindow
             bool togglesOffOk = !Timeline.ShowThumbnails && !Timeline.ShowWaveform && Timeline.Height == 48 && !Timeline.HasThumbnailStrip
                 && Timeline.Waveform == null && ThumbToggle.IsChecked == false && WaveToggle.IsChecked == false
                 && _vm.EditKeyframeText.Contains("缩略图已关闭") && _vm.EditKeyframeText.Contains("声波图已关闭");
-            var cfgOff = AppConfig.LoadOrCreate(AppPaths.ConfigPath);
+            var cfgOff = new ClipVault.Config.SettingsModule(AppServices.Layout.ConfigPath).Current;
             bool cfgOffOk = !cfgOff.ShowThumbnails && !cfgOff.ShowWaveform;
             string offDetail = $"关闭后：高度={Timeline.Height}，ShowThumbnails={Timeline.ShowThumbnails}，" +
                 $"ShowWaveform={Timeline.ShowWaveform}，strip={Timeline.HasThumbnailStrip}，waveform={(Timeline.Waveform != null)}，" +
                 $"文案=「{_vm.EditKeyframeText}」，配置={cfgOff.ShowThumbnails}/{cfgOff.ShowWaveform}";
-            int thumbLoadsBeforeReopen = _thumbLoadCount;
-            int waveLoadsBeforeReopen = _waveLoadCount;
+            int thumbLoadsBeforeReopen = _visuals.Snapshot.StripLoadCount;
+            int waveLoadsBeforeReopen = _visuals.Snapshot.WaveLoadCount;
             SetEditDisplayFlags(true, true, persist: true);
-            bool reopened = await WaitUntilAsync(() => Timeline.HasThumbnailStrip && _waveReady, 15000, 40);
+            bool reopened = await WaitUntilAsync(() => Timeline.HasThumbnailStrip && _visuals.Snapshot.WaveReady, 15000, 40);
             bool togglesOnOk = Timeline.ShowThumbnails && Timeline.ShowWaveform && Timeline.Height == 110 && reopened
                 && ThumbToggle.IsChecked == true && WaveToggle.IsChecked == true
-                && _thumbLoadCount == thumbLoadsBeforeReopen + 1 && _waveLoadCount == waveLoadsBeforeReopen + 1
+                && _visuals.Snapshot.StripLoadCount == thumbLoadsBeforeReopen + 1 && _visuals.Snapshot.WaveLoadCount == waveLoadsBeforeReopen + 1
                 && _vm.EditKeyframeText.Contains("缩略图条") && _vm.EditKeyframeText.Contains("声波图已生成");
-            var cfgOn = AppConfig.LoadOrCreate(AppPaths.ConfigPath);
+            var cfgOn = new ClipVault.Config.SettingsModule(AppServices.Layout.ConfigPath).Current;
+            int thumbLoadsAtReopen = _visuals.Snapshot.StripLoadCount;
+            int waveLoadsAtReopen = _visuals.Snapshot.WaveLoadCount;
             var (togglesReopenHeight, thumbLoadsAfterReopen, waveLoadsAfterReopen, togglesReopenProgress) = (
                 Timeline.Height,
-                _thumbLoadCount,
-                _waveLoadCount,
+                thumbLoadsAtReopen,
+                waveLoadsAtReopen,
                 _vm.EditKeyframeText);
             report.AddCheck(
                 "剪辑台显示开关：缩略图/声波可独立关闭（不占带区/不加载），重开立即恢复并持久化到 config.json",
@@ -754,12 +758,12 @@ public sealed partial class MainWindow
             string muteOff = player.GetPropertyString("mute") ?? "";
             bool unmuteOk = !_vm.IsMuted && MuteButton.IsChecked != true && Math.Abs(_vm.VolumePercent - 40) < 0.01 && (muteOff is "no" or "false" or "0");
             await Task.Delay(700); // 固定等待：音量防抖 400ms 后写盘落定
-            var cfgSaved = AppConfig.LoadOrCreate(AppPaths.ConfigPath);
-            string cfgJson = File.Exists(AppPaths.ConfigPath) ? File.ReadAllText(AppPaths.ConfigPath) : "";
+            var cfgSaved = new ClipVault.Config.SettingsModule(AppServices.Layout.ConfigPath).Current;
+            string cfgJson = File.Exists(AppServices.Layout.ConfigPath) ? File.ReadAllText(AppServices.Layout.ConfigPath) : "";
             bool savedOk = cfgSaved.VolumePercent == 40 && !cfgSaved.Muted && cfgJson.Contains("\"volumePercent\": 40") && cfgJson.Contains("\"muted\": false");
             VolumeSlider.Value = 100;
             await Task.Delay(700); // 固定等待：恢复音量后的防抖写盘落定
-            var cfgRestored = AppConfig.LoadOrCreate(AppPaths.ConfigPath);
+            var cfgRestored = new ClipVault.Config.SettingsModule(AppServices.Layout.ConfigPath).Current;
             bool restoredOk = Math.Abs(_vm.VolumePercent - 100) < 0.01 && !_vm.IsMuted && cfgRestored.VolumePercent == 100 && !cfgRestored.Muted
                 && VolumeTextBlock.Text == "100%";
             SetMetrics(report, ("volume_step_mpv", mv1), ("volume_slider_mpv", mv2));
@@ -789,7 +793,7 @@ public sealed partial class MainWindow
                 && TimelineZoomBar.Visibility != Visibility.Visible && Math.Abs(Timeline.Zoom - 1.0) < 1e-6 && !Timeline.IsZoomed
                 && !Timeline.HasThumbnailStrip && Timeline.Segments == null && _vm.Segments.Count == 0 && !_vm.HasSegments
                 && _vm.EditButtonLabel == "剪辑" && _vm.Keyframes.Count >= 6 && _vm.HasFile && _keyframeSession is null
-                && !_vm.KeyframesReady && !Timeline.ShowKeyframes && Timeline.Waveform == null && !_waveReady
+                && !_vm.KeyframesReady && !Timeline.ShowKeyframes && Timeline.Waveform == null && !_visuals.Snapshot.WaveReady
                 && !_vm.CanUndo && !_vm.CanRedo && _edit.UndoDepth == 0;
             var (exitEditing, exitPanelVisible, exitZoomBarVisible, exitTimelineHeight, exitZoom) = (
                 _edit.IsEditing,
@@ -846,7 +850,7 @@ public sealed partial class MainWindow
             bool dropSession = await WaitUntilAsync(() => _edit.IsEditing && _vm.IsEditing && _vm.HasFile && !_editAwaitingVideo, 16000, 40);
             bool dropKf = dropSession && await WaitUntilAsync(() => _vm.KeyframesReady, 8000, 20);
             bool dropThumb = dropSession && await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);
-            bool dropWave = dropSession && await WaitUntilAsync(() => _waveReady, 15000, 30);
+            bool dropWave = dropSession && await WaitUntilAsync(() => _visuals.Snapshot.WaveReady, 15000, 30);
             string dropProgress = _vm.EditKeyframeText;
             var dropDefault = _vm.Segments.Count == 1 ? _vm.Segments[0] : null;
             var (dropSegCount, dropHeight) = (_vm.Segments.Count, Timeline.Height);

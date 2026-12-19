@@ -1,6 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
 namespace ClipVault.Config;
 
 /// <summary>根目录 config.json 与设置导出文件（同一结构，schemaVersion 单调递增、导入拒绝更高版本）：工具路径、播放/剪辑台/导出/交互/主题参数；数值字段读写时经 Normalize 收敛，缺失取默认值。</summary>
@@ -97,16 +94,6 @@ public sealed class AppConfig
     /// <summary>合并导出的新视频成功后自动入库（单段裁剪不自动入库）。</summary>
     public bool ExportAutoIngest { get; set; } = true;
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
-    };
-    private static readonly AppJsonContext JsonContext = new(JsonOptions);
-
     public void Normalize()
     {
         SchemaVersion = CurrentSchemaVersion;
@@ -191,102 +178,5 @@ public sealed class AppConfig
     {
         string v = (value ?? "").Trim().ToLowerInvariant();
         return Array.IndexOf(allowed, v) >= 0 ? v : fallback;
-    }
-
-    public static AppConfig LoadOrCreate(string path)
-    {
-        if (!File.Exists(path))
-        {
-            var created = new AppConfig();
-            created.TrySave(path); // 只读介质等场景忽略
-            return created;
-        }
-        try
-        {
-            var cfg = JsonSerializer.Deserialize(File.ReadAllText(path), JsonContext.AppConfig) ?? new AppConfig();
-            if (cfg.SchemaVersion > CurrentSchemaVersion)
-                return new AppConfig();
-            cfg.Normalize();
-            return cfg;
-        }
-        catch
-        {
-            return new AppConfig();
-        }
-    }
-
-    /// <summary>收敛字段后写回 config.json；失败（只读介质等）返回 false，不抛异常。</summary>
-    public bool TrySave(string path)
-    {
-        try
-        {
-            Normalize();
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, JsonContext.AppConfig));
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    /// <summary>把当前设置导出为独立 JSON 文件（含 schemaVersion）；不修改当前配置。</summary>
-    public bool TryExportToFile(string path, out string error)
-    {
-        error = "";
-        try
-        {
-            var copy = Clone();
-            copy.Normalize();
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-            File.WriteAllText(path, JsonSerializer.Serialize(copy, JsonContext.AppConfig));
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-            return false;
-        }
-    }
-
-    /// <summary>导入设置文件：schemaVersion 高于当前版本直接拒绝；空白/损坏/非对象报错；成功后返回收敛后的新配置。</summary>
-    public static bool TryImportFromFile(string path, out AppConfig? imported, out string error)
-    {
-        imported = null;
-        error = "";
-        try
-        {
-            if (!File.Exists(path))
-            {
-                error = "设置文件不存在";
-                return false;
-            }
-            string json = File.ReadAllText(path);
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                error = "设置文件为空";
-                return false;
-            }
-            var cfg = JsonSerializer.Deserialize(json, JsonContext.AppConfig);
-            if (cfg is null)
-            {
-                error = "设置文件内容无效";
-                return false;
-            }
-            if (cfg.SchemaVersion > CurrentSchemaVersion)
-            {
-                error = $"设置文件版本更高（schemaVersion={cfg.SchemaVersion}，当前支持 {CurrentSchemaVersion}），已拒绝导入";
-                return false;
-            }
-            cfg.Normalize();
-            imported = cfg;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = "无法读取设置文件：" + ex.Message;
-            return false;
-        }
     }
 }

@@ -57,10 +57,19 @@ internal static class TestPaths
         return path;
     }
 
+    public static AssetStore NewAssets() => NewAssetsIn(TestEnvironment.Root);
+
+    /// <summary>为单个用例创建独立的工作区布局（独立可写根 + 共享捆绑根）。</summary>
+    public static WorkspaceLayout NewLayout(string prefix = "layout")
+        => new(NewDirectory(prefix), AppPaths.ResolveBundleRoot());
+
+    /// <summary>在给定根目录下建独立资产目录，供需要隔离资产的用例使用。</summary>
+    public static AssetStore NewAssetsIn(string root) => new(Path.Combine(root, "assets"));
+
     public static LibraryStore NewStore(string prefix = "store") => NewStoreIn(NewDirectory(prefix));
     public static LibraryStore NewStoreIn(string directory, string dbName = "library.db")
     {
-        var store = new LibraryStore(Path.Combine(directory, dbName));
+        var store = new LibraryStore(Path.Combine(directory, dbName), NewAssetsIn(directory));
         store.Initialize();
         return store;
     }
@@ -69,7 +78,7 @@ internal static class TestPaths
     {
         foreach (string fp in fingerprints)
         {
-            foreach (string dir in new[] { AppPaths.ProxiesDir, AppPaths.ThumbsDir })
+            foreach (string dir in new[] { MediaCache.ProxiesDirectory, MediaCache.ThumbsDirectory })
             {
                 if (Directory.Exists(dir))
                 {

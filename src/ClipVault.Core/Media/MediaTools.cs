@@ -9,13 +9,13 @@ public sealed class MediaTools
     public string LibmpvPath { get; private init; } = "";
     public List<string> Problems { get; } = new();
 
-    public static MediaTools Create(AppConfig cfg)
+    public static MediaTools Create(AppConfig cfg, WorkspaceLayout layout)
     {
         var tools = new MediaTools
         {
-            FfmpegPath = LocateTool(cfg.FfmpegPath, "ffmpeg.exe") ?? "",
-            FfprobePath = LocateTool(cfg.FfprobePath, "ffprobe.exe") ?? "",
-            LibmpvPath = LocateLibmpv(cfg.LibmpvPath) ?? ""
+            FfmpegPath = LocateTool(cfg.FfmpegPath, "ffmpeg.exe", layout) ?? "",
+            FfprobePath = LocateTool(cfg.FfprobePath, "ffprobe.exe", layout) ?? "",
+            LibmpvPath = LocateLibmpv(cfg.LibmpvPath, layout) ?? ""
         };
         if (tools.FfmpegPath.Length == 0) tools.Problems.Add("未找到 ffmpeg.exe（runtime/ffmpeg、config.json 或 PATH）");
         if (tools.FfprobePath.Length == 0) tools.Problems.Add("未找到 ffprobe.exe（runtime/ffmpeg、config.json 或 PATH）");
@@ -23,10 +23,10 @@ public sealed class MediaTools
         return tools;
     }
 
-    private static string? LocateTool(string? overridePath, string exeName)
+    private static string? LocateTool(string? overridePath, string exeName, WorkspaceLayout layout)
     {
         if (!string.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath)) return Path.GetFullPath(overridePath);
-        var bundled = Path.Combine(AppPaths.RuntimeDir, "ffmpeg", exeName);
+        var bundled = Path.Combine(layout.RuntimeDir, "ffmpeg", exeName);
         return File.Exists(bundled) ? bundled : FindInPath(exeName);
     }
 
@@ -48,14 +48,14 @@ public sealed class MediaTools
         return null;
     }
 
-    private static string? LocateLibmpv(string? overridePath)
+    private static string? LocateLibmpv(string? overridePath, WorkspaceLayout layout)
     {
         if (!string.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath)) return Path.GetFullPath(overridePath);
         string[] candidates = [
-            Path.Combine(AppPaths.Root, "runtime", "libmpv", "win-x64", "libmpv-2.dll"),
-            Path.Combine(AppPaths.Root, "runtime", "libmpv", "libmpv-2.dll"),
-            Path.Combine(AppPaths.BundleRoot, "runtime", "libmpv", "win-x64", "libmpv-2.dll"),
-            Path.Combine(AppPaths.BundleRoot, "runtime", "libmpv", "libmpv-2.dll"),
+            Path.Combine(layout.Root, "runtime", "libmpv", "win-x64", "libmpv-2.dll"),
+            Path.Combine(layout.Root, "runtime", "libmpv", "libmpv-2.dll"),
+            Path.Combine(layout.BundleRoot, "runtime", "libmpv", "win-x64", "libmpv-2.dll"),
+            Path.Combine(layout.BundleRoot, "runtime", "libmpv", "libmpv-2.dll"),
             Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll")];
         return candidates.FirstOrDefault(File.Exists) is { } hit ? Path.GetFullPath(hit) : null;
     }

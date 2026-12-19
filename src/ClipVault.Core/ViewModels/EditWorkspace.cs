@@ -21,6 +21,7 @@ public sealed class EditWorkspace
     private readonly EditPlan _plan = new();
     private readonly List<HistoryEntry> _undo = new(), _redo = new();
     private readonly bool _persistProject;
+    private readonly string _projectsDirectory;
     private bool _editing, _defaultTouched, _syncingSegments, _hasUnexportedChanges;
     private int _projectSaveGen;
     private CancellationTokenSource? _exportCts;
@@ -31,8 +32,8 @@ public sealed class EditWorkspace
         IReadOnlyList<ClipSegment> Segments, int? SelectedGeneration, double? PendingStart, int? DefaultGeneration, bool DefaultTouched);
     private sealed record HistoryEntry(string Description, SegmentSnapshot State);
 
-    public EditWorkspace(MainViewModel vm, IEditWorkspaceUi ui, string ffmpegPath, string ffprobePath, bool persistProject = false)
-        => (_vm, _ui, _ffmpegPath, _ffprobePath, _persistProject) = (vm, ui, ffmpegPath ?? "", ffprobePath ?? "", persistProject);
+    public EditWorkspace(MainViewModel vm, IEditWorkspaceUi ui, string ffmpegPath, string ffprobePath, bool persistProject = false, string projectsDirectory = "")
+        => (_vm, _ui, _ffmpegPath, _ffprobePath, _persistProject, _projectsDirectory) = (vm, ui, ffmpegPath ?? "", ffprobePath ?? "", persistProject, projectsDirectory ?? "");
 
     public bool IsEditing => _editing;
     /// <summary>自上次成功导出以来是否有未导出的片段变更（用于关闭确认与新文件询问）。</summary>
@@ -95,7 +96,7 @@ public sealed class EditWorkspace
         string loadWarning = "";
         if (_persistProject)
         {
-            var load = EditProjectStore.Load(originalPath);
+            var load = EditProjectStore.Load(originalPath, _projectsDirectory);
             if (load.Status == ProjectLoadStatus.Loaded && load.Project is { Segments.Count: > 0 } project)
                 restored = _plan.TryRestoreSessionSegments(project.Segments, project.GenerationHighWater);
             if (restored)
@@ -347,14 +348,14 @@ public sealed class EditWorkspace
     private EditProject BuildProjectState(string path)
         => EditProjectStore.BuildState(path, _plan.Snapshot(), _plan.GenerationHighWater);
 
-    private static void PersistProject(string path, EditProject project)
+    private void PersistProject(string path, EditProject project)
     {
         try
         {
             if (project.Segments.Count == 0)
-                EditProjectStore.Delete(path);
+                EditProjectStore.Delete(path, _projectsDirectory);
             else
-                EditProjectStore.Save(path, project);
+                EditProjectStore.Save(path, project, _projectsDirectory);
         }
         catch
         {

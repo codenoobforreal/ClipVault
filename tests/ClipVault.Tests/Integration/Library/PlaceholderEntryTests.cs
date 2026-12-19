@@ -105,9 +105,9 @@ public sealed class PlaceholderEntryTests
         var source = TestPaths.NewStore("placeholder");
         var pending = source.CreateManual("", "无原片电影", ["演员甲"], ["导演甲"], ["剧情"]);
         string archive = Path.Combine(Path.GetDirectoryName(source.DbPath)!, "pending.mblib");
-        BackupService.Export(source, archive);
+        BackupService.Export(source, archive, source.Assets);
         var target = TestPaths.NewStore("placeholder");
-        var import = BackupService.Import(target, archive, ImportMode.Replace);
+        var import = BackupService.Import(target, archive, target.Assets, ImportMode.Replace);
         Assert.AreEqual(1, import.Created);
         var restored = target.GetAll().Single();
         Assert.AreEqual(pending.Title, restored.Title);
@@ -159,9 +159,9 @@ public sealed class PlaceholderEntryTests
         var source = TestPaths.NewStore("placeholder");
         source.CreateManual("", "", [], [], []);
         string archive = Path.Combine(Path.GetDirectoryName(source.DbPath)!, "placeholder.mblib");
-        BackupService.Export(source, archive);
+        BackupService.Export(source, archive, source.Assets);
         var target = TestPaths.NewStore("placeholder");
-        var result = BackupService.Import(target, archive, ImportMode.Replace);
+        var result = BackupService.Import(target, archive, target.Assets, ImportMode.Replace);
         Assert.AreEqual(1, result.Created);
         var restored = target.GetAll().Single();
         Assert.AreEqual(PlaceholderTitle.Format(1), restored.Title);

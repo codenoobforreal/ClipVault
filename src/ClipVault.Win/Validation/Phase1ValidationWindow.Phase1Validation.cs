@@ -306,9 +306,10 @@ public sealed partial class Phase1ValidationWindow
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "clipvault-p1-core-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
+        var coreAssets = new AssetStore(Path.Combine(tempDir, "assets"));
         try
         {
-            var store = new LibraryStore(Path.Combine(tempDir, "core.db"));
+            var store = new LibraryStore(Path.Combine(tempDir, "core.db"), coreAssets);
             store.Initialize();
             var entry = store.CreateManual("AOT-001", "AOT 验证条目", CoreTestActors, CoreTestDirectors, CoreTestCategories);
             int hits = store.Search(new EntryQuery { Keyword = "AOT" }).TotalCount;
@@ -321,15 +322,15 @@ public sealed partial class Phase1ValidationWindow
             bool hashOk = fingerprint.Length >= 10 && fingerprint.Contains('-');
             report.AddCheck("核心依赖 · System.IO.Hashing（快速指纹 XxHash64）", hashOk, $"指纹={fingerprint}，视频={Path.GetFileName(VideoPath)}");
             string configPath = Path.Combine(tempDir, "config.json");
-            var cfg = AppConfig.LoadOrCreate(configPath);
+            var cfg = new SettingsModule(configPath).Current;
             bool configOk = File.Exists(configPath) && cfg.DefaultQuality == "source"
                 && File.ReadAllText(configPath).Contains("defaultQuality", StringComparison.Ordinal);
             report.AddCheck("核心依赖 · System.Text.Json 源生成（AppConfig 读写）", configOk, $"文件存在={File.Exists(configPath)}，defaultQuality={cfg.DefaultQuality}");
             string backupPath = Path.Combine(tempDir, "aot-check.mblib");
-            var export = BackupService.Export(store, backupPath);
-            var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"));
+            var export = BackupService.Export(store, backupPath, coreAssets);
+            var rebuilt = new LibraryStore(Path.Combine(tempDir, "rebuilt.db"), coreAssets);
             rebuilt.Initialize();
-            var import = BackupService.Import(rebuilt, backupPath, ImportMode.Replace);
+            var import = BackupService.Import(rebuilt, backupPath, coreAssets, ImportMode.Replace);
             var restored = rebuilt.Search(new EntryQuery { Code = "AOT-001" }).Entries.FirstOrDefault();
             bool backupOk = export.EntryCount == 1 && import.Created == 1 && rebuilt.CountEntries() == 1 && restored is not null
                 && restored.Title == "AOT 验证条目" && restored.Actors.Count == 1 && restored.Actors[0] == "演员甲";
