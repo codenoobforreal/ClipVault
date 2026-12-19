@@ -42,7 +42,7 @@ The rule list lives only in the header of `scripts/check-repeated-mistakes.cs`; 
 - **用改写前的旧提交证明规则**：证明对象被 amend/rebase 改写后，只要对象仍在对象库（`git cat-file -e <旧提交>` 可读），`dotnet run scripts/check-repeated-mistakes.cs -- --ref <旧提交>` 仍可用来证明新规则拦得住真实历史失误（即使它已不在任何分支上）；先在 linked worktree/当前树确认工作区 PASS，再用 `--ref <旧提交>` 确认报出预期错误。
 - **检查器自身是 live surface**：`scripts/**.cs` 属于 live surface，`scripts/check-repeated-mistakes.cs` 的注释、错误文案与规则描述若原样写出被禁模式会自命中（曾使工作树多报 3 行）。把被禁片段拆开写（如「git 的 worktree add」），或用字符串拼接构造匹配串；改完同时跑工作树（期望 PASS）与 `--ref <引入前提交>`（期望 FAIL）。
 - **证明 --ref 输出会截断**：检查器失败只打印有限条违规（上限见脚本），历史提交同时触发多条规则时新规则可能被截到列表外，grep 不到不代表没命中；先看首行总违规数，再按规则关键词分别 grep，必要时提高上限。
-- **规则作用域按类覆盖**：修复或扩展既有规则时核对所有同类层（如 `src/ClipVault.Win/SelfTest` 与 `src/ClipVault.Core/Verification`），缺口要扩展现有规则而不是只治事故目录；用 `--ref <基线提交>` 证明旧违规全部被命中，再改到工作树 PASS。
+- **规则作用域按类覆盖**：修复或扩展既有规则时核对所有同类层（如 `src/ClipVault.Win/SelfTest` 与 `src/ClipVault.Core/Verification`），缺口扩展现有规则而不是只治事故目录。
 - **运行时不变量的证明**：规则守护的是运行时行为（如 gate 不得改写已入库文件）时，不要只造合成坏文件；临时撤掉保护参数/隔离（如 `-p:NuGetLockFilePath=`）跑真实命令，确认新检查 FAIL 并列出被改写文件，收尾同时还原脚本与被改写的受跟踪文件（`git checkout -- <file>`），再确认 PASS。
 - **历史改写**：用 `git commit-tree <tree> -p <prev>` 链式构造新链（不碰工作区，树必然与原 tip 一致），`git diff <新> <旧> --stat` 为空并跑 gate；备份、批准与推送见 `AGENTS.md`「本地开发工作流」。为修提交语言而改写时，另查 `git log --all` 与本地 remote-tracking refs 不残留英文旧提交。
 - **SSH 新端点主机键**：首次接入新 SSH 端点（如 `ssh.github.com:443`）不许把 keyscan 输出直接写进 known_hosts。流程：`ssh-keyscan -t ed25519 <host>` 实测键 → `ssh-keygen -lf` 算指纹 → 与官方公布指纹逐字符比对，并与本机已信任键（如 `github.com`）对照原始公钥 → 让操作者在 Git 交互确认框里点 OK。
