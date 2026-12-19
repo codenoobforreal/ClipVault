@@ -35,7 +35,7 @@ ClipVault 是 Windows 桌面端的本地视频媒体库和无损剪辑工具，�
 1. 放置 `libmpv-2.dll` 到 `runtime/libmpv/win-x64/libmpv-2.dll`；在 `runtime/ffmpeg/` 放置 FFmpeg 7.1 full shared（或确保 `PATH` 中有 `ffmpeg.exe` / `ffprobe.exe`）。推荐直接运行 `dotnet run scripts/fetch-runtime.cs`：固定 URL + SHA-256 校验、GitHub 走 gh-proxy 镜像回退、FFmpeg 成套安装。仓库已使用的二进制与 SHA-256 记录见 `runtime/libmpv/README.md` 和下文绿色目录说明。
 2. 构建 Debug 版本。
 
-   多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 创建 `../clipvault-dev/<分支名>` 并自动链接主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链，不必复制二进制。合并后清理用 `dotnet run scripts/worktree-remove.cs -- <分支名>`。
+   多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 在主工作树内创建 `.artifacts/worktrees/<分支名>`（git 忽略、沙箱可写）并自动链接主工作树的 `runtime/ffmpeg`、`runtime/libmpv/win-x64` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链，不必复制二进制。合并后清理用 `dotnet run scripts/worktree-remove.cs -- <分支名>`。
 
    ```bash
    dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug

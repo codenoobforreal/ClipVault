@@ -133,7 +133,7 @@ if (targetDir.Length > 0)
         Console.WriteLine($"[worktree-remove] 已清理残留目录：{targetDir}");
     }
 
-    // ../clipvault-dev 为空时顺带移除，保持仓库外不留空壳
+    // 空父目录（.artifacts/worktrees 或旧版 ../clipvault-dev）顺带移除，不留空壳
     string? parent = Path.GetDirectoryName(targetDir);
     if (parent is not null && Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
     {

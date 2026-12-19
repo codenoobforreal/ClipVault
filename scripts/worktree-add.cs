@@ -3,7 +3,7 @@
 //   dotnet run scripts/worktree-add.cs -- <分支名> [--base <起点ref>] [--path <目录>] [--no-link]
 //   分支已存在时直接检出该分支并链接资产；不存在时从 --base（默认 HEAD）新建再链接。
 //
-// 默认目录：主工作树同级 ../clipvault-dev/<分支名（/ 替换为 -）>。
+// 默认目录：主工作树内的 .artifacts/worktrees/<分支名（/ 替换为 -）>（git 忽略、沙箱可写）。
 
 using System.Diagnostics;
 using System.Text;
@@ -59,7 +59,7 @@ if (!TryFindMainRoot(currentDir, out string mainRoot, out string gitError))
 string safeBranch = branch.Replace('/', '-').Replace('\\', '-');
 string targetDir = pathOpt is not null
     ? Path.GetFullPath(Path.Combine(currentDir, pathOpt))
-    : Path.GetFullPath(Path.Combine(mainRoot, "..", "clipvault-dev", safeBranch));
+    : Path.GetFullPath(Path.Combine(mainRoot, ".artifacts", "worktrees", safeBranch));
 if (Directory.Exists(targetDir) || File.Exists(targetDir))
 {
     Console.Error.WriteLine($"[worktree-add] 目标目录已存在：{targetDir}");
@@ -133,7 +133,7 @@ static void PrintUsage()
     Console.WriteLine("用法: dotnet run scripts/worktree-add.cs -- <分支名> [--base <起点ref>] [--path <目录>] [--no-link]");
     Console.WriteLine("  分支已存在时检出该分支；不存在时从 --base（默认当前 HEAD）新建");
     Console.WriteLine("  --base     新建分支的起点 ref（不能与已存在分支同用）");
-    Console.WriteLine("  --path     工作树目录（默认 ../clipvault-dev/<分支名>，/ 替换为 -）");
+    Console.WriteLine("  --path     工作树目录（默认主工作树内 .artifacts/worktrees/<分支名>，/ 替换为 -，git 忽略且在沙箱可写范围内）");
     Console.WriteLine("  --no-link  只建工作树，不链接 runtime/testdata 资产");
 }
 
