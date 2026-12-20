@@ -538,12 +538,15 @@ public sealed class LibraryWorkspace
     }
 
     public async Task<bool> UpdateNamedEntityAsync(string kind, long id, string name, string description)
+        => await UpdateNamedEntityAsync(kind, id, name, description, []);
+
+    public async Task<bool> UpdateNamedEntityAsync(string kind, long id, string name, string description, IReadOnlyList<string> aliases)
     {
         var store = _store;
         if (store == null) return false;
         try
         {
-            await Task.Run(() => store.UpdateNamedEntity(kind, id, name, description));
+            await Task.Run(() => store.UpdateNamedEntity(kind, id, name, description, aliases));
             _vm.DetailMessage = "";
             _vm.StatusText = $"已保存：{name}";
             return true;

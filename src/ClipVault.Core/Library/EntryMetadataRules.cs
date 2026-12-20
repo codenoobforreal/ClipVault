@@ -60,6 +60,27 @@ public static class EntryMetadataRules
         return true;
     }
 
+    /// <summary>类别 slug：小写、空格与常见标点转连字符；空值留空由调用方生成。</summary>
+    public static string Slugify(string? value)
+    {
+        var chars = new List<char>();
+        bool dash = false;
+        foreach (char c in (value ?? "").Trim().ToLowerInvariant())
+        {
+            if (char.IsLetterOrDigit(c) || c == '-')
+            {
+                chars.Add(c);
+                dash = false;
+            }
+            else if (!dash && chars.Count > 0)
+            {
+                chars.Add('-');
+                dash = true;
+            }
+        }
+        return new string(chars.ToArray()).Trim('-');
+    }
+
     /// <summary>按保存语义规范化一份元数据；不改变调用方对象。</summary>
     public static EntryMetadata Normalize(EntryMetadata meta) => new()
     {
@@ -75,6 +96,9 @@ public static class EntryMetadataRules
         Watched = meta.Watched,
         Favorite = meta.Favorite,
         Notes = (meta.Notes ?? "").Trim(),
+        Content = (meta.Content ?? "").Trim(),
+        ContentGroupCodes = LibraryStore.NormalizeNames(meta.ContentGroupCodes),
+        SegmentMatchText = (meta.SegmentMatchText ?? "").Trim(),
         Actors = LibraryStore.NormalizeNames(meta.Actors),
         Directors = LibraryStore.NormalizeNames(meta.Directors),
         Categories = LibraryStore.NormalizeNames(meta.Categories),
@@ -94,6 +118,9 @@ public static class EntryMetadataRules
             && left.Watched == right.Watched
             && left.Favorite == right.Favorite
             && left.Notes == right.Notes
+            && left.Content == right.Content
+            && left.ContentGroupCodes.SequenceEqual(right.ContentGroupCodes)
+            && left.SegmentMatchText == right.SegmentMatchText
             && left.Actors.SequenceEqual(right.Actors)
             && left.Directors.SequenceEqual(right.Directors)
             && left.Categories.SequenceEqual(right.Categories);

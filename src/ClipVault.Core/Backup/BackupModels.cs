@@ -1,3 +1,5 @@
+using ClipVault.Library;
+
 namespace ClipVault.Backup;
 
 public enum ImportMode
@@ -8,8 +10,8 @@ public enum ImportMode
 
 public sealed class BackupManifest
 {
-    /// <summary>v1：条目元数据；v2：增加扩展元数据、人员资料与图片资产（assets/）。</summary>
-    public const int SupportedSchemaVersion = 2;
+    /// <summary>v1：条目元数据；v2：扩展元数据/人员资料/图片资产；v3：内容描述、条目关系、艺名、社交账号与类别别名。</summary>
+    public const int SupportedSchemaVersion = 3;
 
     public string Format { get; set; } = "ClipVault.mblib";
     public int SchemaVersion { get; set; } = SupportedSchemaVersion;
@@ -29,6 +31,8 @@ public sealed class BackupPerson
     public List<string> Roles { get; set; } = new();
     public string RealName { get; set; } = "";
     public List<string> FormerNames { get; set; } = new();
+    public List<PersonNameUsage> NameUsages { get; set; } = new();
+    public List<PersonSocialAccount> SocialAccounts { get; set; } = new();
     public string Birthday { get; set; } = "";
     public string Birthplace { get; set; } = "";
     public string Bio { get; set; } = "";
@@ -53,6 +57,12 @@ public sealed class BackupEntry
     public int WatchCount { get; set; }
     public bool Favorite { get; set; }
     public string Notes { get; set; } = "";
+    /// <summary>视频内容描述；v3 起写入。</summary>
+    public string Content { get; set; } = "";
+    /// <summary>包内稳定条目键（编号或指纹）；仅用于重建关系。</summary>
+    public string EntryKey { get; set; } = "";
+    /// <summary>同内容组键；同键条目属于同一组。</summary>
+    public string ContentGroupKey { get; set; } = "";
     public List<string> Images { get; set; } = new();
     public double DurationSeconds { get; set; }
     public int Width { get; set; }
@@ -86,6 +96,23 @@ public sealed class BackupNamedEntity
 {
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
+    public string Slug { get; set; } = "";
+    public List<string> Aliases { get; set; } = new();
+    public string MergedIntoName { get; set; } = "";
+}
+
+/// <summary>备份中的有向片段映射；条目用包内稳定键引用。</summary>
+public sealed class BackupSegmentMatch
+{
+    public string FromEntryKey { get; set; } = "";
+    public string ToEntryKey { get; set; } = "";
+    public double? FromStart { get; set; }
+    public double? FromEnd { get; set; }
+    public double? ToStart { get; set; }
+    public double? ToEnd { get; set; }
+    public string MatchKind { get; set; } = "overlap";
+    public double Confidence { get; set; } = 1;
+    public string Note { get; set; } = "";
 }
 
 public sealed class BackupLibrary
@@ -97,6 +124,8 @@ public sealed class BackupLibrary
     public List<BackupNamedEntity> CategoryDetails { get; set; } = new();
     public List<BackupNamedEntity> Series { get; set; } = new();
     public List<BackupNamedEntity> Publishers { get; set; } = new();
+    public List<BackupSegmentMatch> SegmentMatches { get; set; } = new();
+    public List<SocialPlatformRecord> SocialPlatforms { get; set; } = new();
 }
 
 public sealed class BackupArchive

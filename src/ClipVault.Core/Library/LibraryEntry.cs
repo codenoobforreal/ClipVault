@@ -6,6 +6,8 @@ namespace ClipVault.Library;
 public sealed class LibraryEntry
 {
     public long Id { get; set; }
+    /// <summary>备份包内稳定标识（编号或指纹）；不入库，仅用于导入时重建关系。</summary>
+    public string ImportKey { get; set; } = "";
     public string Code { get; set; } = "";
     public string Title { get; set; } = "";
     public double DurationSeconds { get; set; }
@@ -56,6 +58,14 @@ public sealed class LibraryEntry
     public int WatchCount { get; set; }
     public bool Favorite { get; set; }
     public string Notes { get; set; } = "";
+    /// <summary>视频内容描述；与备注分开保存和检索。</summary>
+    public string Content { get; set; } = "";
+    /// <summary>所属同内容组；无组时为 null。</summary>
+    public long? ContentGroupId { get; set; }
+    /// <summary>同内容组中除本条目外的成员编号。</summary>
+    public List<string> ContentGroupCodes { get; set; } = new();
+    /// <summary>与本条目相关的有向片段映射。</summary>
+    public List<EntrySegmentMatch> SegmentMatches { get; set; } = new();
     public long? SourceEntryId { get; set; }
     /// <summary>预览图资产文件名（位于 data/assets，首张为封面）。</summary>
     public List<string> Images { get; set; } = new();
@@ -79,6 +89,7 @@ public sealed class LibraryEntry
     public string ExtendedSummary => string.Join(" · ", new[]
     {
         string.IsNullOrWhiteSpace(TitleZh) ? "" : TitleZh,
+        string.IsNullOrWhiteSpace(Content) ? "" : Content,
         Rating is int r ? $"评分 {r}/10" : "",
         string.IsNullOrWhiteSpace(SeriesName) ? "" : "系列 " + SeriesName,
         string.IsNullOrWhiteSpace(PublisherName) ? "" : PublisherName,

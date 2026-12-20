@@ -243,7 +243,7 @@ public sealed class LibraryMetadataTests
             Assert.IsTrue(zip.Entries.Any(e => e.FullName == "assets/" + photoAsset));
         }
         var read = BackupService.ReadArchive(archive);
-        Assert.AreEqual(2, read.Manifest.SchemaVersion);
+        Assert.AreEqual(BackupManifest.SupportedSchemaVersion, read.Manifest.SchemaVersion);
         Assert.AreEqual(3, read.Manifest.AssetCount);
         var backupEntry = read.Library.Entries.Single();
         Assert.AreEqual(("备份中文名", 9, "备份系列", "备份出版商", "备份备注"), (backupEntry.TitleZh, backupEntry.Rating, backupEntry.Series, backupEntry.Publisher, backupEntry.Notes));

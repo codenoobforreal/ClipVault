@@ -299,8 +299,11 @@ public sealed class LibraryNavigator
 
     /// <summary>保存类别/系列/出版商：成功后退回查看态并重载详情。</summary>
     public async Task<bool> SaveEntityAsync(string name, string description)
+        => await SaveEntityAsync(name, description, []);
+
+    public async Task<bool> SaveEntityAsync(string name, string description, IReadOnlyList<string> aliases)
     {
-        if (!await _workspace.UpdateNamedEntityAsync(_current.EntityKind, _current.Id, name, description)) return false;
+        if (!await _workspace.UpdateNamedEntityAsync(_current.EntityKind, _current.Id, name, description, aliases)) return false;
         _editing = false;
         await ReloadEntityAsync();
         return true;

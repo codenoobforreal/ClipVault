@@ -24,6 +24,9 @@ public sealed class EntryMetadataDraftTests
         Watched = true,
         Favorite = true,
         Notes = "备注",
+        Content = "视频内容描述",
+        ContentGroupCodes = ["DRAFT-002"],
+        SegmentMatches = [new EntrySegmentMatch { RelatedCode = "DRAFT-002", MatchKind = LibraryStore.MatchKindOverlap, Note = "片段" }],
         Actors = ["演员甲", "演员乙"],
         Directors = ["导演甲"],
         Categories = ["剧情", "测试"],
@@ -32,7 +35,7 @@ public sealed class EntryMetadataDraftTests
     [TestMethod]
     public void FieldTableKeysMatchEntryMetadataPropertiesAndControlNames()
     {
-        Assert.AreEqual(15, EntryMetadataDraft.Fields.Count);
+        Assert.AreEqual(18, EntryMetadataDraft.Fields.Count);
         var properties = typeof(EntryMetadata).GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var field in EntryMetadataDraft.Fields)
@@ -44,7 +47,7 @@ public sealed class EntryMetadataDraftTests
         Assert.AreEqual(MetadataFieldKind.Flag, EntryMetadataDraft.Fields.Single(f => f.Key == "Favorite").Kind);
         Assert.AreEqual(MetadataFieldKind.Choice, EntryMetadataDraft.Fields.Single(f => f.Key == "SubtitleMode").Kind);
         Assert.AreEqual(MetadataFieldKind.Number, EntryMetadataDraft.Fields.Single(f => f.Key == "Rating").Kind);
-        Assert.AreEqual(13, EntryMetadataDraft.Fields.Count(f => f.Kind != MetadataFieldKind.Flag));
+        Assert.AreEqual(16, EntryMetadataDraft.Fields.Count(f => f.Kind != MetadataFieldKind.Flag));
     }
 
     [TestMethod]
@@ -60,6 +63,8 @@ public sealed class EntryMetadataDraftTests
         Assert.AreEqual("演员甲、演员乙", draft.GetText("Actors"));
         Assert.AreEqual("导演甲", draft.GetText("Directors"));
         Assert.AreEqual("剧情、测试", draft.GetText("Categories"));
+        Assert.AreEqual("视频内容描述", draft.GetText("Content"));
+        Assert.AreEqual("DRAFT-002", draft.GetText("ContentGroupCodes"));
         Assert.IsTrue(draft.GetFlag("Watched"));
         Assert.IsTrue(draft.GetFlag("Favorite"));
 

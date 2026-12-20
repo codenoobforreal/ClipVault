@@ -110,6 +110,16 @@ public static class BackupService
             if (!roles.Contains(role)) roles.Add(role);
         }
         var assetNames = new HashSet<string>(StringComparer.Ordinal);
+        string EntryKey(LibraryEntry e) => !string.IsNullOrWhiteSpace(e.Code) ? e.Code
+            : !string.IsNullOrWhiteSpace(e.Fingerprint) ? e.Fingerprint
+            : $"e{e.Id}";
+        var keyById = entries.ToDictionary(e => e.Id, EntryKey);
+        var groupKeyById = new Dictionary<long, string>();
+        foreach (var group in entries.Where(e => e.ContentGroupId is long).GroupBy(e => e.ContentGroupId!.Value))
+        {
+            string key = "group-" + group.Min(e => e.Id);
+            foreach (var e in group) groupKeyById[e.Id] = key;
+        }
         var libEntries = new List<BackupEntry>(entries.Count);
         foreach (var e in entries)
         {
@@ -134,6 +144,9 @@ public static class BackupService
                 WatchCount = e.WatchCount,
                 Favorite = e.Favorite,
                 Notes = e.Notes,
+                Content = e.Content,
+                EntryKey = keyById[e.Id],
+                ContentGroupKey = e.ContentGroupId is long && groupKeyById.TryGetValue(e.Id, out var gkey) ? gkey : "",
                 Images = images,
                 DurationSeconds = e.DurationSeconds,
                 Width = e.Width,
@@ -178,6 +191,8 @@ public static class BackupService
                 Roles = roles,
                 RealName = p.RealName,
                 FormerNames = new List<string>(p.FormerNames),
+                NameUsages = new List<PersonNameUsage>(p.NameUsages),
+                SocialAccounts = new List<PersonSocialAccount>(p.SocialAccounts),
                 Birthday = p.Birthday,
                 Birthplace = p.Birthplace,
                 Bio = p.Bio,
@@ -188,15 +203,45 @@ public static class BackupService
         var categoryRecords = store.GetAllNamedEntities(LibraryStore.EntityCategory);
         var seriesRecords = store.GetAllNamedEntities(LibraryStore.EntitySeries);
         var publisherRecords = store.GetAllNamedEntities(LibraryStore.EntityPublisher);
+        var categoryNameById = categoryRecords.ToDictionary(c => c.Id, c => c.Name);
+        var segmentMatches = new List<BackupSegmentMatch>();
+        foreach (var e in entries)
+        {
+            foreach (var m in e.SegmentMatches)
+            {
+                if (!keyById.TryGetValue(m.RelatedEntryId, out var toKey)) continue;
+                segmentMatches.Add(new BackupSegmentMatch
+                {
+                    FromEntryKey = keyById[e.Id],
+                    ToEntryKey = toKey,
+                    FromStart = m.FromStart,
+                    FromEnd = m.FromEnd,
+                    ToStart = m.ToStart,
+                    ToEnd = m.ToEnd,
+                    MatchKind = m.MatchKind,
+                    Confidence = m.Confidence,
+                    Note = m.Note,
+                });
+            }
+        }
         var library = new BackupLibrary
         {
             SchemaVersion = BackupManifest.SupportedSchemaVersion,
             Entries = libEntries,
             People = people,
             Categories = categoryRecords.Select(c => c.Name).ToList(),
-            CategoryDetails = categoryRecords.Select(c => new BackupNamedEntity { Name = c.Name, Description = c.Description }).ToList(),
-            Series = seriesRecords.Select(c => new BackupNamedEntity { Name = c.Name, Description = c.Description }).ToList(),
-            Publishers = publisherRecords.Select(c => new BackupNamedEntity { Name = c.Name, Description = c.Description }).ToList(),
+            CategoryDetails = categoryRecords.Select(c => new BackupNamedEntity
+            {
+                Name = c.Name,
+                Description = c.Description,
+                Slug = c.Slug,
+                Aliases = new List<string>(c.Aliases),
+                MergedIntoName = c.MergedIntoId is long mid && categoryNameById.TryGetValue(mid, out var mname) ? mname : "",
+            }).ToList(),
+            Series = seriesRecords.Select(c => new BackupNamedEntity { Name = c.Name, Description = c.Description, Slug = c.Slug, Aliases = new List<string>(c.Aliases) }).ToList(),
+            Publishers = publisherRecords.Select(c => new BackupNamedEntity { Name = c.Name, Description = c.Description, Slug = c.Slug, Aliases = new List<string>(c.Aliases) }).ToList(),
+            SegmentMatches = segmentMatches,
+            SocialPlatforms = new List<SocialPlatformRecord>(store.GetAllSocialPlatforms()),
         };
         EnsurePortable(library);
         var assetList = assetNames.OrderBy(a => a, StringComparer.Ordinal).ToList();
@@ -302,14 +347,18 @@ public static class BackupService
                 throw new InvalidDataException($"备份包 library.json schema 版本 {library.SchemaVersion} 高于当前支持版本 {BackupManifest.SupportedSchemaVersion}");
             (library.Entries, library.People, library.Categories) = (library.Entries ?? [], library.People ?? [], library.Categories ?? []);
             (library.CategoryDetails, library.Series, library.Publishers) = (library.CategoryDetails ?? [], library.Series ?? [], library.Publishers ?? []);
+            (library.SegmentMatches, library.SocialPlatforms) = (library.SegmentMatches ?? [], library.SocialPlatforms ?? []);
             foreach (var e in library.Entries)
                 (e.Actors, e.Directors, e.Categories, e.Images) = (e.Actors ?? [], e.Directors ?? [], e.Categories ?? [], e.Images ?? []);
             foreach (var p in library.People)
             {
                 (p.Roles, p.FormerNames, p.PhotoAssets) = (p.Roles ?? [], p.FormerNames ?? [], p.PhotoAssets ?? []);
+                (p.NameUsages, p.SocialAccounts) = (p.NameUsages ?? [], p.SocialAccounts ?? []);
                 if (p.Roles.Count == 0 && p.Role.Length > 0) p.Roles.Add(p.Role);
                 if (p.Role.Length == 0 && p.Roles.Count > 0) p.Role = p.Roles[0];
             }
+            foreach (var c in library.CategoryDetails.Concat(library.Series).Concat(library.Publishers))
+                c.Aliases ??= [];
             if (manifest.EntryCount != library.Entries.Count)
                 throw new InvalidDataException($"备份包清单不一致：manifest 记录 {manifest.EntryCount} 条，library.json 含 {library.Entries.Count} 条");
             if (manifest.PeopleCount != library.People.Count || manifest.CategoryCount != library.Categories.Count)
@@ -381,6 +430,8 @@ public static class BackupService
                     Name = p.Name,
                     RealName = p.RealName,
                     FormerNames = new List<string>(p.FormerNames),
+                    NameUsages = new List<PersonNameUsage>(p.NameUsages),
+                    SocialAccounts = new List<PersonSocialAccount>(p.SocialAccounts),
                     Birthday = p.Birthday,
                     Birthplace = p.Birthplace,
                     Bio = p.Bio,
@@ -391,8 +442,38 @@ public static class BackupService
         }
         var series = archive.Library.Series.Select(s => new NamedEntityImportRecord { Name = s.Name, Description = s.Description }).ToList();
         var publishers = archive.Library.Publishers.Select(s => new NamedEntityImportRecord { Name = s.Name, Description = s.Description }).ToList();
-        var categories = archive.Library.CategoryDetails.Select(s => new NamedEntityImportRecord { Name = s.Name, Description = s.Description }).ToList();
-        var apply = store.ApplyImport(entries, mode == ImportMode.Replace, people, series, publishers, categories);
+        var categories = archive.Library.CategoryDetails.Select(s => new NamedEntityImportRecord
+        {
+            Name = s.Name,
+            Description = s.Description,
+            Slug = s.Slug,
+            Aliases = new List<string>(s.Aliases),
+            MergedIntoName = s.MergedIntoName,
+        }).ToList();
+        var contentGroups = archive.Library.Entries
+            .Where(e => !string.IsNullOrWhiteSpace(e.ContentGroupKey))
+            .GroupBy(e => e.ContentGroupKey)
+            .Select(g => new ContentGroupImportRecord
+            {
+                Key = g.Key,
+                EntryKeys = g.Select(e => string.IsNullOrWhiteSpace(e.EntryKey)
+                    ? (!string.IsNullOrWhiteSpace(e.Code) ? e.Code : e.Fingerprint)
+                    : e.EntryKey).Where(k => k.Length > 0).Distinct().ToList(),
+            }).ToList();
+        var segmentMatches = archive.Library.SegmentMatches.Select(m => new SegmentMatchImportRecord
+        {
+            FromEntryKey = m.FromEntryKey,
+            ToEntryKey = m.ToEntryKey,
+            FromStart = m.FromStart,
+            FromEnd = m.FromEnd,
+            ToStart = m.ToStart,
+            ToEnd = m.ToEnd,
+            MatchKind = m.MatchKind,
+            Confidence = m.Confidence,
+            Note = m.Note,
+        }).ToList();
+        var apply = store.ApplyImport(entries, mode == ImportMode.Replace, people, series, publishers, categories,
+            contentGroups, segmentMatches, archive.Library.SocialPlatforms);
         return new BackupImportSummary
         {
             TotalInBackup = entries.Count,
@@ -424,6 +505,10 @@ public static class BackupService
         WatchCount = b.WatchCount,
         Favorite = b.Favorite,
         Notes = b.Notes ?? "",
+        Content = b.Content ?? "",
+        ImportKey = string.IsNullOrWhiteSpace(b.EntryKey)
+            ? (!string.IsNullOrWhiteSpace(b.Code) ? b.Code : b.Fingerprint ?? "")
+            : b.EntryKey,
         Images = (b.Images ?? new List<string>()).ToList(),
         DurationSeconds = b.DurationSeconds,
         Width = b.Width,

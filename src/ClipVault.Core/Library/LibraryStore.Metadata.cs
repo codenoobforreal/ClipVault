@@ -47,6 +47,11 @@ public sealed partial class LibraryStore
                 if (map.TryGetValue(r.GetInt64(0), out var p)) p.FormerNames.Add(r.GetString(1));
             }
         }
+        foreach (var pair in map)
+        {
+            pair.Value.NameUsages = LoadNameUsages(conn, null, pair.Key);
+            pair.Value.SocialAccounts = LoadSocialAccounts(conn, null, pair.Key);
+        }
         using (var cmd = Cmd(conn, null, "SELECT person_id, asset, kind FROM person_images ORDER BY person_id, kind DESC, position, asset"))
         using (var r = cmd.ExecuteReader())
         {
@@ -81,28 +86,37 @@ public sealed partial class LibraryStore
 
     public void UpdatePerson(long id, PersonUpdateInput input)
     {
-        string name = (input.Name ?? "").Trim();
-        if (name.Length == 0) throw new InvalidOperationException("人员姓名不能为空");
+        string requestedName = (input.Name ?? "").Trim();
         string realName = (input.RealName ?? "").Trim();
+        var usages = PersonNameUsage.ParseText(input.NameUsageText);
+        var accounts = PersonSocialAccount.ParseText(input.SocialAccountText);
+        if (requestedName.Length == 0 && realName.Length == 0 && usages.All(u => u.ValidTo.Length > 0))
+            throw new InvalidOperationException("人员姓名不能为空");
         string birthday = (input.Birthday ?? "").Trim();
         if (birthday.Length > 0
             && !DateOnly.TryParseExact(birthday, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
             throw new InvalidOperationException("生日格式需为 yyyy-MM-dd");
         string birthplace = (input.Birthplace ?? "").Trim();
         string bio = (input.Bio ?? "").Trim();
-        var formerNames = NormalizeNames(input.FormerNames).Where(n => !string.Equals(n, name, StringComparison.OrdinalIgnoreCase)).ToList();
+        var formerNames = NormalizeNames(input.FormerNames).Where(n => !string.Equals(n, requestedName, StringComparison.OrdinalIgnoreCase)).ToList();
         var now = NowIso();
         using var conn = Open();
         using var tx = conn.BeginTransaction();
         if (ScalarLong(conn, tx, "SELECT COUNT(*) FROM people WHERE id=$id", ("$id", id)) == 0)
             throw new InvalidOperationException("人员不存在或已被删除");
-        if (ScalarLong(conn, tx, "SELECT id FROM people WHERE name=$name AND id<>$id LIMIT 1", ("$name", name), ("$id", id)) is long other)
-            throw new InvalidOperationException($"人员姓名已存在（id={other}）：{name}");
         try
         {
+            ReplacePersonNameUsages(conn, tx, id, usages);
+            ReplacePersonSocialAccounts(conn, tx, id, accounts);
+            string displayName = realName.Length > 0 && requestedName.Length > 0
+                ? requestedName
+                : ResolveDisplayName(conn, tx, id, requestedName, realName);
+            if (displayName.Length == 0) throw new InvalidOperationException("人员姓名不能为空");
+            if (ScalarLong(conn, tx, "SELECT id FROM people WHERE name=$name AND id<>$id LIMIT 1", ("$name", displayName), ("$id", id)) is long other)
+                throw new InvalidOperationException($"人员姓名已存在（id={other}）：{displayName}");
             ExecTx(conn, tx,
                 "UPDATE people SET name=$name, real_name=$realName, birthday=$birthday, birthplace=$birthplace, bio=$bio, updated_at=$now WHERE id=$id",
-                ("$name", name), ("$realName", realName), ("$birthday", birthday), ("$birthplace", birthplace),
+                ("$name", displayName), ("$realName", realName), ("$birthday", birthday), ("$birthplace", birthplace),
                 ("$bio", bio), ("$now", now), ("$id", id));
             ExecTx(conn, tx, "DELETE FROM person_former_names WHERE person_id=$id", ("$id", id));
             for (int i = 0; i < formerNames.Count; i++)
@@ -113,7 +127,7 @@ public sealed partial class LibraryStore
             }
             foreach (long entryId in QueryIds(conn, tx, "SELECT DISTINCT entry_id FROM entry_people WHERE person_id=$id", ("$id", id)))
                 SyncFts(conn, tx, entryId);
-            AddActivity(conn, tx, ActivityEdit, null, $"编辑人员：{name}");
+            AddActivity(conn, tx, ActivityEdit, null, $"编辑人员：{displayName}");
             tx.Commit();
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -126,7 +140,7 @@ public sealed partial class LibraryStore
             {
                 /* ignore */
             }
-            throw new InvalidOperationException($"人员姓名已存在：{name}", ex);
+            throw new InvalidOperationException($"人员姓名或别名冲突：{requestedName}", ex);
         }
     }
 
@@ -159,6 +173,8 @@ public sealed partial class LibraryStore
             while (r.Read())
                 person.FormerNames.Add(r.GetString(0));
         }
+        person.NameUsages = LoadNameUsages(conn, tx, id);
+        person.SocialAccounts = LoadSocialAccounts(conn, tx, id);
         using (var cmd = Cmd(conn, tx,
             "SELECT asset, kind FROM person_images WHERE person_id=$id ORDER BY CASE kind WHEN 'avatar' THEN 0 ELSE 1 END, position, asset", ("$id", id)))
         using (var r = cmd.ExecuteReader())
@@ -198,16 +214,38 @@ public sealed partial class LibraryStore
         name = (name ?? "").Trim();
         if (name.Length == 0) return null;
         using var conn = Open();
-        return ScalarLong(conn, null, $"SELECT id FROM {table} WHERE name=$name LIMIT 1", ("$name", name));
+        if (string.Equals(kind, EntityCategory, StringComparison.OrdinalIgnoreCase)
+            && ScalarLong(conn, null, "SELECT category_id FROM category_aliases WHERE name=$name COLLATE NOCASE LIMIT 1", ("$name", name)) is long aliasId)
+            return aliasId;
+        return ScalarLong(conn, null, $"SELECT id FROM {table} WHERE name=$name COLLATE NOCASE LIMIT 1", ("$name", name));
     }
 
     public NamedEntityRecord? GetNamedEntity(string kind, long id)
     {
         string table = EntityTable(kind);
         using var conn = Open();
-        using var cmd = Cmd(conn, null, $"SELECT id, name, description FROM {table} WHERE id=$id LIMIT 1", ("$id", id));
-        using var r = cmd.ExecuteReader();
-        return r.Read() ? new NamedEntityRecord { Id = r.GetInt64(0), Name = r.GetString(1), Description = r.GetString(2) } : null;
+        string select = string.Equals(table, "categories", StringComparison.Ordinal)
+            ? "SELECT id, name, description, slug, merged_into_id FROM categories WHERE id=$id LIMIT 1"
+            : $"SELECT id, name, description, '', NULL FROM {table} WHERE id=$id LIMIT 1";
+        NamedEntityRecord? record = null;
+        using (var cmd = Cmd(conn, null, select, ("$id", id)))
+        using (var r = cmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                record = new NamedEntityRecord
+                {
+                    Id = r.GetInt64(0),
+                    Name = r.GetString(1),
+                    Description = r.GetString(2),
+                    Slug = r.GetString(3),
+                    MergedIntoId = r.IsDBNull(4) ? null : r.GetInt64(4),
+                };
+            }
+        }
+        if (record != null && string.Equals(table, "categories", StringComparison.Ordinal))
+            record.Aliases = QueryStrings(conn, null, "SELECT name FROM category_aliases WHERE category_id=$id ORDER BY name", ("$id", id));
+        return record;
     }
 
     public NamedEntityDetail? GetNamedEntityDetail(string kind, long id, int worksLimit = 500)
@@ -240,6 +278,8 @@ public sealed partial class LibraryStore
             Id = entity.Id,
             Name = entity.Name,
             Description = entity.Description,
+            Slug = entity.Slug,
+            Aliases = entity.Aliases,
             EntryCount = search.TotalCount,
             AverageRating = avg,
             Entries = search.Entries,
@@ -247,6 +287,9 @@ public sealed partial class LibraryStore
     }
 
     public void UpdateNamedEntity(string kind, long id, string name, string description)
+        => UpdateNamedEntity(kind, id, name, description, []);
+
+    public void UpdateNamedEntity(string kind, long id, string name, string description, IReadOnlyList<string> aliases)
     {
         string table = EntityTable(kind);
         name = (name ?? "").Trim();
@@ -260,8 +303,19 @@ public sealed partial class LibraryStore
             throw new InvalidOperationException($"{EntityLabel(kind)}名称已存在（id={other}）：{name}");
         try
         {
-            ExecTx(conn, tx, $"UPDATE {table} SET name=$name, description=$description WHERE id=$id",
-                ("$name", name), ("$description", description), ("$id", id));
+            if (string.Equals(table, "categories", StringComparison.Ordinal))
+            {
+                string slug = UniqueCategorySlug(conn, tx, name, id);
+                ExecTx(conn, tx,
+                    "UPDATE categories SET name=$name, description=$description, slug=$slug, updated_at=$now WHERE id=$id",
+                    ("$name", name), ("$description", description), ("$slug", slug), ("$now", NowIso()), ("$id", id));
+                SetCategoryAliasesCore(conn, tx, id, name, aliases);
+            }
+            else
+            {
+                ExecTx(conn, tx, $"UPDATE {table} SET name=$name, description=$description WHERE id=$id",
+                    ("$name", name), ("$description", description), ("$id", id));
+            }
             var entryIds = kind switch
             {
                 EntityCategory => QueryIds(conn, tx, "SELECT entry_id FROM entry_categories WHERE category_id=$id", ("$id", id)),
@@ -292,10 +346,41 @@ public sealed partial class LibraryStore
         string table = EntityTable(kind);
         var list = new List<NamedEntityRecord>();
         using var conn = Open();
-        using var cmd = Cmd(conn, null, $"SELECT id, name, description FROM {table} ORDER BY name COLLATE NOCASE, id");
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            list.Add(new NamedEntityRecord { Id = r.GetInt64(0), Name = r.GetString(1), Description = r.GetString(2) });
+        bool isCategory = string.Equals(table, "categories", StringComparison.Ordinal);
+        string select = isCategory
+            ? "SELECT id, name, description, slug, merged_into_id FROM categories ORDER BY name COLLATE NOCASE, id"
+            : $"SELECT id, name, description, '', NULL FROM {table} ORDER BY name COLLATE NOCASE, id";
+        using (var cmd = Cmd(conn, null, select))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                list.Add(new NamedEntityRecord
+                {
+                    Id = r.GetInt64(0),
+                    Name = r.GetString(1),
+                    Description = r.GetString(2),
+                    Slug = r.GetString(3),
+                    MergedIntoId = r.IsDBNull(4) ? null : r.GetInt64(4),
+                });
+            }
+        }
+        if (isCategory)
+        {
+            var aliases = new Dictionary<long, List<string>>();
+            using (var cmd = Cmd(conn, null, "SELECT category_id, name FROM category_aliases ORDER BY name"))
+            using (var r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                {
+                    long id = r.GetInt64(0);
+                    if (!aliases.TryGetValue(id, out var names)) aliases[id] = names = new List<string>();
+                    names.Add(r.GetString(1));
+                }
+            }
+            foreach (var record in list)
+                if (aliases.TryGetValue(record.Id, out var names)) record.Aliases = names;
+        }
         return list;
     }
 

@@ -48,7 +48,7 @@ public sealed class BackupServiceTests
         string higherSchema = ArchivePath("higher-schema.mblib");
         WriteZip(
             higherSchema,
-            validManifest.Replace("\"schemaVersion\":1", "\"schemaVersion\":3", StringComparison.Ordinal),
+            validManifest.Replace("\"schemaVersion\":1", "\"schemaVersion\":4", StringComparison.Ordinal),
             validLibrary);
         AssertReadError(higherSchema, "高于当前支持版本");
         string countMismatch = ArchivePath("count-mismatch.mblib");
