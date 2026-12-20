@@ -922,10 +922,17 @@ public sealed partial class LibraryStore
         IReadOnlyList<PersonImportRecord>? people = null,
         IReadOnlyList<NamedEntityImportRecord>? series = null,
         IReadOnlyList<NamedEntityImportRecord>? publishers = null,
-        IReadOnlyList<NamedEntityImportRecord>? categoryDetails = null,
-        IReadOnlyList<ContentGroupImportRecord>? contentGroups = null,
-        IReadOnlyList<SegmentMatchImportRecord>? segmentMatches = null,
-        IReadOnlyList<SocialPlatformRecord>? socialPlatforms = null)
+        IReadOnlyList<NamedEntityImportRecord>? categoryDetails = null)
+        => ApplyImport(incoming, replace, people, series, publishers, categoryDetails, null, null, null);
+
+    public BackupApplyResult ApplyImport(IReadOnlyList<LibraryEntry> incoming, bool replace,
+        IReadOnlyList<PersonImportRecord>? people,
+        IReadOnlyList<NamedEntityImportRecord>? series,
+        IReadOnlyList<NamedEntityImportRecord>? publishers,
+        IReadOnlyList<NamedEntityImportRecord>? categoryDetails,
+        IReadOnlyList<ContentGroupImportRecord>? contentGroups,
+        IReadOnlyList<SegmentMatchImportRecord>? segmentMatches,
+        IReadOnlyList<SocialPlatformRecord>? socialPlatforms)
     {
         var apply = ImportEntries(incoming, replace, people, series, publishers, categoryDetails, contentGroups, segmentMatches, socialPlatforms);
         RefreshFileStatuses();
@@ -938,10 +945,17 @@ public sealed partial class LibraryStore
         IReadOnlyList<PersonImportRecord>? people = null,
         IReadOnlyList<NamedEntityImportRecord>? seriesDetails = null,
         IReadOnlyList<NamedEntityImportRecord>? publisherDetails = null,
-        IReadOnlyList<NamedEntityImportRecord>? categoryDetails = null,
-        IReadOnlyList<ContentGroupImportRecord>? contentGroups = null,
-        IReadOnlyList<SegmentMatchImportRecord>? segmentMatches = null,
-        IReadOnlyList<SocialPlatformRecord>? socialPlatforms = null)
+        IReadOnlyList<NamedEntityImportRecord>? categoryDetails = null)
+        => ImportEntries(incoming, replace, people, seriesDetails, publisherDetails, categoryDetails, null, null, null);
+
+    internal BackupApplyResult ImportEntries(IReadOnlyList<LibraryEntry> incoming, bool replace,
+        IReadOnlyList<PersonImportRecord>? people,
+        IReadOnlyList<NamedEntityImportRecord>? seriesDetails,
+        IReadOnlyList<NamedEntityImportRecord>? publisherDetails,
+        IReadOnlyList<NamedEntityImportRecord>? categoryDetails,
+        IReadOnlyList<ContentGroupImportRecord>? contentGroups,
+        IReadOnlyList<SegmentMatchImportRecord>? segmentMatches,
+        IReadOnlyList<SocialPlatformRecord>? socialPlatforms)
     {
         var result = new BackupApplyResult();
         using var conn = Open();

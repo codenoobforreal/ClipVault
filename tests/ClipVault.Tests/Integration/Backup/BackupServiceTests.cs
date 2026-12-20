@@ -38,6 +38,15 @@ public sealed class BackupServiceTests
     }
 
     [TestMethod]
+    public void ApplyImportOldSignatureRemainsCallable()
+    {
+        var store = TestPaths.NewStore("backup-compat");
+        var apply = store.ApplyImport([], replace: false);
+        Assert.AreEqual(0, apply.Created);
+        Assert.AreEqual(0, apply.Merged);
+    }
+
+    [TestMethod]
     public void ReadArchiveRejectsMalformedPackages()
     {
         const string validManifest = """{"format":"ClipVault.mblib","schemaVersion":1,"appVersion":"0.1.0","exportedAt":"2026-01-01T00:00:00Z","entryCount":0,"peopleCount":0,"categoryCount":0}""";
