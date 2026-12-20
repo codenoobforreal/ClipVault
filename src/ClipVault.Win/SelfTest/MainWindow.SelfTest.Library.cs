@@ -130,6 +130,55 @@ public sealed partial class MainWindow
             report.AddCheck("界面重新探测原片并回填技术参数", reprobeOk,
                 $"成功={reprobed}，{afterReprobe.Width}×{afterReprobe.Height}，{afterReprobe.VideoCodec}，状态栏={reprobeStatusText}");
 
+            // ---------- 7b. 字段跳转范围页、面包屑与整页分页 ----------
+            await LibraryView.Navigator.BrowseAsync();
+            long catId = afterReprobe.CategoryIds[0];
+            string catName = afterReprobe.Categories[0];
+            await LibraryView.Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Category(catId, catName)));
+            var scopedSnapshot = LibraryView.Navigator.Snapshot;
+            int scopedCount = vm.Entries.Count;
+            string scopedTitle = scopedSnapshot.Title;
+            string scopedLabel = scopedSnapshot.Scope.Label;
+            int crumbCount = scopedSnapshot.Breadcrumbs.Count;
+            string lastCrumb = scopedSnapshot.Breadcrumbs[^1].Label;
+            bool scopeOk = scopedSnapshot.Page == LibraryPage.Browse && scopedSnapshot.Scope.Kind == BrowseScopeKind.Category
+                && scopedSnapshot.Scope.Id == catId && scopedCount == 1 && scopedTitle == scopedLabel
+                && crumbCount == 3 && lastCrumb == scopedLabel && vm.Entries[0].Id == ingest.EntryId;
+            report.AddCheck("字段跳转：类别链接进入该类别分页结果页与面包屑", scopeOk,
+                $"页面={scopedSnapshot.Page}，范围={scopedLabel}，标题={scopedTitle}，条目数={scopedCount}，面包屑={crumbCount}（末级={lastCrumb}）");
+
+            var crumbBack = scopedSnapshot.Breadcrumbs[1].Target;
+            if (crumbBack is not null)
+                await LibraryView.Navigator.GoToBreadcrumbAsync(crumbBack);
+            var crumbSnapshot = LibraryView.Navigator.Snapshot;
+            int afterCrumbCount = vm.Entries.Count;
+            int afterCrumbCrumbs = crumbSnapshot.Breadcrumbs.Count;
+            bool crumbOk = crumbBack != null && crumbSnapshot.Page == LibraryPage.Browse && crumbSnapshot.Scope.IsAll
+                && crumbSnapshot.Title == "全部条目" && afterCrumbCount == 2 && afterCrumbCrumbs == 2;
+            report.AddCheck("面包屑：回到上级全部条目并截断历史", crumbOk,
+                $"页面={crumbSnapshot.Page}，标题={crumbSnapshot.Title}，范围全部={crumbSnapshot.Scope.IsAll}，条目数={afterCrumbCount}，面包屑={afterCrumbCrumbs}");
+
+            LibraryView.Workspace.PageSize = 1;
+            await LibraryView.Workspace.ReloadAsync();
+            string page1Text = vm.PageInfoText;
+            int page1Count = vm.Entries.Count;
+            bool page1HasMore = vm.HasMore;
+            long page1FirstId = page1Count > 0 ? vm.Entries[0].Id : 0;
+            await LibraryView.Workspace.GoToPageAsync(1);
+            string page2Text = vm.PageInfoText;
+            int page2Count = vm.Entries.Count;
+            bool page2HasPrev = vm.HasPrev;
+            bool page2HasMore = vm.HasMore;
+            long page2FirstId = page2Count > 0 ? vm.Entries[0].Id : 0;
+            bool pagerOk = page1Count == 1 && page1HasMore && page1Text.StartsWith("第 1 / 2 页", StringComparison.Ordinal)
+                && page2Count == 1 && page2HasPrev && !page2HasMore && page2Text.StartsWith("第 2 / 2 页", StringComparison.Ordinal)
+                && page2FirstId != page1FirstId;
+            report.AddCheck("整页分页：上一页/下一页与分页信息", pagerOk,
+                $"第1页 {page1Count} 条（{page1Text}，HasMore={page1HasMore}）；第2页 {page2Count} 条（{page2Text}，HasPrev={page2HasPrev}，HasMore={page2HasMore}）；不同条目={page2FirstId != page1FirstId}");
+            LibraryView.Workspace.PageSize = LibraryWorkspace.DefaultPageSize;
+            await LibraryView.Navigator.BrowseAsync();
+            await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
+
             // ---------- 8a. 真实外部播放器进程启动（系统默认播放器） ----------
             await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
             LastSystemPlayerProcess = null;
@@ -290,10 +339,10 @@ public sealed partial class MainWindow
                            + Scalar(reopened.DbPath, "SELECT COUNT(*) FROM entry_categories");
             long ftsLeft = Scalar(reopened.DbPath, "SELECT COUNT(*) FROM entries_fts");
             bool videoStillExists = File.Exists(videoPath);
-            bool deleteOk = deletedUi && confirmMessage.Contains("界面保存的新标题") && entriesLeft == 1 && peopleLeft == 0 && catsLeft == 0
+            bool deleteOk = deletedUi && confirmMessage.Contains("界面保存的新标题") && entriesLeft == 1 && peopleLeft == 0 && catsLeft == 2
                 && linksLeft == 0 && ftsLeft == 1 && videoStillExists;
             report.AddCheck("删除确认对话框：确认删除并级联清理（保留原片）", deleteOk,
-                $"对话框文案=「{confirmMessage}」，确认删除={deletedUi}；剩余条目={entriesLeft}，people={peopleLeft}，categories={catsLeft}，关联={linksLeft}，FTS行={ftsLeft}，原片仍在={videoStillExists}");
+                $"对话框文案=「{confirmMessage}」，确认删除={deletedUi}；剩余条目={entriesLeft}，people={peopleLeft}，categories={catsLeft}（类别目录保留），关联={linksLeft}，FTS行={ftsLeft}，原片仍在={videoStillExists}");
 
             reopened.Delete(smallIngest.EntryId);
             bool allGone = reopened.CountEntries() == 0

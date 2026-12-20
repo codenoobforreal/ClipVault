@@ -60,6 +60,16 @@ public sealed class LibraryEntry
     public string Notes { get; set; } = "";
     /// <summary>视频内容描述；与备注分开保存和检索。</summary>
     public string Content { get; set; } = "";
+    /// <summary>上次观看位置（秒，0 表示无记录）；仅当原片播放暂停/切回媒体库/关闭时回写。</summary>
+    public double WatchProgressSeconds { get; set; }
+    /// <summary>最近一次从本条目导出剪辑结果的时间（UTC ISO）。</summary>
+    public string LastEditedAt { get; set; } = "";
+    /// <summary>原片音轨语言（FFprobe tags.language，如 ja / zh / en）。</summary>
+    public string AudioLanguage { get; set; } = "";
+    /// <summary>原片字幕语言（内封字幕流语言，逗号分隔；如 zh,en）。</summary>
+    public string SubtitleLanguages { get; set; } = "";
+    /// <summary>除当前路径外的历史文件位置（最近优先）；由重定位/重新关联保留。</summary>
+    public List<string> PathHistory { get; set; } = new();
     /// <summary>所属同内容组；无组时为 null。</summary>
     public long? ContentGroupId { get; set; }
     /// <summary>同内容组中除本条目外的成员编号。</summary>
@@ -97,6 +107,64 @@ public sealed class LibraryEntry
         Watched ? "已看" : "",
         SubtitleDisplay,
     }.Where(x => x.Length > 0));
+
+    /// <summary>列表行预览文本：只保留译名与内容描述，其余字段由可点击链接展示。</summary>
+    public string ListPreviewText => JoinParts(" · ",
+        string.IsNullOrWhiteSpace(TitleZh) ? "" : TitleZh,
+        string.IsNullOrWhiteSpace(Content) ? "" : Content);
+
+    public string WatchProgressDisplay
+    {
+        get
+        {
+            if (WatchProgressSeconds <= 0) return "未记录观看进度";
+            string elapsed = FormatSeconds(WatchProgressSeconds);
+            if (DurationSeconds <= 0) return $"观看进度 {elapsed}";
+            double pct = Math.Clamp(WatchProgressSeconds / DurationSeconds * 100, 0, 100);
+            return $"观看进度 {elapsed} / {FormatSeconds(DurationSeconds)}（{pct:0}%）";
+        }
+    }
+
+    public string LanguageDisplay
+        => $"语言：{(AudioLanguage.Length > 0 ? AudioLanguage : "未探测")} · 字幕语言：{(SubtitleLanguages.Length > 0 ? SubtitleLanguages : "未探测")}";
+
+    public string LastEditedDisplay
+        => LastEditedAt.Length > 0 ? "最近剪辑：" + ActivityItem.FormatLocal(LastEditedAt) : "最近剪辑：尚未剪辑";
+
+    /// <summary>列表行可点击字段（评分/已看/收藏/字幕/演员/导演/类别/系列/出版商）。</summary>
+    public List<EntryLink> QuickLinks
+    {
+        get
+        {
+            var links = new List<EntryLink>();
+            if (Rating is int rating) links.Add(new EntryLink($"评分 {rating}/10", BrowseScope.Rating(rating)));
+            if (Watched) links.Add(new EntryLink("已看", BrowseScope.Watched()));
+            if (Favorite) links.Add(new EntryLink("收藏", BrowseScope.Favorite()));
+            links.Add(new EntryLink(HasSubtitles ? "有字幕" : "无字幕", BrowseScope.Subtitle(HasSubtitles)));
+            for (int i = 0; i < Actors.Count && i < ActorIds.Count; i++)
+                links.Add(new EntryLink("演员：" + Actors[i], BrowseScope.Person(ActorIds[i], Actors[i], LibraryStore.RoleActor)));
+            for (int i = 0; i < Directors.Count && i < DirectorIds.Count; i++)
+                links.Add(new EntryLink("导演：" + Directors[i], BrowseScope.Person(DirectorIds[i], Directors[i], LibraryStore.RoleDirector)));
+            for (int i = 0; i < Categories.Count && i < CategoryIds.Count; i++)
+                links.Add(new EntryLink("类别：" + Categories[i], BrowseScope.Category(CategoryIds[i], Categories[i])));
+            if (SeriesId is long sid && SeriesName.Length > 0)
+                links.Add(new EntryLink("系列：" + SeriesName, BrowseScope.Series(sid, SeriesName)));
+            if (PublisherId is long pid && PublisherName.Length > 0)
+                links.Add(new EntryLink("出版商：" + PublisherName, BrowseScope.Publisher(pid, PublisherName)));
+            return links;
+        }
+    }
+
+    public BrowseScope CodeScope => BrowseScope.Code(Code);
+    public BrowseScope StatusScope => BrowseScope.FileStatus(FileStatus);
+
+    private static string FormatSeconds(double seconds)
+    {
+        var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
+            : $"{ts.Minutes:00}:{ts.Seconds:00}";
+    }
     public string DurationText => DurationSeconds > 0 ? MainViewModelFormatTime(DurationSeconds) : "--:--";
     public string ResolutionText => Width > 0 && Height > 0 ? $"{Width}×{Height}" : "";
     public string FpsText => Fps > 0 ? $"{Fps:0.##} fps" : "";

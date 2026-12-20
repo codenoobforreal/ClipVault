@@ -145,6 +145,11 @@ public static class BackupService
                 Favorite = e.Favorite,
                 Notes = e.Notes,
                 Content = e.Content,
+                WatchProgressSeconds = e.WatchProgressSeconds,
+                LastEditedAt = e.LastEditedAt,
+                AudioLanguage = e.AudioLanguage,
+                SubtitleLanguages = e.SubtitleLanguages,
+                PathHistory = new List<string>(e.PathHistory),
                 EntryKey = keyById[e.Id],
                 ContentGroupKey = e.ContentGroupId is long && groupKeyById.TryGetValue(e.Id, out var gkey) ? gkey : "",
                 Images = images,
@@ -506,6 +511,11 @@ public static class BackupService
         Favorite = b.Favorite,
         Notes = b.Notes ?? "",
         Content = b.Content ?? "",
+        WatchProgressSeconds = b.WatchProgressSeconds,
+        LastEditedAt = b.LastEditedAt ?? "",
+        AudioLanguage = b.AudioLanguage ?? "",
+        SubtitleLanguages = b.SubtitleLanguages ?? "",
+        PathHistory = (b.PathHistory ?? new List<string>()).ToList(),
         ImportKey = string.IsNullOrWhiteSpace(b.EntryKey)
             ? (!string.IsNullOrWhiteSpace(b.Code) ? b.Code : b.Fingerprint ?? "")
             : b.EntryKey,

@@ -39,11 +39,13 @@ public sealed partial class LibraryView : UserControl
     private readonly ObservableCollection<LibraryEntry> _personActorEntries = new();
     private readonly ObservableCollection<LibraryEntry> _personDirectorEntries = new();
     private readonly ObservableCollection<LibraryEntry> _entityEntries = new();
+    private readonly ObservableCollection<LibraryBreadcrumb> _breadcrumbs = new();
 
     private bool _syncingVm;
     private bool _syncingList;
     private bool _syncingFilterCombos;
     private bool _syncingEditToggle;
+    private bool _syncingPageSize;
 
     public LibraryView()
     {
@@ -53,6 +55,8 @@ public sealed partial class LibraryView : UserControl
         InitializeComponent();
         InitEditFieldControls();
         InitFilterComboItems();
+        InitPageSizeOptions();
+        NavBreadcrumb.ItemsSource = _breadcrumbs;
         EntryList.ItemsSource = Vm.Entries;
         ActivityList.ItemsSource = _activities;
         RecentEntriesList.ItemsSource = _recentEntries;
@@ -79,7 +83,8 @@ public sealed partial class LibraryView : UserControl
 
     private void RenderNavigation(LibraryNavigationSnapshot snapshot)
     {
-        NavTitleTextBlock.Text = snapshot.Title;
+        SyncBreadcrumbs(snapshot.Breadcrumbs);
+        RenderScopeBar(snapshot);
         ShowPage(snapshot.Page);
         switch (snapshot.Page)
         {
@@ -97,6 +102,127 @@ public sealed partial class LibraryView : UserControl
                 break;
         }
         ApplyEditModeToCurrentPage();
+        UpdatePager();
+    }
+
+    private void SyncBreadcrumbs(IReadOnlyList<LibraryBreadcrumb> crumbs)
+    {
+        if (_breadcrumbs.Count == crumbs.Count)
+        {
+            bool same = true;
+            for (int i = 0; i < crumbs.Count; i++)
+            {
+                if (_breadcrumbs[i] != crumbs[i])
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+        _breadcrumbs.Clear();
+        foreach (var crumb in crumbs)
+            _breadcrumbs.Add(crumb);
+    }
+
+    private void RenderScopeBar(LibraryNavigationSnapshot snapshot)
+    {
+        bool scoped = snapshot.Page == LibraryPage.Browse && !snapshot.Scope.IsAll;
+        ScopeBar.Visibility = Vis(scoped);
+        if (!scoped) return;
+        ScopeLabelText.Text = snapshot.Scope.Label;
+        ScopeProfileButton.Visibility = Vis(snapshot.Scope.HasProfile);
+        ScopeProfileButton.Content = snapshot.Scope.Kind == BrowseScopeKind.Person ? "人员资料" : "资料页";
+    }
+
+    private void InitPageSizeOptions()
+    {
+        _syncingPageSize = true;
+        try
+        {
+            PageSizeBox.Items.Clear();
+            foreach (int size in LibraryWorkspace.PageSizeOptions)
+                PageSizeBox.Items.Add(new ComboBoxItem { Content = $"{size} 条", Tag = size });
+            SelectPageSizeCore(Workspace.PageSize);
+        }
+        finally
+        {
+            _syncingPageSize = false;
+        }
+    }
+
+    private void SelectPageSizeCore(int size)
+    {
+        for (int i = 0; i < PageSizeBox.Items.Count; i++)
+        {
+            if (PageSizeBox.Items[i] is ComboBoxItem { Tag: int value } && value == size)
+            {
+                if (PageSizeBox.SelectedIndex != i)
+                    PageSizeBox.SelectedIndex = i;
+                return;
+            }
+        }
+    }
+
+    private void UpdatePager()
+    {
+        if (PageInfoTextBlock == null) return;
+        PagerBar.Visibility = Vis(Navigator.CurrentPage == LibraryPage.Browse);
+        PageInfoTextBlock.Text = Vm.PageInfoText;
+        PrevPageButton.IsEnabled = Vm.HasPrev;
+        NextPageButton.IsEnabled = Vm.HasMore;
+        _syncingPageSize = true;
+        try
+        {
+            SelectPageSizeCore(Vm.PageSize);
+        }
+        finally
+        {
+            _syncingPageSize = false;
+        }
+    }
+
+    private async void OnBreadcrumbItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
+    {
+        if (args.Item is LibraryBreadcrumb { Target: { } target, IsCurrent: false })
+            await Navigator.GoToBreadcrumbAsync(target);
+    }
+
+    private async void OnScopeProfileClick(object sender, RoutedEventArgs e)
+    {
+        var scope = Navigator.Snapshot.Scope;
+        LibraryNavTarget? target = scope.Kind switch
+        {
+            BrowseScopeKind.Category => LibraryNavTarget.Entity(LibraryStore.EntityCategory, scope.Id),
+            BrowseScopeKind.Series => LibraryNavTarget.Entity(LibraryStore.EntitySeries, scope.Id),
+            BrowseScopeKind.Publisher => LibraryNavTarget.Entity(LibraryStore.EntityPublisher, scope.Id),
+            BrowseScopeKind.Person => LibraryNavTarget.Person(scope.Id),
+            _ => null,
+        };
+        if (target != null)
+            await Navigator.GoAsync(target);
+    }
+
+    private async void OnScopeClearClick(object sender, RoutedEventArgs e) =>
+        await Navigator.GoAsync(LibraryNavTarget.Browse);
+
+    private async void OnEntryScopeLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: BrowseScope scope })
+            await Navigator.GoAsync(LibraryNavTarget.Scoped(scope));
+    }
+
+    private async void OnPrevPageClick(object sender, RoutedEventArgs e) =>
+        await Workspace.GoToPageAsync(Math.Max(0, Vm.PageIndex - 1));
+
+    private async void OnNextPageClick(object sender, RoutedEventArgs e) =>
+        await Workspace.GoToPageAsync(Vm.PageIndex + 1);
+
+    private async void OnPageSizeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingPageSize) return;
+        if (PageSizeBox.SelectedItem is ComboBoxItem { Tag: int size })
+            await Workspace.SetPageSizeAsync(size);
     }
 
     private void ShowPage(LibraryPage page)
@@ -134,6 +260,27 @@ public sealed partial class LibraryView : UserControl
         _recentEntries.Clear();
         foreach (var entry in summary.RecentEntries)
             _recentEntries.Add(entry);
+        BuildHomeQuickLinks(summary);
+    }
+
+    private void BuildHomeQuickLinks(HomeSummary summary)
+    {
+        HomeQuickLinksPanel.Children.Clear();
+        AddHomeScopeLink($"全部 {summary.TotalEntries}", BrowseScope.All);
+        AddHomeScopeLink($"在线 {summary.OnlineCount}", BrowseScope.FileStatus(LibraryStore.StatusOnline));
+        AddHomeScopeLink($"丢失 {summary.MissingCount}", BrowseScope.FileStatus(LibraryStore.StatusMissing));
+        AddHomeScopeLink($"待关联 {summary.PendingCount}", BrowseScope.FileStatus(LibraryStore.StatusPending));
+        AddHomeScopeLink($"已看 {summary.WatchedCount}", BrowseScope.Watched());
+        AddHomeScopeLink($"收藏 {summary.FavoriteCount}", BrowseScope.Favorite());
+        AddHomeScopeLink($"已评分 {summary.RatedCount}", BrowseScope.Rated());
+    }
+
+    private void AddHomeScopeLink(string label, BrowseScope scope)
+    {
+        var link = new HyperlinkButton { Content = label, Tag = scope, Padding = new Thickness(2, 0, 8, 0) };
+        AutomationProperties.SetAutomationId(link, "HomeScopeLink");
+        link.Click += OnEntryScopeLinkClick;
+        HomeQuickLinksPanel.Children.Add(link);
     }
 
     private static string FormatTotalDuration(double seconds)
@@ -287,45 +434,37 @@ public sealed partial class LibraryView : UserControl
         EntryViewTitleZh.Text = string.IsNullOrWhiteSpace(e.TitleZh) ? "" : e.TitleZh;
         EntryViewMetaLine.Text = string.Join(" · ", new[]
         {
-            "编号 " + e.CodeDisplay,
-            "评分 " + e.RatingDisplay,
-            e.WatchedDisplay,
-            e.FavoriteDisplay,
-            e.SubtitleDisplay,
             string.IsNullOrWhiteSpace(e.ReleaseDate) ? "" : "发行 " + e.ReleaseDate,
             e.WatchCount > 0 ? $"观看 {e.WatchCount} 次" : "",
+            string.IsNullOrWhiteSpace(e.LastWatchedAt) ? "" : "上次观看 " + ActivityItem.FormatLocal(e.LastWatchedAt),
         }.Where(s => s.Length > 0));
+        BuildEntryMetaLinks(e);
         EntrySeriesLink.Content = string.IsNullOrWhiteSpace(e.SeriesName) ? "" : "系列：" + e.SeriesName;
         EntrySeriesLink.Visibility = Vis(e.SeriesId is long && !string.IsNullOrWhiteSpace(e.SeriesName));
         EntryPublisherLink.Content = string.IsNullOrWhiteSpace(e.PublisherName) ? "" : "出版商：" + e.PublisherName;
         EntryPublisherLink.Visibility = Vis(e.PublisherId is long && !string.IsNullOrWhiteSpace(e.PublisherName));
         EntryViewMagnet.Text = string.IsNullOrWhiteSpace(e.Magnet) ? "磁力链接：（无）" : "磁力链接：\n" + e.Magnet;
+        EntryWatchProgressText.Text = e.WatchProgressDisplay;
+        EntryLanguageText.Text = e.LanguageDisplay;
+        EntryEditedText.Text = e.LastEditedDisplay;
         EntryNotesText.Text = string.IsNullOrWhiteSpace(e.Notes) ? "（无）" : e.Notes;
         EntryContentText.Text = string.IsNullOrWhiteSpace(e.Content) ? "（无）" : e.Content;
-        var relationLines = new List<string>();
-        if (e.ContentGroupCodes.Count > 0)
-            relationLines.Add("同内容组：" + string.Join("、", e.ContentGroupCodes));
-        foreach (var m in e.SegmentMatches)
-        {
-            string kind = m.MatchKind switch
-            {
-                LibraryStore.MatchKindContains => "包含",
-                LibraryStore.MatchKindContainedBy => "被包含于",
-                _ => "片段交叠",
-            };
-            relationLines.Add($"{kind} {m.RelatedCode} {TimeText(m.FromStart, m.FromEnd)} ↔ {TimeText(m.ToStart, m.ToEnd)}{m.Note}");
-        }
-        EntryRelationsText.Text = relationLines.Count == 0 ? "（无）" : string.Join("\n", relationLines);
+        BuildEntryRelations(e);
         EntryViewSourceText.Text = e.SourceEntryId is long sid ? $"来源：由来源条目 #{sid} 的合并导出自动入库" : "";
         EntryViewSourceText.Visibility = Vis(e.SourceEntryId is long);
-        FillEntryLinks(EntryActorsPanel, e.Actors, e.ActorIds, id => _ = Navigator.GoAsync(LibraryNavTarget.Person(id)));
-        FillEntryLinks(EntryDirectorsPanel, e.Directors, e.DirectorIds, id => _ = Navigator.GoAsync(LibraryNavTarget.Person(id)));
+        FillEntryLinks(EntryActorsPanel, e.Actors, e.ActorIds,
+            (id, name) => _ = Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Person(id, name, LibraryStore.RoleActor))));
+        FillEntryLinks(EntryDirectorsPanel, e.Directors, e.DirectorIds,
+            (id, name) => _ = Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Person(id, name, LibraryStore.RoleDirector))));
         FillEntryLinks(EntryCategoriesPanel, e.Categories, e.CategoryIds,
-            id => _ = Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntityCategory, id)));
+            (id, name) => _ = Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Category(id, name))));
         SetImageSource(EntryCoverImage, EntryCoverPlaceholder, e.Images.FirstOrDefault());
         DetailStatusText.Text = Vm.StatusTextDetail;
         TechnicalSummaryText.Text = Vm.TechnicalSummary;
+        BuildEntryTechLinks(e);
         FilePathBox.Text = Vm.FilePath;
+        EntryPathHistoryText.Visibility = Vis(e.PathHistory.Count > 0);
+        EntryPathHistoryText.Text = e.PathHistory.Count == 0 ? "" : "历史位置：\n" + string.Join("\n", e.PathHistory);
         OriginalFileNameBox.Text = Vm.OriginalFileName;
         FingerprintBox.Text = Vm.Fingerprint;
         CreatedAtTextBlock.Text = Vm.CreatedAtText;
@@ -338,7 +477,115 @@ public sealed partial class LibraryView : UserControl
         ApplyEditModeToCurrentPage();
     }
 
-    private static void FillEntryLinks(StackPanel panel, List<string> names, List<long> ids, Action<long> navigate)
+    private void BuildEntryMetaLinks(LibraryEntry e)
+    {
+        EntryMetaLinksPanel.Children.Clear();
+        if (!string.IsNullOrWhiteSpace(e.Code))
+            AddScopeLink(EntryMetaLinksPanel, "编号 " + e.Code, BrowseScope.Code(e.Code));
+        else
+            AddPlainText(EntryMetaLinksPanel, e.CodeDisplay);
+        if (e.Rating is int rating)
+            AddScopeLink(EntryMetaLinksPanel, $"评分 {rating}/10", BrowseScope.Rating(rating));
+        else
+            AddPlainText(EntryMetaLinksPanel, "未评分");
+        if (e.Watched)
+            AddScopeLink(EntryMetaLinksPanel, "已看", BrowseScope.Watched());
+        else
+            AddPlainText(EntryMetaLinksPanel, "未看");
+        if (e.Favorite)
+            AddScopeLink(EntryMetaLinksPanel, "收藏", BrowseScope.Favorite());
+        AddScopeLink(EntryMetaLinksPanel, e.SubtitleDisplay, BrowseScope.Subtitle(e.HasSubtitles));
+        AddScopeLink(EntryMetaLinksPanel, "状态：" + e.StatusText, BrowseScope.FileStatus(e.FileStatus));
+    }
+
+    private void BuildEntryRelations(LibraryEntry e)
+    {
+        EntryRelationsPanel.Children.Clear();
+        if (e.ContentGroupCodes.Count == 0 && e.SegmentMatches.Count == 0)
+        {
+            AddPlainText(EntryRelationsPanel, "（无）");
+            return;
+        }
+        if (e.ContentGroupCodes.Count > 0)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            AddPlainText(row, "同内容组：");
+            foreach (string code in e.ContentGroupCodes)
+                AddScopeLink(row, code, BrowseScope.Code(code));
+            EntryRelationsPanel.Children.Add(row);
+        }
+        foreach (var m in e.SegmentMatches)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            string kind = m.MatchKind switch
+            {
+                LibraryStore.MatchKindContains => "包含",
+                LibraryStore.MatchKindContainedBy => "被包含于",
+                _ => "片段交叠",
+            };
+            AddPlainText(row, kind);
+            long relatedId = m.RelatedEntryId;
+            var link = new HyperlinkButton { Content = m.RelatedCode, Padding = new Thickness(0, 0, 4, 0) };
+            AutomationProperties.SetAutomationId(link, "EntryRelationLinkButton");
+            link.Click += async (_, _) => await Navigator.GoAsync(LibraryNavTarget.Entry(relatedId));
+            row.Children.Add(link);
+            AddPlainText(row, $"{TimeText(m.FromStart, m.FromEnd)} ↔ {TimeText(m.ToStart, m.ToEnd)}{m.Note}");
+            EntryRelationsPanel.Children.Add(row);
+        }
+    }
+
+    private void BuildEntryTechLinks(LibraryEntry e)
+    {
+        EntryTechLinksPanel.Children.Clear();
+        if (e.Width > 0 && e.Height > 0)
+        {
+            string key = ResolutionKey(e);
+            if (key.Length > 0)
+                AddScopeLink(EntryTechLinksPanel, e.ResolutionText, BrowseScope.Resolution(key, ResolutionLabel(key)));
+        }
+        if (e.VideoCodec.Length > 0)
+            AddScopeLink(EntryTechLinksPanel, e.VideoCodecDisplay, BrowseScope.VideoCodec(e.VideoCodec.ToLowerInvariant(), e.VideoCodecDisplay));
+        if (e.AudioCodec.Length > 0)
+        {
+            string codec = e.AudioCodec.ToLowerInvariant();
+            AddScopeLink(EntryTechLinksPanel, codec.ToUpperInvariant(), BrowseScope.AudioCodec(codec, codec.ToUpperInvariant()));
+        }
+        else
+        {
+            AddScopeLink(EntryTechLinksPanel, "无音频", BrowseScope.AudioCodec("none", "无音频"));
+        }
+    }
+
+    private static string ResolutionKey(LibraryEntry e)
+    {
+        if (e.Width >= 3840 && e.Height >= 2160) return "4k";
+        if (e.Width >= 1920 && e.Height >= 1080) return "1080p";
+        if (e.Width >= 1280 && e.Height >= 720) return "720p";
+        if (e.Height > 0 && e.Height < 720) return "sd";
+        return "";
+    }
+
+    private static string ResolutionLabel(string key) => key switch
+    {
+        "4k" => "4K",
+        "1080p" => "1080p",
+        "720p" => "720p",
+        "sd" => "SD",
+        _ => key,
+    };
+
+    private void AddScopeLink(Panel panel, string label, BrowseScope scope)
+    {
+        var link = new HyperlinkButton { Content = label, Tag = scope, Padding = new Thickness(0, 0, 6, 0) };
+        AutomationProperties.SetAutomationId(link, "EntryScopeLinkButton");
+        link.Click += OnEntryScopeLinkClick;
+        panel.Children.Add(link);
+    }
+
+    private static void AddPlainText(Panel panel, string text) =>
+        panel.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), Opacity = 0.8 });
+
+    private static void FillEntryLinks(StackPanel panel, List<string> names, List<long> ids, Action<long, string> navigate)
     {
         panel.Children.Clear();
         if (names.Count == 0)
@@ -354,10 +601,11 @@ public sealed partial class LibraryView : UserControl
                 panel.Children.Add(new TextBlock { Text = names[i], VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
                 continue;
             }
-            long captured = id;
-            var link = new HyperlinkButton { Content = names[i], Padding = new Thickness(0, 0, 4, 0), Tag = captured };
+            long capturedId = id;
+            string capturedName = names[i];
+            var link = new HyperlinkButton { Content = capturedName, Padding = new Thickness(0, 0, 4, 0), Tag = capturedId };
             AutomationProperties.SetAutomationId(link, "EntryEntityLinkButton");
-            link.Click += (_, _) => navigate(captured);
+            link.Click += (_, _) => navigate(capturedId, capturedName);
             panel.Children.Add(link);
         }
     }
@@ -435,14 +683,14 @@ public sealed partial class LibraryView : UserControl
 
     private async void OnEntrySeriesClick(object sender, RoutedEventArgs e)
     {
-        if (Vm.SelectedEntry?.SeriesId is long id)
-            await Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntitySeries, id));
+        if (Vm.SelectedEntry is { SeriesId: long id, SeriesName.Length: > 0 } entry)
+            await Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Series(id, entry.SeriesName)));
     }
 
     private async void OnEntryPublisherClick(object sender, RoutedEventArgs e)
     {
-        if (Vm.SelectedEntry?.PublisherId is long id)
-            await Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntityPublisher, id));
+        if (Vm.SelectedEntry is { PublisherId: long id, PublisherName.Length: > 0 } entry)
+            await Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Publisher(id, entry.PublisherName)));
     }
 
     private void OnEntryEditClick(object sender, RoutedEventArgs e) => EditModeToggle.IsChecked = true;
@@ -491,6 +739,10 @@ public sealed partial class LibraryView : UserControl
         PersonActorList.Visibility = Vis(detail.ActorEntries.Count > 0);
         PersonNoDirectorText.Visibility = Vis(detail.DirectorEntries.Count == 0);
         PersonDirectorList.Visibility = Vis(detail.DirectorEntries.Count > 0);
+        PersonBrowseActorButton.Content = $"查看全部参演作品（{detail.ActorCount}）";
+        PersonBrowseActorButton.Visibility = Vis(detail.ActorCount > 0);
+        PersonBrowseDirectorButton.Content = $"查看全部执导作品（{detail.DirectorCount}）";
+        PersonBrowseDirectorButton.Visibility = Vis(detail.DirectorCount > 0);
         PersonNameBox.Text = p.Name;
         RealNameBox.Text = p.RealName;
         FormerNamesBox.Text = string.Join("\n", p.FormerNames);
@@ -591,6 +843,18 @@ public sealed partial class LibraryView : UserControl
         if (any) await Navigator.RefreshCurrentAsync();
     }
 
+    private async void OnPersonBrowseActorClick(object sender, RoutedEventArgs e)
+    {
+        if (Navigator.Snapshot.Person is { } detail)
+            await Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Person(detail.Person.Id, detail.Person.Name, LibraryStore.RoleActor)));
+    }
+
+    private async void OnPersonBrowseDirectorClick(object sender, RoutedEventArgs e)
+    {
+        if (Navigator.Snapshot.Person is { } detail)
+            await Navigator.GoAsync(LibraryNavTarget.Scoped(BrowseScope.Person(detail.Person.Id, detail.Person.Name, LibraryStore.RoleDirector)));
+    }
+
     private async void OnWorkItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is LibraryEntry entry)
@@ -621,6 +885,8 @@ public sealed partial class LibraryView : UserControl
             _entityEntries.Add(e);
         EntityNoWorksText.Visibility = Vis(detail.Entries.Count == 0);
         EntityWorksList.Visibility = Vis(detail.Entries.Count > 0);
+        EntityBrowseAllButton.Content = $"查看全部作品（{detail.EntryCount}）";
+        EntityBrowseAllButton.Visibility = Vis(detail.EntryCount > 0);
         EntityNameBox.Text = detail.Name;
         EntityDescriptionBox.Text = detail.Description;
         EntityAliasesBox.Text = string.Join("\n", detail.Aliases);
@@ -628,6 +894,18 @@ public sealed partial class LibraryView : UserControl
     }
 
     private async void OnEntityEditClick(object sender, RoutedEventArgs e) => EditModeToggle.IsChecked = true;
+
+    private async void OnEntityBrowseAllClick(object sender, RoutedEventArgs e)
+    {
+        if (Navigator.Snapshot.Entity is not { } detail) return;
+        BrowseScope scope = detail.Kind switch
+        {
+            LibraryStore.EntitySeries => BrowseScope.Series(detail.Id, detail.Name),
+            LibraryStore.EntityPublisher => BrowseScope.Publisher(detail.Id, detail.Name),
+            _ => BrowseScope.Category(detail.Id, detail.Name),
+        };
+        await Navigator.GoAsync(LibraryNavTarget.Scoped(scope));
+    }
 
     private async void OnSaveEntityClick(object sender, RoutedEventArgs e)
     {
@@ -702,8 +980,8 @@ public sealed partial class LibraryView : UserControl
             case nameof(Vm.EmptyHintText):
                 EmptyHintTextBlock.Text = Vm.EmptyHintText;
                 break;
-            case nameof(Vm.HasMore):
-                LoadMoreButton.Visibility = Vis(Vm.HasMore);
+            case nameof(Vm.HasMore) or nameof(Vm.HasPrev) or nameof(Vm.PageInfoText) or nameof(Vm.PageIndex) or nameof(Vm.PageSize):
+                UpdatePager();
                 break;
             case nameof(Vm.HasActivity):
                 ActivityPanel.Visibility = Vis(Vm.HasActivity);
@@ -738,13 +1016,14 @@ public sealed partial class LibraryView : UserControl
     {
         (LibraryStatusText.Text, CountTextBlock.Text, EmptyHintTextBlock.Text, ActivityTextBlock.Text) =
             (Vm.StatusText, Vm.CountText, Vm.EmptyHintText, Vm.ActivityText);
-        (LoadMoreButton.Visibility, ActivityPanel.Visibility) = (Vis(Vm.HasMore), Vis(Vm.HasActivity));
+        ActivityPanel.Visibility = Vis(Vm.HasActivity);
         (LibraryMessageText.Text, LibraryMessageText.Visibility) = (Vm.DetailMessage, Vis(Vm.HasDetailMessage));
         ActivityProgressBar.Value = Vm.ActivityProgress;
         PushInputs();
         SyncFilterComboSelection();
         SyncListSelection();
         UpdateBrowseEmptyHint();
+        UpdatePager();
     }
 
     private void PushInputs()
@@ -1006,8 +1285,6 @@ public sealed partial class LibraryView : UserControl
         await Workspace.ResetFilterAsync();
         UpdateBrowseEmptyHint();
     }
-    private async void OnLoadMoreClick(object sender, RoutedEventArgs e) => await Workspace.LoadMoreAsync();
-
     private async void OnSaveClick(object sender, RoutedEventArgs e) => await Navigator.SaveEntryMetadataAsync();
 
     private void ShowUnlinkedHint() => Workspace.SetDetailMessage(UnlinkedHint);

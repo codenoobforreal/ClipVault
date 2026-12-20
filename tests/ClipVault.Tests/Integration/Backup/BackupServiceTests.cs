@@ -57,7 +57,7 @@ public sealed class BackupServiceTests
         string higherSchema = ArchivePath("higher-schema.mblib");
         WriteZip(
             higherSchema,
-            validManifest.Replace("\"schemaVersion\":1", "\"schemaVersion\":4", StringComparison.Ordinal),
+            validManifest.Replace("\"schemaVersion\":1", "\"schemaVersion\":5", StringComparison.Ordinal),
             validLibrary);
         AssertReadError(higherSchema, "高于当前支持版本");
         string countMismatch = ArchivePath("count-mismatch.mblib");
@@ -111,6 +111,12 @@ public sealed class BackupServiceTests
             LibraryStore.ParseNameList("演员甲、演员乙"),
             LibraryStore.ParseNameList("导演甲"),
             LibraryStore.ParseNameList("测试、备份"));
+        var srcMeta = EntryMetadata.FromEntry(source.GetById(aId)!);
+        srcMeta.AudioLanguage = "ja";
+        srcMeta.SubtitleLanguages = "zh,en";
+        source.UpdateMetadata(aId, srcMeta);
+        source.RecordWatchProgress(aId, 33.5);
+        source.TouchLastEdited(aId);
         var (bId, bPath) = IngestSynthetic(source, Path.Combine(sourceDir, "source-b.mp4"), 24000, 22, 240, 1920, 1080);
         source.UpdateMetadata(
             bId,
@@ -158,6 +164,11 @@ public sealed class BackupServiceTests
         Assert.AreEqual(2, local.CountEntries());
         Assert.AreEqual(0, local.Search(new EntryQuery { Keyword = "保留条目" }).TotalCount);
         Assert.AreEqual(0, SelfTestSupport.Scalar(local.DbPath, "SELECT COUNT(*) FROM people WHERE name LIKE '本地%'"));
+        var restoredA = local.GetAll().Single(e => e.Code == "SRC-A");
+        Assert.AreEqual("ja", restoredA.AudioLanguage);
+        Assert.AreEqual("zh,en", restoredA.SubtitleLanguages);
+        Assert.AreEqual(33.5, restoredA.WatchProgressSeconds);
+        Assert.IsFalse(string.IsNullOrEmpty(restoredA.LastEditedAt));
     });
 
     private static (long EntryId, string Path) IngestSynthetic(

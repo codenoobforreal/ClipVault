@@ -12,18 +12,25 @@ public enum LibraryPage
     NamedEntity,
 }
 
-/// <summary>导航目标：页面 + 目标 id + 实体种类（类别/系列/出版商）。</summary>
-public sealed record LibraryNavTarget(LibraryPage Page, long Id = 0, string EntityKind = "")
+/// <summary>导航目标：页面 + 目标 id + 实体种类（类别/系列/出版商）+ 可选的字段范围（仅 Browse 页）。</summary>
+public sealed record LibraryNavTarget(LibraryPage Page, long Id = 0, string EntityKind = "", BrowseScope? Scope = null)
 {
     public static readonly LibraryNavTarget Home = new(LibraryPage.Home);
     public static readonly LibraryNavTarget Browse = new(LibraryPage.Browse);
     public static LibraryNavTarget Entry(long id) => new(LibraryPage.EntryDetail, id);
     public static LibraryNavTarget Person(long id) => new(LibraryPage.Person, id);
     public static LibraryNavTarget Entity(string kind, long id) => new(LibraryPage.NamedEntity, id, kind);
+    public static LibraryNavTarget Scoped(BrowseScope scope) => new(LibraryPage.Browse, Scope: scope);
+}
+
+/// <summary>面包屑项：Label 为显示文案，Target 为可跳转目标（省略项为 null），IsCurrent 为当前页。</summary>
+public sealed record LibraryBreadcrumb(string Label, LibraryNavTarget? Target, bool IsCurrent)
+{
+    public override string ToString() => Label;
 }
 
 /// <summary>
-/// 导航快照：视图按它渲染页面可见性、标题、编辑态与各页内容。
+/// 导航快照：视图按它渲染页面可见性、标题、面包屑、编辑态与各页内容。
 /// module 只负责状态与数据，视图负责控件渲染。
 /// </summary>
 public sealed class LibraryNavigationSnapshot
@@ -36,6 +43,8 @@ public sealed class LibraryNavigationSnapshot
     public long CurrentPersonId { get; init; }
     public long CurrentEntityId { get; init; }
     public string CurrentEntityKind { get; init; } = "";
+    public BrowseScope Scope { get; init; } = BrowseScope.All;
+    public IReadOnlyList<LibraryBreadcrumb> Breadcrumbs { get; init; } = [];
     public LibraryEntry? Entry { get; init; }
     public HomeSummary? Home { get; init; }
     public PersonDetail? Person { get; init; }
@@ -43,14 +52,23 @@ public sealed class LibraryNavigationSnapshot
 }
 
 /// <summary>
-/// 媒体库导航 module：拥有页面状态机、目标 id、历史栈、各页数据加载与编辑态转换。
+/// 媒体库导航 module：拥有页面状态机、目标 id、历史栈、面包屑、各页数据加载与编辑态转换。
 /// 视图通过 <see cref="Changed"/> 订阅快照渲染；确认类交互复用工作台的 UI 接缝。
 /// </summary>
 public sealed class LibraryNavigator
 {
+    /// <summary>历史栈上限：超出丢弃最旧记录。</summary>
+    public const int MaxHistory = 50;
+
+    /// <summary>面包屑最多显示级数：超出用省略项折叠中间层级。</summary>
+    public const int MaxBreadcrumbs = 8;
+
+    private sealed record HistoryEntry(LibraryNavTarget Target, string Label);
+
     private readonly LibraryWorkspace _workspace;
-    private readonly List<LibraryNavTarget> _history = new();
+    private readonly List<HistoryEntry> _history = new();
     private LibraryNavTarget _current = LibraryNavTarget.Home;
+    private string _currentLabel = "媒体库主页";
     private bool _editing;
     private HomeSummary? _home;
     private PersonDetail? _person;
@@ -85,7 +103,7 @@ public sealed class LibraryNavigator
     {
         if (!await _workspace.ConfirmDiscardDraftAsync()) return;
         if (record && _current.Page != LibraryPage.Home)
-            _history.Add(_current);
+            PushHistory(new HistoryEntry(_current, _currentLabel));
         await ShowAsync(target);
     }
 
@@ -97,14 +115,19 @@ public sealed class LibraryNavigator
             case LibraryPage.Home:
                 _current = LibraryNavTarget.Home;
                 _editing = false;
+                _currentLabel = "媒体库主页";
                 await LoadHomeAsync();
                 break;
             case LibraryPage.Browse:
-                _current = LibraryNavTarget.Browse;
-                _editing = false;
-                await _workspace.RefreshFromStoreAsync();
-                Publish();
-                break;
+                {
+                    _current = target;
+                    _editing = false;
+                    BrowseScope scope = target.Scope is { IsAll: false } s ? s : BrowseScope.All;
+                    _currentLabel = scope.Label;
+                    await _workspace.ApplyScopeAsync(scope);
+                    Publish();
+                    break;
+                }
             case LibraryPage.EntryDetail:
                 await LoadEntryAsync(target.Id);
                 break;
@@ -117,6 +140,13 @@ public sealed class LibraryNavigator
         }
     }
 
+    private void PushHistory(HistoryEntry entry)
+    {
+        _history.Add(entry);
+        if (_history.Count > MaxHistory)
+            _history.RemoveRange(0, _history.Count - MaxHistory);
+    }
+
     /// <summary>回到主页：清空历史栈。</summary>
     public async Task HomeAsync()
     {
@@ -125,14 +155,15 @@ public sealed class LibraryNavigator
         await ShowAsync(LibraryNavTarget.Home);
     }
 
-    /// <summary>进入全部条目页：清空历史栈并重置筛选。</summary>
+    /// <summary>进入全部条目页：清空历史栈并重置筛选与范围。</summary>
     public async Task BrowseAsync()
     {
         if (!await _workspace.ConfirmDiscardDraftAsync()) return;
         _history.Clear();
         _current = LibraryNavTarget.Browse;
         _editing = false;
-        await _workspace.ResetFilterAsync();
+        _currentLabel = "全部条目";
+        await _workspace.ApplyScopeAsync(BrowseScope.All);
         Publish();
     }
 
@@ -142,31 +173,48 @@ public sealed class LibraryNavigator
         if (!await _workspace.ConfirmDiscardDraftAsync()) return;
         if (_history.Count > 0)
         {
-            var target = _history[^1];
+            var entry = _history[^1];
             _history.RemoveAt(_history.Count - 1);
-            await ShowAsync(target);
+            await ShowAsync(entry.Target);
             return;
         }
         await ShowAsync(LibraryNavTarget.Home);
     }
 
-    /// <summary>主页搜索：跳到全部条目页并套用关键词。</summary>
+    /// <summary>面包屑跳转：截断到目标层级并显示该页；省略项（null 目标）忽略。</summary>
+    public async Task GoToBreadcrumbAsync(LibraryNavTarget target)
+    {
+        if (target == _current) return;
+        if (!await _workspace.ConfirmDiscardDraftAsync()) return;
+        if (target.Page == LibraryPage.Home)
+        {
+            _history.Clear();
+            await ShowAsync(LibraryNavTarget.Home);
+            return;
+        }
+        int index = -1;
+        for (int i = _history.Count - 1; i >= 0; i--)
+        {
+            if (_history[i].Target == target)
+            {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) return;
+        _history.RemoveRange(index, _history.Count - index);
+        await ShowAsync(target);
+    }
+
+    /// <summary>主页搜索：跳到全部条目页并套用关键词（清空范围与历史）。</summary>
     public async Task SearchAsync(string keyword)
     {
-        keyword = (keyword ?? "").Trim();
+        if (!await _workspace.ConfirmDiscardDraftAsync()) return;
         _history.Clear();
         _current = LibraryNavTarget.Browse;
         _editing = false;
-        if (keyword.Length == 0)
-        {
-            await _workspace.ResetFilterAsync();
-        }
-        else
-        {
-            _workspace.ViewModel.ResetFilters();
-            _workspace.ViewModel.FilterKeyword = keyword;
-            await _workspace.ApplyFilterAsync();
-        }
+        _currentLabel = "全部条目";
+        await _workspace.SearchAllAsync(keyword);
         Publish();
     }
 
@@ -208,6 +256,7 @@ public sealed class LibraryNavigator
         }
         _current = LibraryNavTarget.Entry(entry.Id);
         _editing = false;
+        _currentLabel = EntryCrumbLabel(entry);
         _workspace.ViewModel.SelectedEntry = entry;
         Publish();
     }
@@ -223,6 +272,7 @@ public sealed class LibraryNavigator
         _current = LibraryNavTarget.Person(id);
         _person = detail;
         _editing = false;
+        _currentLabel = "人员：" + detail.Person.Name;
         Publish();
     }
 
@@ -237,6 +287,7 @@ public sealed class LibraryNavigator
         _current = LibraryNavTarget.Entity(kind, id);
         _entity = detail;
         _editing = false;
+        _currentLabel = EntityCrumbLabel(kind, detail.Name);
         Publish();
     }
 
@@ -244,6 +295,7 @@ public sealed class LibraryNavigator
     {
         var entry = await _workspace.LoadEntryAsync(_current.Id);
         if (entry == null) return;
+        _currentLabel = EntryCrumbLabel(entry);
         _workspace.ViewModel.SelectedEntry = entry;
         Publish();
     }
@@ -253,6 +305,7 @@ public sealed class LibraryNavigator
         var detail = await _workspace.LoadPersonDetailAsync(_current.Id);
         if (detail == null) return;
         _person = detail;
+        _currentLabel = "人员：" + detail.Person.Name;
         Publish();
     }
 
@@ -261,7 +314,16 @@ public sealed class LibraryNavigator
         var detail = await _workspace.LoadNamedEntityDetailAsync(_current.EntityKind, _current.Id);
         if (detail == null) return;
         _entity = detail;
+        _currentLabel = EntityCrumbLabel(_current.EntityKind, detail.Name);
         Publish();
+    }
+
+    private static string EntityCrumbLabel(string kind, string name) => EntityLabel(kind) + "：" + name + "（资料）";
+
+    private static string EntryCrumbLabel(LibraryEntry entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.Code)) return entry.TitleDisplay;
+        return entry.Code + " · " + entry.TitleDisplay;
     }
 
     // ---------------------------------------------------------------- 编辑态
@@ -330,6 +392,8 @@ public sealed class LibraryNavigator
             CurrentPersonId = _current.Page == LibraryPage.Person ? _current.Id : 0,
             CurrentEntityId = _current.Page == LibraryPage.NamedEntity ? _current.Id : 0,
             CurrentEntityKind = _current.Page == LibraryPage.NamedEntity ? _current.EntityKind : "",
+            Scope = _current.Page == LibraryPage.Browse ? _current.Scope ?? BrowseScope.All : BrowseScope.All,
+            Breadcrumbs = BuildBreadcrumbs(),
             Entry = _current.Page == LibraryPage.EntryDetail ? _workspace.ViewModel.SelectedEntry : null,
             Home = _current.Page == LibraryPage.Home ? _home : null,
             Person = _current.Page == LibraryPage.Person ? _person : null,
@@ -338,10 +402,38 @@ public sealed class LibraryNavigator
         Changed?.Invoke(_snapshot);
     }
 
+    private List<LibraryBreadcrumb> BuildBreadcrumbs()
+    {
+        var trail = new List<(string Label, LibraryNavTarget Target)>
+        {
+            ("媒体库主页", LibraryNavTarget.Home),
+        };
+        foreach (var item in _history)
+            trail.Add((item.Label, item.Target));
+        if (_current.Page != LibraryPage.Home)
+            trail.Add((_currentLabel.Length > 0 ? _currentLabel : TitleOf(_current), _current));
+        if (trail.Count > MaxBreadcrumbs)
+        {
+            var collapsed = new List<LibraryBreadcrumb>
+            {
+                new(trail[0].Label, trail[0].Target, false),
+                new("…", null, false),
+            };
+            int tail = MaxBreadcrumbs - 2;
+            for (int i = trail.Count - tail; i < trail.Count; i++)
+                collapsed.Add(new LibraryBreadcrumb(trail[i].Label, trail[i].Target, i == trail.Count - 1));
+            return collapsed;
+        }
+        var crumbs = new List<LibraryBreadcrumb>(trail.Count);
+        for (int i = 0; i < trail.Count; i++)
+            crumbs.Add(new LibraryBreadcrumb(trail[i].Label, trail[i].Target, i == trail.Count - 1));
+        return crumbs;
+    }
+
     private static string TitleOf(LibraryNavTarget target) => target.Page switch
     {
         LibraryPage.Home => "媒体库主页",
-        LibraryPage.Browse => "全部条目",
+        LibraryPage.Browse => target.Scope is { IsAll: false } scope ? scope.Label : "全部条目",
         LibraryPage.EntryDetail => "条目详情",
         LibraryPage.Person => "人员详情",
         LibraryPage.NamedEntity => EntityLabel(target.EntityKind) + "详情",

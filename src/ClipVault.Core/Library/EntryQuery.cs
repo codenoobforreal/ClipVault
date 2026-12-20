@@ -17,6 +17,14 @@ public sealed class EntryQuery
     public long? PublisherId { get; set; }
     public bool? Watched { get; set; }
     public bool? Favorite { get; set; }
+    /// <summary>精确评分（0–10）。</summary>
+    public int? Rating { get; set; }
+    /// <summary>true 只看已评分条目。</summary>
+    public bool? HasRating { get; set; }
+    /// <summary>字幕策略解析后是否有字幕（含自动探测）。</summary>
+    public bool? HasSubtitles { get; set; }
+    public long? SourceEntryId { get; set; }
+    public long? ContentGroupId { get; set; }
     public double? MinDuration { get; set; }
     public double? MaxDuration { get; set; }
     public string Resolution { get; set; } = "";
@@ -32,6 +40,8 @@ public sealed class EntryQuery
         && string.IsNullOrWhiteSpace(Series) && string.IsNullOrWhiteSpace(Publisher)
         && PersonId == null && CategoryId == null && SeriesId == null && PublisherId == null
         && Watched == null && Favorite == null
+        && Rating == null && HasRating == null && HasSubtitles == null
+        && SourceEntryId == null && ContentGroupId == null
         && MinDuration == null && MaxDuration == null
         && string.IsNullOrWhiteSpace(Resolution) && string.IsNullOrWhiteSpace(VideoCodec) && string.IsNullOrWhiteSpace(AudioCodec)
         && string.IsNullOrWhiteSpace(FileStatus) && string.IsNullOrWhiteSpace(EntryFlag);

@@ -35,7 +35,7 @@ public sealed class EntryMetadataDraftTests
     [TestMethod]
     public void FieldTableKeysMatchEntryMetadataPropertiesAndControlNames()
     {
-        Assert.AreEqual(18, EntryMetadataDraft.Fields.Count);
+        Assert.AreEqual(20, EntryMetadataDraft.Fields.Count);
         var properties = typeof(EntryMetadata).GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var field in EntryMetadataDraft.Fields)
@@ -47,7 +47,7 @@ public sealed class EntryMetadataDraftTests
         Assert.AreEqual(MetadataFieldKind.Flag, EntryMetadataDraft.Fields.Single(f => f.Key == "Favorite").Kind);
         Assert.AreEqual(MetadataFieldKind.Choice, EntryMetadataDraft.Fields.Single(f => f.Key == "SubtitleMode").Kind);
         Assert.AreEqual(MetadataFieldKind.Number, EntryMetadataDraft.Fields.Single(f => f.Key == "Rating").Kind);
-        Assert.AreEqual(16, EntryMetadataDraft.Fields.Count(f => f.Kind != MetadataFieldKind.Flag));
+        Assert.AreEqual(18, EntryMetadataDraft.Fields.Count(f => f.Kind != MetadataFieldKind.Flag));
     }
 
     [TestMethod]

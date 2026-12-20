@@ -61,6 +61,7 @@ internal sealed class ProbeAudioStream
     public int Channels { get; init; }
     public long BitRate { get; init; }
     public string ChannelLayout { get; init; } = "";
+    public string Language { get; init; } = "";
     public double Duration { get; init; }
 }
 
@@ -74,6 +75,7 @@ internal sealed class ProbeSnapshot
     public long BitRate { get; init; }
     public bool HasSidecarSubtitle { get; set; }
     public int SubtitleStreamCount { get; init; }
+    public List<string> SubtitleLanguages { get; } = new();
     public List<ProbeVideoStream> Videos { get; } = new();
     public List<ProbeAudioStream> Audios { get; } = new();
     public ProbeVideoStream? FirstVideo => Videos.Count > 0 ? Videos[0] : null;
@@ -85,6 +87,7 @@ internal sealed class ProbeSnapshot
         double formatDuration = 0;
         long size = 0, bitRate = 0;
         int subtitleCount = 0;
+        var subtitleLanguages = new List<string>();
         var videos = new List<ProbeVideoStream>();
         var audios = new List<ProbeAudioStream>();
         using var doc = JsonDocument.Parse(json);
@@ -108,6 +111,8 @@ internal sealed class ProbeSnapshot
                         break;
                     case "subtitle":
                         subtitleCount++;
+                        if (GetLanguageTag(s) is { Length: > 0 } subLanguage && !subtitleLanguages.Contains(subLanguage, StringComparer.OrdinalIgnoreCase))
+                            subtitleLanguages.Add(subLanguage);
                         break;
                 }
         double duration = formatDuration > 0 ? formatDuration
@@ -125,7 +130,15 @@ internal sealed class ProbeSnapshot
         };
         snapshot.Videos.AddRange(videos);
         snapshot.Audios.AddRange(audios);
+        snapshot.SubtitleLanguages.AddRange(subtitleLanguages);
         return snapshot;
+    }
+
+    private static string GetLanguageTag(JsonElement stream)
+    {
+        if (!stream.TryGetProperty("tags", out var tags) || tags.ValueKind != JsonValueKind.Object) return "";
+        string lang = ProbeValues.GetStr(tags, "language").Trim().ToLowerInvariant();
+        return lang is "" or "und" or "unknown" ? "" : lang;
     }
 
     private static ProbeVideoStream ParseVideo(JsonElement s) => new()
@@ -151,6 +164,7 @@ internal sealed class ProbeSnapshot
         Channels = (int)ProbeValues.GetLong(s, "channels"),
         BitRate = ProbeValues.GetLong(s, "bit_rate"),
         ChannelLayout = ProbeValues.GetStr(s, "channel_layout"),
+        Language = GetLanguageTag(s),
         Duration = ProbeValues.GetDouble(s, "duration"),
     };
 
@@ -194,6 +208,7 @@ internal sealed class ProbeSnapshot
             AudioStreamCount = Audios.Count,
             SubtitleStreamCount = SubtitleStreamCount,
             HasSidecarSubtitle = HasSidecarSubtitle,
+            SubtitleLanguages = new List<string>(SubtitleLanguages),
         };
         if (FirstVideo is { } v)
         {
@@ -216,6 +231,7 @@ internal sealed class ProbeSnapshot
                 SampleRate = a.SampleRate,
                 Channels = a.Channels,
                 BitRate = a.BitRate,
+                Language = a.Language,
             };
         }
         return info;

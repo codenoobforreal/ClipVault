@@ -431,6 +431,8 @@ public sealed partial class MainWindow
                 LibraryStore.ActivityExport,
                 sourceEntryId,
                 $"导出{modeLabel}：{Path.GetFileName(exported.OutputPath)}（{exported.SegmentCount} 段）");
+            if (sourceEntryId is long editedId)
+                AppServices.Library.TouchLastEdited(editedId);
         }
         catch (Exception ex)
         {

@@ -6,7 +6,7 @@ namespace ClipVault.Library;
 
 public sealed partial class LibraryStore
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
     public const string StatusOnline = "online";
     public const string StatusMissing = "missing";
     /// <summary>尚无原片的占位条目；不会被文件状态刷新误标为丢失。</summary>
@@ -112,6 +112,11 @@ public sealed partial class LibraryStore
             watch_count INTEGER NOT NULL DEFAULT 0,
             favorite INTEGER NOT NULL DEFAULT 0,
             notes TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            watch_progress REAL NOT NULL DEFAULT 0,
+            last_edited_at TEXT NOT NULL DEFAULT '',
+            audio_language TEXT NOT NULL DEFAULT '',
+            subtitle_languages TEXT NOT NULL DEFAULT '',
             source_entry_id INTEGER,
             duration REAL NOT NULL DEFAULT 0,
             width INTEGER NOT NULL DEFAULT 0,
@@ -185,6 +190,14 @@ public sealed partial class LibraryStore
             asset TEXT NOT NULL,
             position INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(entry_id, asset));
+        CREATE TABLE IF NOT EXISTS entry_file_paths (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            path TEXT NOT NULL,
+            first_seen_at TEXT NOT NULL DEFAULT '',
+            last_seen_at TEXT NOT NULL DEFAULT '',
+            is_current INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(entry_id, path));
         CREATE TABLE IF NOT EXISTS activities (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             kind TEXT NOT NULL,
@@ -212,6 +225,7 @@ public sealed partial class LibraryStore
         CREATE INDEX IF NOT EXISTS idx_entry_people_person ON entry_people(person_id);
         CREATE INDEX IF NOT EXISTS idx_entry_categories_category ON entry_categories(category_id);
         CREATE INDEX IF NOT EXISTS idx_entry_images_entry ON entry_images(entry_id);
+        CREATE INDEX IF NOT EXISTS idx_entry_file_paths_entry ON entry_file_paths(entry_id);
         """ + RelationIndexesSql;
 
     private const string CreateFtsSql = """
@@ -235,6 +249,10 @@ public sealed partial class LibraryStore
         ("favorite", "INTEGER NOT NULL DEFAULT 0"),
         ("notes", "TEXT NOT NULL DEFAULT ''"),
         ("content", "TEXT NOT NULL DEFAULT ''"),
+        ("watch_progress", "REAL NOT NULL DEFAULT 0"),
+        ("last_edited_at", "TEXT NOT NULL DEFAULT ''"),
+        ("audio_language", "TEXT NOT NULL DEFAULT ''"),
+        ("subtitle_languages", "TEXT NOT NULL DEFAULT ''"),
         ("source_entry_id", "INTEGER"),
         ("original_file_name", "TEXT NOT NULL DEFAULT ''"),
         ("placeholder_no", "INTEGER NOT NULL DEFAULT 0"),
@@ -366,6 +384,8 @@ public sealed partial class LibraryStore
         ("$favorite", 0),
         ("$notes", ""),
         ("$content", ""),
+        ("$watchProgress", 0.0),
+        ("$lastEditedAt", ""),
         ("$sourceEntryId", DBNull.Value),
     ];
 
@@ -442,6 +462,7 @@ public sealed partial class LibraryStore
                 ("$now", now),
                 ("$id", eid),
             ]);
+            RecordEntryFilePath(conn, tx, eid, path, now);
             return (eid, false);
         }
         // 文件名乱码/无意义时不猜标题：写占位标题，原文件名仍单独保留。
@@ -458,6 +479,7 @@ public sealed partial class LibraryStore
             ("$updated", now),
         ]);
         long id = (long)ins.ExecuteScalar()!;
+        RecordEntryFilePath(conn, tx, id, path, now);
         SyncFts(conn, tx, id);
         AddActivity(conn, tx, ActivityIngest, id, $"入库：{DisplayTitle(title, Path.GetFileName(path))}");
         return (id, true);
@@ -481,6 +503,8 @@ public sealed partial class LibraryStore
             ("$container", info?.ContainerText ?? ""),
             ("$orig", Path.GetFileName(path)),
             ("$subAuto", info?.HasAnySubtitles == true ? 1 : 0),
+            ("$audioLang", info?.Audio?.Language ?? ""),
+            ("$subLangs", string.Join(",", info?.SubtitleLanguages ?? [])),
         ];
     }
 
@@ -547,6 +571,8 @@ public sealed partial class LibraryStore
         string magnet = NormalizeMagnet(meta.Magnet);
         string notes = (meta.Notes ?? "").Trim();
         string content = (meta.Content ?? "").Trim();
+        string audioLanguage = EntryMetadataRules.NormalizeLanguageList(meta.AudioLanguage);
+        string subtitleLanguages = EntryMetadataRules.NormalizeLanguageList(meta.SubtitleLanguages);
         var now = NowIso();
         using var conn = Open();
         using var tx = conn.BeginTransaction();
@@ -561,6 +587,7 @@ public sealed partial class LibraryStore
                 "UPDATE entries SET code=$code, title=$title, title_zh=$titleZh, rating=$rating, " +
                 "series_id=$seriesId, publisher_id=$publisherId, release_date=$releaseDate, magnet=$magnet, " +
                 "subtitle_mode=$subtitleMode, watched=$watched, favorite=$favorite, notes=$notes, content=$content, " +
+                "audio_language=$audioLang, subtitle_languages=$subLangs, " +
                 "title_is_placeholder=CASE WHEN placeholder_no > 0 AND $title = '未知视频' || printf('%03d', placeholder_no) THEN 1 ELSE 0 END, " +
                 "updated_at=$now WHERE id=$id",
                 ("$code", code), ("$title", title), ("$titleZh", titleZh),
@@ -569,6 +596,7 @@ public sealed partial class LibraryStore
                 ("$publisherId", publisherId is long pid ? pid : DBNull.Value),
                 ("$releaseDate", releaseDate), ("$magnet", magnet), ("$subtitleMode", subtitleMode),
                 ("$watched", meta.Watched ? 1 : 0), ("$favorite", meta.Favorite ? 1 : 0), ("$notes", notes), ("$content", content),
+                ("$audioLang", audioLanguage), ("$subLangs", subtitleLanguages),
                 ("$now", now), ("$id", id));
             SyncAll(conn, tx, id, meta.Actors, meta.Directors, meta.Categories);
             ApplyRelationMetadata(conn, tx, id, meta);
@@ -644,6 +672,27 @@ public sealed partial class LibraryStore
         tx.Commit();
     }
 
+    /// <summary>记录上次观看位置（秒）：负值/NaN 归零，超过时长按时长截断；不改变观看次数与已看标记。</summary>
+    public void RecordWatchProgress(long id, double seconds)
+    {
+        if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0) seconds = 0;
+        using var conn = Open();
+        using var tx = conn.BeginTransaction();
+        int affected = ExecTx(conn, tx,
+            "UPDATE entries SET watch_progress=MIN($sec, CASE WHEN duration > 0 THEN duration ELSE $sec END) WHERE id=$id",
+            ("$sec", seconds), ("$id", id));
+        if (affected == 0) throw new InvalidOperationException("条目不存在或已被删除");
+        tx.Commit();
+    }
+
+    /// <summary>记录最近一次从该条目导出剪辑结果的时间（仅更新时间戳，不改排序用的 updated_at）。</summary>
+    public void TouchLastEdited(long id)
+    {
+        using var conn = Open();
+        int affected = ExecTx(conn, null, "UPDATE entries SET last_edited_at=$now WHERE id=$id", ("$now", NowIso()), ("$id", id));
+        if (affected == 0) throw new InvalidOperationException("条目不存在或已被删除");
+    }
+
     internal void UpdateTechnical(long id, string path, MediaInfo? info, string fingerprint)
     {
         path = Path.GetFullPath(path);
@@ -657,6 +706,7 @@ public sealed partial class LibraryStore
             ("$now", now),
             ("$id", id),
         ]);
+        RecordEntryFilePath(conn, tx, id, path, now);
         tx.Commit();
     }
 
@@ -805,6 +855,15 @@ public sealed partial class LibraryStore
         if (query.PublisherId is long publisherId) AddParam("$publisherId", publisherId, "e.publisher_id = $publisherId");
         if (query.Watched is bool watched) AddParam("$watched", watched ? 1 : 0, "e.watched = $watched");
         if (query.Favorite is bool favorite) AddParam("$favorite", favorite ? 1 : 0, "e.favorite = $favorite");
+        if (query.Rating is int exactRating) AddParam("$rating", exactRating, "e.rating = $rating");
+        if (query.HasRating == true) where.Add("e.rating IS NOT NULL");
+        if (query.HasSubtitles is bool hasSubtitles)
+            where.Add(hasSubtitles
+                ? $"(e.subtitle_mode = '{SubtitleModeYes}' OR (e.subtitle_mode <> '{SubtitleModeNo}' AND e.subtitle_auto <> 0))"
+                : $"(e.subtitle_mode = '{SubtitleModeNo}' OR (e.subtitle_mode <> '{SubtitleModeYes}' AND e.subtitle_auto = 0))");
+        if (query.SourceEntryId is long sourceEntryId) AddParam("$sourceEntryId", sourceEntryId, "e.source_entry_id = $sourceEntryId");
+        if (query.ContentGroupId is long contentGroupId) AddParam("$contentGroupId", contentGroupId,
+            "EXISTS (SELECT 1 FROM content_group_members gm WHERE gm.entry_id = e.id AND gm.group_id = $contentGroupId)");
         if (query.MinDuration is double minDur) AddParam("$minDur", minDur, "e.duration >= $minDur");
         if (query.MaxDuration is double maxDur) AddParam("$maxDur", maxDur, "e.duration <= $maxDur");
 
@@ -907,15 +966,31 @@ public sealed partial class LibraryStore
     {
         newPath = Path.GetFullPath(newPath);
         if (!File.Exists(newPath)) throw new FileNotFoundException("原片不存在", newPath);
+        string now = NowIso();
         using var conn = Open();
-        int affected = ExecTx(conn, null,
+        using var tx = conn.BeginTransaction();
+        int affected = ExecTx(conn, tx,
             "UPDATE entries SET file_path=$path, file_status='online', file_mtime_utc=$mtime, updated_at=$now WHERE id=$id",
             ("$path", newPath),
             ("$mtime", File.GetLastWriteTimeUtc(newPath).ToString("o")),
-            ("$now", NowIso()),
+            ("$now", now),
             ("$id", id));
         if (affected == 0)
             throw new InvalidOperationException("条目不存在或已被删除");
+        RecordEntryFilePath(conn, tx, id, newPath, now);
+        tx.Commit();
+    }
+
+    /// <summary>记录条目的文件位置：旧记录降为历史，同路径只刷新最近见到时间；空路径忽略（占位条目）。</summary>
+    private static void RecordEntryFilePath(SqliteConnection conn, SqliteTransaction tx, long entryId, string path, string now)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        ExecTx(conn, tx, "UPDATE entry_file_paths SET is_current=0 WHERE entry_id=$id AND is_current<>0", ("$id", entryId));
+        ExecTx(conn, tx, """
+            INSERT INTO entry_file_paths(entry_id, path, first_seen_at, last_seen_at, is_current)
+            VALUES($id, $path, $now, $now, 1)
+            ON CONFLICT(entry_id, path) DO UPDATE SET last_seen_at=$now, is_current=1
+            """, ("$id", entryId), ("$path", path), ("$now", now));
     }
 
     public BackupApplyResult ApplyImport(IReadOnlyList<LibraryEntry> incoming, bool replace,
@@ -964,7 +1039,7 @@ public sealed partial class LibraryStore
         {
             result.ReplacedCleared = Convert.ToInt32(Scalar(conn, tx, "SELECT COUNT(*) FROM entries"), CultureInfo.InvariantCulture);
             ExecTx(conn, tx,
-                "DELETE FROM entries_fts; DELETE FROM entry_images; DELETE FROM entry_categories; DELETE FROM entry_people; " +
+                "DELETE FROM entries_fts; DELETE FROM entry_images; DELETE FROM entry_file_paths; DELETE FROM entry_categories; DELETE FROM entry_people; " +
                 "DELETE FROM content_group_members; DELETE FROM content_groups; DELETE FROM entry_segment_matches; " +
                 "DELETE FROM entries; DELETE FROM person_images; DELETE FROM person_former_names; DELETE FROM person_name_usages; " +
                 "DELETE FROM person_social_accounts; DELETE FROM people; DELETE FROM category_aliases; " +
@@ -1026,7 +1101,12 @@ public sealed partial class LibraryStore
                     "watch_count=MAX(watch_count, $watchCount), " +
                     "favorite=CASE WHEN favorite <> 0 OR $favorite <> 0 THEN 1 ELSE 0 END, " +
                     "notes=CASE WHEN notes <> '' THEN notes ELSE $notes END, " +
-                    "content=CASE WHEN content <> '' THEN content ELSE $content END, updated_at=$now WHERE id=$id",
+                    "content=CASE WHEN content <> '' THEN content ELSE $content END, " +
+                    "watch_progress=CASE WHEN watch_progress > 0 THEN watch_progress ELSE $watchProgress END, " +
+                    "last_edited_at=CASE WHEN last_edited_at <> '' THEN last_edited_at ELSE $lastEditedAt END, " +
+                    "audio_language=CASE WHEN audio_language <> '' THEN audio_language ELSE $audioLang END, " +
+                    "subtitle_languages=CASE WHEN subtitle_languages <> '' THEN subtitle_languages ELSE $subLangs END, " +
+                    "updated_at=$now WHERE id=$id",
                     ("$code", mergedCode), ("$title", mergedTitle), ("$titleZh", src.TitleZh ?? ""),
                     ("$rating", incomingRating is int r ? r : DBNull.Value),
                     ("$seriesId", incomingSeries is long sid ? sid : DBNull.Value),
@@ -1034,7 +1114,11 @@ public sealed partial class LibraryStore
                     ("$releaseDate", incomingRelease), ("$magnet", incomingMagnet), ("$subtitleMode", incomingSubtitleMode),
                     ("$subAuto", src.SubtitleAutoDetected ? 1 : 0), ("$watched", src.Watched ? 1 : 0),
                     ("$lastWatchedAt", src.LastWatchedAt ?? ""), ("$watchCount", src.WatchCount),
-                    ("$favorite", src.Favorite ? 1 : 0), ("$notes", incomingNotes), ("$content", src.Content ?? ""), ("$now", now), ("$id", eid));
+                    ("$favorite", src.Favorite ? 1 : 0), ("$notes", incomingNotes), ("$content", src.Content ?? ""),
+                    ("$watchProgress", src.WatchProgressSeconds), ("$lastEditedAt", src.LastEditedAt ?? ""),
+                    ("$audioLang", EntryMetadataRules.NormalizeLanguageList(src.AudioLanguage)),
+                    ("$subLangs", EntryMetadataRules.NormalizeLanguageList(src.SubtitleLanguages)),
+                    ("$now", now), ("$id", eid));
                 SyncAll(conn, tx, eid,
                     meta.Actors.Concat(src.Actors ?? []),
                     meta.Directors.Concat(src.Directors ?? []),
@@ -1079,6 +1163,10 @@ public sealed partial class LibraryStore
                 ("$favorite", src.Favorite ? 1 : 0),
                 ("$notes", incomingNotes),
                 ("$content", src.Content ?? ""),
+                ("$watchProgress", src.WatchProgressSeconds),
+                ("$lastEditedAt", src.LastEditedAt ?? ""),
+                ("$audioLang", EntryMetadataRules.NormalizeLanguageList(src.AudioLanguage)),
+                ("$subLangs", EntryMetadataRules.NormalizeLanguageList(src.SubtitleLanguages)),
                 ("$sourceEntryId", DBNull.Value),
                 ("$duration", src.DurationSeconds),
                 ("$width", src.Width),
@@ -1104,6 +1192,14 @@ public sealed partial class LibraryStore
                 ("$updated", updatedAt),
             ]);
             long newId = (long)ins.ExecuteScalar()!;
+            RecordEntryFilePath(conn, tx, newId, path, createdAt);
+            foreach (string oldPath in src.PathHistory.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                ExecTx(conn, tx,
+                    "INSERT OR IGNORE INTO entry_file_paths(entry_id, path, first_seen_at, last_seen_at, is_current) " +
+                    "VALUES($id, $path, $now, $now, 0)",
+                    ("$id", newId), ("$path", oldPath), ("$now", createdAt));
+            }
             SyncAll(conn, tx, newId, src.Actors, src.Directors, src.Categories);
             AttachEntryImages(conn, tx, newId, src.Images);
             if (code.Length > 0) byCode[code] = newId;
@@ -1437,6 +1533,10 @@ public sealed partial class LibraryStore
                 Favorite = r.GetInt32(O("favorite")) != 0,
                 Notes = r.GetString(O("notes")),
                 Content = r.GetString(O("content")),
+                WatchProgressSeconds = r.GetDouble(O("watch_progress")),
+                LastEditedAt = r.GetString(O("last_edited_at")),
+                AudioLanguage = r.GetString(O("audio_language")),
+                SubtitleLanguages = r.GetString(O("subtitle_languages")),
                 SourceEntryId = NullableLong("source_entry_id"),
                 DurationSeconds = r.GetDouble(O("duration")),
                 Width = r.GetInt32(O("width")),
@@ -1528,6 +1628,16 @@ public sealed partial class LibraryStore
             {
                 if (map.TryGetValue(r.GetInt64(0), out var e))
                     e.Images.Add(r.GetString(1));
+            }
+        }
+        using (var cmd = Cmd(conn, null,
+            "SELECT entry_id, path FROM entry_file_paths WHERE is_current=0 ORDER BY entry_id, last_seen_at DESC, id DESC"))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                if (map.TryGetValue(r.GetInt64(0), out var e))
+                    e.PathHistory.Add(r.GetString(1));
             }
         }
         using (var cmd = Cmd(conn, null,
@@ -1641,6 +1751,7 @@ public sealed partial class LibraryStore
         INSERT INTO entries (
             code, title, title_zh, rating, series_id, publisher_id, release_date, magnet,
             subtitle_mode, subtitle_auto, watched, last_watched_at, watch_count, favorite, notes, content, source_entry_id,
+            watch_progress, last_edited_at, audio_language, subtitle_languages,
             duration, width, height, fps,
             video_codec, video_profile, pixel_format, audio_codec, audio_sample_rate, audio_channels,
             bitrate, file_size, container, file_path, fingerprint, file_status,
@@ -1648,6 +1759,7 @@ public sealed partial class LibraryStore
         VALUES (
             $code, $title, $titleZh, $rating, $seriesId, $publisherId, $releaseDate, $magnet,
             $subtitleMode, $subAuto, $watched, $lastWatchedAt, $watchCount, $favorite, $notes, $content, $sourceEntryId,
+            $watchProgress, $lastEditedAt, $audioLang, $subLangs,
             $duration, $width, $height, $fps,
             $vc, $vp, $pf, $ac, $asr, $ach,
             $br, $fs, $container, $path, $fp, $status,
@@ -1661,7 +1773,10 @@ public sealed partial class LibraryStore
             video_codec=$vc, video_profile=$vp, pixel_format=$pf, audio_codec=$ac,
             audio_sample_rate=$asr, audio_channels=$ach, bitrate=$br, file_size=$fs,
             container=$container, file_path=$path, fingerprint=$fp, file_status=$status,
-            file_mtime_utc=$mtime, original_file_name=$orig, subtitle_auto=$subAuto, updated_at=$now
+            file_mtime_utc=$mtime, original_file_name=$orig, subtitle_auto=$subAuto,
+            audio_language=CASE WHEN $audioLang <> '' THEN $audioLang ELSE audio_language END,
+            subtitle_languages=CASE WHEN $subLangs <> '' THEN $subLangs ELSE subtitle_languages END,
+            updated_at=$now
         WHERE id=$id
         """;
 }

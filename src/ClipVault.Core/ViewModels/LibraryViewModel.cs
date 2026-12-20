@@ -15,6 +15,9 @@ public sealed class LibraryViewModel : ObservableObject
     private string _emptyHintText = "媒体库为空。点击「入库视频…」选择本地视频，或点击「新建条目」只录入元数据；把视频拖入播放器窗口也可自动入库。";
     private bool _isBusy;
     private bool _hasMore;
+    private int _totalCount;
+    private int _pageIndex;
+    private int _pageSize = 50;
 
     // 筛选条件
     private string _filterKeyword = "";
@@ -110,6 +113,13 @@ public sealed class LibraryViewModel : ObservableObject
         get => _hasMore;
         set => Set(ref _hasMore, value);
     }
+
+    public int TotalCount => _totalCount;
+    public int PageIndex => _pageIndex;
+    public int PageSize => _pageSize;
+    public int PageCount => Math.Max(1, (int)Math.Ceiling(_totalCount / (double)Math.Max(1, _pageSize)));
+    public bool HasPrev => _pageIndex > 0;
+    public string PageInfoText => $"第 {_pageIndex + 1} / {PageCount} 页 · 共 {_totalCount} 条";
 
     public EntryMetadataDraft EditDraft { get; } = new();
 
@@ -267,12 +277,16 @@ public sealed class LibraryViewModel : ObservableObject
         set => Set(ref _isBusy, value);
     }
 
-    public void LoadEntries(IEnumerable<LibraryEntry> entries, long? selectId, bool hasMore = false)
+    /// <summary>整页加载：替换列表并更新分页状态（HasMore 表示是否还有下一页）。</summary>
+    public void LoadPage(IEnumerable<LibraryEntry> entries, long? selectId, int totalCount, int pageIndex, int pageSize)
     {
         var list = entries.ToList();
         Entries.Clear();
         foreach (var e in list) Entries.Add(e);
-        HasMore = hasMore;
+        _pageSize = Math.Max(1, pageSize);
+        _totalCount = Math.Max(0, totalCount);
+        _pageIndex = Math.Max(0, pageIndex);
+        HasMore = (_pageIndex + 1) * _pageSize < _totalCount;
         LibraryEntry? selected = null;
         if (selectId is long id) selected = list.FirstOrDefault(e => e.Id == id);
         selected ??= _selectedEntry != null ? list.FirstOrDefault(e => e.Id == _selectedEntry.Id) : null;
@@ -281,6 +295,38 @@ public sealed class LibraryViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedEntry));
         OnPropertyChanged(nameof(HasSelection));
         OnPropertyChanged(nameof(HasNoSelection));
+        RaisePaginationProps();
+        LoadDetailFromSelectionInternal();
+    }
+
+    private void RaisePaginationProps()
+    {
+        OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(PageIndex));
+        OnPropertyChanged(nameof(PageSize));
+        OnPropertyChanged(nameof(PageCount));
+        OnPropertyChanged(nameof(HasPrev));
+        OnPropertyChanged(nameof(PageInfoText));
+    }
+
+    /// <summary>兼容旧调用的整页/追加混合装载：按当前总条数推断分页状态。</summary>
+    public void LoadEntries(IEnumerable<LibraryEntry> entries, long? selectId, bool hasMore = false)
+    {
+        var list = entries.ToList();
+        Entries.Clear();
+        foreach (var e in list) Entries.Add(e);
+        HasMore = hasMore;
+        _totalCount = hasMore ? Math.Max(list.Count + 1, _totalCount) : list.Count;
+        _pageIndex = 0;
+        LibraryEntry? selected = null;
+        if (selectId is long id) selected = list.FirstOrDefault(e => e.Id == id);
+        selected ??= _selectedEntry != null ? list.FirstOrDefault(e => e.Id == _selectedEntry.Id) : null;
+        selected ??= list.FirstOrDefault();
+        _selectedEntry = selected;
+        OnPropertyChanged(nameof(SelectedEntry));
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(HasNoSelection));
+        RaisePaginationProps();
         LoadDetailFromSelectionInternal();
     }
 

@@ -11,8 +11,8 @@
                         Margin="8,0,0,0" Click="OnBrowseClick" />
                 <Button x:Name="BackButton" AutomationProperties.AutomationId="LibraryBackButton" Grid.Column="2" Content="返回" Padding="16,6"
                         Margin="8,0,0,0" Click="OnBackClick" />
-                <TextBlock x:Name="NavTitleTextBlock" Grid.Column="3" Text="媒体库主页" Style="{StaticResource SubtitleTextBlockStyle}"
-                           Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" />
+                <BreadcrumbBar x:Name="NavBreadcrumb" AutomationProperties.AutomationId="LibraryBreadcrumbBar" AutomationProperties.Name="媒体库路径"
+                               Grid.Column="3" Margin="16,0,0,0" VerticalAlignment="Center" ItemClicked="OnBreadcrumbItemClicked" />
                 <ToggleButton x:Name="EditModeToggle" AutomationProperties.AutomationId="LibraryEditModeToggle" Grid.Column="4" Content="编辑模式"
                               Padding="14,6" Checked="OnEditModeToggleChanged" Unchecked="OnEditModeToggleChanged"
                               ToolTipService.ToolTip="查看模式：点击编号/演员/导演/类别/系列/出版商进入对应页面；编辑模式：直接修改元数据与资料" />
@@ -102,6 +102,10 @@
                             </StackPanel>
                         </Border>
                     </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="快速筛选" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
+                        <StackPanel x:Name="HomeQuickLinksPanel" Orientation="Horizontal" Spacing="2" />
+                    </StackPanel>
                     <Grid ColumnSpacing="16" ColumnDefinitions="*,*">
                         <Border Grid.Column="0" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" Padding="14,12" CornerRadius="6">
                             <StackPanel Spacing="8">
@@ -150,6 +154,12 @@
             <Grid x:Name="BrowsePagePanel" Visibility="Collapsed" RowDefinitions="Auto,*">
                 <Border Grid.Row="0" Background="{ThemeResource Bg.Filter}" BorderBrush="{ThemeResource Border.Subtle}" BorderThickness="0,0,0,1" Padding="16,8">
                     <StackPanel Spacing="4">
+                        <StackPanel x:Name="ScopeBar" Orientation="Horizontal" Spacing="8" Visibility="Collapsed" Margin="0,0,0,4">
+                            <TextBlock Text="当前范围" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ScopeLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" />
+                            <Button x:Name="ScopeProfileButton" AutomationProperties.AutomationId="ScopeProfileButton" Content="资料页" Padding="10,3" Click="OnScopeProfileClick" />
+                            <Button x:Name="ScopeClearButton" AutomationProperties.AutomationId="ScopeClearButton" Content="清除范围" Padding="10,3" Click="OnScopeClearClick" />
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,4,12,4">
                                 <TextBlock Text="关键词" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
@@ -228,20 +238,35 @@
                                     <Border Padding="12,8">
                                         <StackPanel Spacing="4">
                                             <Grid ColumnDefinitions="*,Auto">
-                                                <TextBlock Text="{x:Bind CodeDisplay, Mode=OneTime}" Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                           Foreground="{ThemeResource Text.Primary}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="1" Text="{x:Bind StatusText, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
-                                                           Foreground="{x:Bind views:EntryVisuals.StatusBrush(IsOnline), Mode=OneTime}" />
+                                                <HyperlinkButton Content="{x:Bind CodeDisplay, Mode=OneTime}" Tag="{x:Bind CodeScope, Mode=OneTime}"
+                                                                 Padding="0" Click="OnEntryScopeLinkClick" AutomationProperties.AutomationId="EntryListCodeLink" />
+                                                <HyperlinkButton Grid.Column="1" Content="{x:Bind StatusText, Mode=OneTime}" Tag="{x:Bind StatusScope, Mode=OneTime}"
+                                                                 Padding="0" Click="OnEntryScopeLinkClick" AutomationProperties.AutomationId="EntryListStatusLink"
+                                                                 Foreground="{x:Bind views:EntryVisuals.StatusBrush(IsOnline), Mode=OneTime}" />
                                             </Grid>
                                             <TextBlock Text="{x:Bind TitleDisplay, Mode=OneTime}" Foreground="{ThemeResource Text.Secondary}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind ExtendedSummary, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
+                                            <TextBlock Text="{x:Bind ListPreviewText, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource Text.Tertiary}" TextTrimming="CharacterEllipsis"
-                                                       Visibility="{x:Bind views:EntryVisuals.VisibleWhenText(ExtendedSummary), Mode=OneTime}" />
+                                                       Visibility="{x:Bind views:EntryVisuals.VisibleWhenText(ListPreviewText), Mode=OneTime}" />
                                             <TextBlock Text="{x:Bind ListSummary, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
                                                        Foreground="{ThemeResource Text.Muted}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind PeopleSummary, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}"
-                                                       Foreground="{ThemeResource Text.Dim}" TextTrimming="CharacterEllipsis"
-                                                       Visibility="{x:Bind views:EntryVisuals.VisibleWhenText(PeopleSummary), Mode=OneTime}" />
+                                            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                                                          HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
+                                                <ItemsControl ItemsSource="{x:Bind QuickLinks, Mode=OneTime}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <StackPanel Orientation="Horizontal" Spacing="2" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="lib:EntryLink">
+                                                            <HyperlinkButton Content="{x:Bind Label, Mode=OneTime}" Tag="{x:Bind Scope, Mode=OneTime}"
+                                                                             Padding="2,0,6,0" Click="OnEntryScopeLinkClick"
+                                                                             AutomationProperties.AutomationId="EntryListQuickLink" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
@@ -249,8 +274,14 @@
                         </ListView>
                         <TextBlock x:Name="EmptyHintTextBlock" Grid.Row="0" Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" VerticalAlignment="Center"
                                    HorizontalAlignment="Center" MaxWidth="460" TextAlignment="Center" Margin="16" Visibility="Collapsed" />
-                        <Button Grid.Row="1" x:Name="LoadMoreButton" AutomationProperties.AutomationId="LoadMoreButton" Content="加载更多" Margin="12,8,12,12"
-                                Padding="12,4" Click="OnLoadMoreClick" Visibility="Collapsed" />
+                        <StackPanel x:Name="PagerBar" Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="12,8,12,12"
+                                    HorizontalAlignment="Right" Visibility="Collapsed">
+                            <Button x:Name="PrevPageButton" AutomationProperties.AutomationId="PrevPageButton" Content="上一页" Padding="12,4" Click="OnPrevPageClick" />
+                            <TextBlock x:Name="PageInfoTextBlock" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" VerticalAlignment="Center" />
+                            <Button x:Name="NextPageButton" AutomationProperties.AutomationId="NextPageButton" Content="下一页" Padding="12,4" Click="OnNextPageClick" />
+                            <TextBlock Text="每页" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="PageSizeBox" AutomationProperties.AutomationId="PageSizeBox" Width="96" Height="30" SelectionChanged="OnPageSizeSelectionChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
             </Grid>
@@ -274,11 +305,15 @@
                                 <TextBlock x:Name="EntryViewTitle" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="EntryViewTitleZh" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="EntryViewMetaLine" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                <StackPanel x:Name="EntryMetaLinksPanel" Orientation="Horizontal" Spacing="4" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <HyperlinkButton x:Name="EntrySeriesLink" AutomationProperties.AutomationId="EntrySeriesLink" Padding="0" Click="OnEntrySeriesClick" Content="系列" />
                                     <HyperlinkButton x:Name="EntryPublisherLink" AutomationProperties.AutomationId="EntryPublisherLink" Padding="0" Click="OnEntryPublisherClick" Content="出版商" />
                                 </StackPanel>
                                 <TextBlock x:Name="EntryViewMagnet" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                <TextBlock x:Name="EntryWatchProgressText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <TextBlock x:Name="EntryLanguageText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="EntryEditedText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                             </StackPanel>
                         </Grid>
                         <TextBlock Text="演员" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
@@ -290,7 +325,7 @@
                         <TextBlock Text="内容描述" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                         <TextBlock x:Name="EntryContentText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                         <TextBlock Text="条目关系" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <TextBlock x:Name="EntryRelationsText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <StackPanel x:Name="EntryRelationsPanel" Spacing="2" />
                         <TextBlock Text="备注" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                         <TextBlock x:Name="EntryNotesText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                         <TextBlock x:Name="EntryViewSourceText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
@@ -307,9 +342,12 @@
                         <Border Height="1" Background="{ThemeResource Border.Default}" Margin="0,6,0,4" />
                         <TextBlock Text="技术参数（FFprobe 自动回填）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                         <TextBlock x:Name="TechnicalSummaryText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                        <StackPanel x:Name="EntryTechLinksPanel" Orientation="Horizontal" Spacing="4" />
                         <TextBlock x:Name="DetailStatusText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                         <TextBlock Text="原片路径" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                         <TextBox x:Name="FilePathBox" AutomationProperties.AutomationId="FilePathBox" IsReadOnly="True" TextWrapping="Wrap" />
+                        <TextBlock x:Name="EntryPathHistoryText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}"
+                                   TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="Collapsed" />
                         <TextBlock Text="原始文件名" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                         <TextBox x:Name="OriginalFileNameBox" AutomationProperties.AutomationId="OriginalFileNameBox" IsReadOnly="True" TextWrapping="Wrap" />
                         <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
@@ -390,6 +428,16 @@
                             <TextBox x:Name="ContentBox" AutomationProperties.AutomationId="ContentBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72"
                                      PlaceholderText="描述视频内容；可全文搜索" />
                         </StackPanel>
+                        <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="语言（音轨语言，如 ja / zh / en）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                <TextBox x:Name="AudioLanguageBox" AutomationProperties.AutomationId="AudioLanguageBox" Height="30" PlaceholderText="例如 ja" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="字幕语言（逗号分隔，如 zh,en）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                <TextBox x:Name="SubtitleLanguagesBox" AutomationProperties.AutomationId="SubtitleLanguagesBox" Height="30" PlaceholderText="例如 zh,en" />
+                            </StackPanel>
+                        </Grid>
                         <StackPanel>
                             <TextBlock Text="备注" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                             <TextBox x:Name="NotesBox" AutomationProperties.AutomationId="NotesBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72" />
@@ -458,6 +506,12 @@
                                 <TextBlock x:Name="PersonBioText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                             </StackPanel>
                         </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="PersonBrowseActorButton" AutomationProperties.AutomationId="PersonBrowseActorButton" Content="查看全部参演作品"
+                                    Padding="12,4" Click="OnPersonBrowseActorClick" />
+                            <Button x:Name="PersonBrowseDirectorButton" AutomationProperties.AutomationId="PersonBrowseDirectorButton" Content="查看全部执导作品"
+                                    Padding="12,4" Click="OnPersonBrowseDirectorClick" />
+                        </StackPanel>
                         <TextBlock Text="参演作品" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                         <TextBlock x:Name="PersonNoActorText" Text="暂无参演作品" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
                         <ListView x:Name="PersonActorList" AutomationProperties.AutomationId="PersonActorList" SelectionMode="None" IsItemClickEnabled="True"
@@ -572,7 +626,11 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                        <Button x:Name="EntityEditButton" AutomationProperties.AutomationId="EntityEditButton" Content="编辑名称与说明" Padding="14,6" Click="OnEntityEditClick" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="EntityBrowseAllButton" AutomationProperties.AutomationId="EntityBrowseAllButton" Content="查看全部作品"
+                                    Padding="14,6" Click="OnEntityBrowseAllClick" />
+                            <Button x:Name="EntityEditButton" AutomationProperties.AutomationId="EntityEditButton" Content="编辑名称与说明" Padding="14,6" Click="OnEntityEditClick" />
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel x:Name="EntityEditPanel" Spacing="8" Visibility="Collapsed">
                         <TextBlock x:Name="EntityEditHeaderText" Text="编辑名称与说明" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />

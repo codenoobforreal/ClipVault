@@ -26,6 +26,16 @@ public sealed class MediaProbeTests
         Assert.AreEqual("h264", media.Video?.Codec);
         Assert.AreEqual("aac", media.Audio?.Codec);
         Assert.AreEqual(12.5, media.Duration, 1e-9);
+        var langMedia = MediaProbe.Parse(video, """
+            {"format":{"format_name":"matroska","duration":"5"},"streams":[
+              {"codec_type":"audio","codec_name":"aac","tags":{"language":"jpn"}},
+              {"codec_type":"subtitle","codec_name":"ass","tags":{"language":"chi"}},
+              {"codec_type":"subtitle","codec_name":"ass","tags":{"language":"und"}}]}
+            """);
+        Assert.AreEqual("jpn", langMedia.Audio?.Language);
+        Assert.AreEqual(2, langMedia.SubtitleStreamCount);
+        Assert.AreEqual(1, langMedia.SubtitleLanguages.Count);
+        Assert.AreEqual("chi", langMedia.SubtitleLanguages[0]);
         probeFake.Handler = (_, _, _) => Task.FromResult(TestFakes.Fail(2, "probe-broken"));
         string probeError = await TestFakes.CaptureInvalidOperationAsync(() => MediaProbe.ProbeAsync(ffprobe, video, probeFake));
         StringAssert.Contains(probeError, "ffprobe 失败（退出码 2）");

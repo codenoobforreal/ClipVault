@@ -60,6 +60,17 @@ public static class EntryMetadataRules
         return true;
     }
 
+    /// <summary>语言标签列表：逗号/分号/顿号分隔，去空白、转小写、去重。</summary>
+    public static string NormalizeLanguageList(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        var parts = value.Split([',', '，', ';', '；', '、', '/', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.ToLowerInvariant())
+            .Where(p => p.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        return string.Join(",", parts);
+    }
+
     /// <summary>类别 slug：小写、空格与常见标点转连字符；空值留空由调用方生成。</summary>
     public static string Slugify(string? value)
     {
@@ -97,6 +108,8 @@ public static class EntryMetadataRules
         Favorite = meta.Favorite,
         Notes = (meta.Notes ?? "").Trim(),
         Content = (meta.Content ?? "").Trim(),
+        AudioLanguage = NormalizeLanguageList(meta.AudioLanguage),
+        SubtitleLanguages = NormalizeLanguageList(meta.SubtitleLanguages),
         ContentGroupCodes = LibraryStore.NormalizeNames(meta.ContentGroupCodes),
         SegmentMatchText = (meta.SegmentMatchText ?? "").Trim(),
         Actors = LibraryStore.NormalizeNames(meta.Actors),
@@ -119,6 +132,8 @@ public static class EntryMetadataRules
             && left.Favorite == right.Favorite
             && left.Notes == right.Notes
             && left.Content == right.Content
+            && left.AudioLanguage == right.AudioLanguage
+            && left.SubtitleLanguages == right.SubtitleLanguages
             && left.ContentGroupCodes.SequenceEqual(right.ContentGroupCodes)
             && left.SegmentMatchText == right.SegmentMatchText
             && left.Actors.SequenceEqual(right.Actors)

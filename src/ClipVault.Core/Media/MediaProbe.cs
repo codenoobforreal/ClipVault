@@ -31,6 +31,8 @@ public sealed class AudioStreamInfo
     public int SampleRate { get; set; }
     public int Channels { get; set; }
     public long BitRate { get; set; }
+    /// <summary>音轨语言标签（FFprobe tags.language，如 ja / zh / en；空或 und 视为未标注）。</summary>
+    public string Language { get; set; } = "";
 }
 
 public sealed class MediaInfo
@@ -48,6 +50,8 @@ public sealed class MediaInfo
     public int SubtitleStreamCount { get; set; }
     /// <summary>同目录是否存在同名外挂字幕文件（如 .srt/.ass/.vtt）。</summary>
     public bool HasSidecarSubtitle { get; set; }
+    /// <summary>字幕语言标签（内封字幕流 tags.language，去重、逗号分隔存储到条目）。</summary>
+    public List<string> SubtitleLanguages { get; set; } = new();
     public bool HasAnySubtitles => SubtitleStreamCount > 0 || HasSidecarSubtitle;
 
     public string ContainerText =>

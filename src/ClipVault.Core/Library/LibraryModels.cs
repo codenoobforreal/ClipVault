@@ -19,6 +19,10 @@ public sealed class EntryMetadata
     public string Notes { get; set; } = "";
     /// <summary>视频内容描述；与录入备注分开保存和检索。</summary>
     public string Content { get; set; } = "";
+    /// <summary>音轨语言（用户可覆盖；FFprobe 自动探测回填）。</summary>
+    public string AudioLanguage { get; set; } = "";
+    /// <summary>字幕语言（逗号分隔，如 zh,en；用户可覆盖）。</summary>
+    public string SubtitleLanguages { get; set; } = "";
     /// <summary>同内容组其它成员的编号；保存时解析为组关系。</summary>
     public List<string> ContentGroupCodes { get; set; } = new();
     /// <summary>片段映射文本，每行：目标编号|类型|起点|终点|目标起点|目标终点|备注。</summary>
@@ -42,6 +46,8 @@ public sealed class EntryMetadata
         Favorite = e.Favorite,
         Notes = e.Notes,
         Content = e.Content,
+        AudioLanguage = e.AudioLanguage,
+        SubtitleLanguages = e.SubtitleLanguages,
         ContentGroupCodes = new List<string>(e.ContentGroupCodes),
         SegmentMatchText = EntrySegmentMatch.FormatText(e.SegmentMatches),
         Actors = new List<string>(e.Actors),

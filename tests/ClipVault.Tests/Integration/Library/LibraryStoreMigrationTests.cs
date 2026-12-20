@@ -66,6 +66,12 @@ public sealed class LibraryStoreMigrationTests
         Assert.IsTrue(columns.Contains("placeholder_no"));
         Assert.IsTrue(columns.Contains("title_is_placeholder"));
         Assert.IsTrue(columns.Contains("content"));
+        Assert.IsTrue(columns.Contains("watch_progress"));
+        Assert.IsTrue(columns.Contains("last_edited_at"));
+        Assert.IsTrue(columns.Contains("audio_language"));
+        Assert.IsTrue(columns.Contains("subtitle_languages"));
+        long filePathTables = SelfTestSupport.Scalar(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='entry_file_paths'");
+        Assert.AreEqual(1L, filePathTables);
         Assert.IsTrue(categoryColumns.Contains("slug"));
         Assert.IsTrue(entryPeopleColumns.Contains("name_usage_id"));
         // 旧库升级也要补齐去重查询依赖的索引，否则重复批量入库会退化为全表扫描。
@@ -108,5 +114,72 @@ public sealed class LibraryStoreMigrationTests
             Convert.ToInt64(SelfTestSupport.Scalar(db, "PRAGMA user_version")));
         Assert.AreEqual(1, store.Search(new EntryQuery { Keyword = "迁移内容关键词" }).TotalCount);
         Assert.AreEqual("迁移内容关键词", store.GetById(entry.Id)!.Content);
+    }
+
+    [TestMethod]
+    public void InitializeMigratesV4ToV5AddingFieldsAndPathHistoryTable()
+    {
+        string dir = TestPaths.NewDirectory("mig-v4");
+        string db = Path.Combine(dir, "library.db");
+        var store = TestPaths.NewStoreIn(dir);
+        var kept = store.CreateManual("V4-1", "旧版条目", [], [], []);
+        using (var conn = new SqliteConnection($"Data Source={db}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                DROP TABLE IF EXISTS entry_file_paths;
+                ALTER TABLE entries DROP COLUMN watch_progress;
+                ALTER TABLE entries DROP COLUMN last_edited_at;
+                ALTER TABLE entries DROP COLUMN audio_language;
+                ALTER TABLE entries DROP COLUMN subtitle_languages;
+                PRAGMA user_version=4;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        store.Initialize();
+        Assert.AreEqual((long)LibraryStore.SchemaVersion, Convert.ToInt64(SelfTestSupport.Scalar(db, "PRAGMA user_version")));
+        long filePathTables = SelfTestSupport.Scalar(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='entry_file_paths'");
+        Assert.AreEqual(1L, filePathTables);
+        var migrated = store.GetById(kept.Id)!;
+        Assert.AreEqual("旧版条目", migrated.Title);
+        Assert.AreEqual(0, migrated.WatchProgressSeconds);
+        Assert.AreEqual("", migrated.LastEditedAt);
+        Assert.AreEqual("", migrated.AudioLanguage);
+        Assert.AreEqual("", migrated.SubtitleLanguages);
+        Assert.AreEqual(0, migrated.PathHistory.Count);
+    }
+
+    [TestMethod]
+    public void EntryAdditionsPersistProgressLanguageEditedAndPathHistory()
+    {
+        string dir = TestPaths.NewDirectory("fields-v5");
+        var store = TestPaths.NewStore("fields-v5");
+        var created = store.CreateManual("V5-1", "字段条目", [], [], []);
+        var meta = EntryMetadata.FromEntry(store.GetById(created.Id)!);
+        meta.AudioLanguage = "JA";
+        meta.SubtitleLanguages = "zh-CN, en";
+        store.UpdateMetadata(created.Id, meta);
+        store.RecordWatchProgress(created.Id, 42.5);
+        store.TouchLastEdited(created.Id);
+
+        string original = Path.Combine(dir, "v5.mp4");
+        File.WriteAllBytes(original, [1, 2, 3]);
+        store.LinkFile(created.Id, original, null, "");
+        string moved = Path.Combine(dir, "v5-moved.mp4");
+        File.Move(original, moved);
+        store.RelocateEntry(created.Id, moved);
+
+        var entry = store.GetById(created.Id)!;
+        Assert.AreEqual("ja", entry.AudioLanguage);
+        Assert.AreEqual("zh-cn,en", entry.SubtitleLanguages);
+        Assert.AreEqual(42.5, entry.WatchProgressSeconds);
+        Assert.IsFalse(string.IsNullOrEmpty(entry.LastEditedAt));
+        Assert.AreEqual(Path.GetFullPath(moved), entry.FilePath);
+        Assert.AreEqual(1, entry.PathHistory.Count);
+        Assert.AreEqual(Path.GetFullPath(original), entry.PathHistory[0]);
+
+        store.RecordWatchProgress(created.Id, -5);
+        Assert.AreEqual(0, store.GetById(created.Id)!.WatchProgressSeconds);
     }
 }

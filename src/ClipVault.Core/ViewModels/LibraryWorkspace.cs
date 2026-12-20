@@ -31,7 +31,15 @@ public sealed class LibraryWorkspace
     private LibraryStore? _store;
     private LibraryIntake? _intake;
     private EntryQuery _query = new();
+    private BrowseScope _scope = BrowseScope.All;
+    private int _pageIndex;
     private int _reloadGeneration;
+
+    /// <summary>"全部条目"页默认每页条数；可选项见 <see cref="PageSizeOptions"/>。</summary>
+    public const int DefaultPageSize = 50;
+
+    /// <summary>界面每页条数下拉选项（25 / 50 / 100）。</summary>
+    public static readonly int[] PageSizeOptions = [25, 50, 100];
 
     /// <summary>自测/单测可注入假媒体进程的入库 module，避免工作台流程依赖真实 ffprobe。</summary>
     internal LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath, AssetStore assets, Func<LibraryStore, LibraryIntake>? intakeFactory)
@@ -45,7 +53,8 @@ public sealed class LibraryWorkspace
     public LibraryWorkspace(ILibraryWorkspaceUi ui, string ffprobePath, AssetStore assets) : this(ui, ffprobePath, assets, null)
     {
     }
-    public int PageSize { get; set; } = 200;
+    public int PageSize { get; set; } = DefaultPageSize;
+    public BrowseScope Scope => _scope;
     public LibraryViewModel ViewModel => _vm;
     public LibraryStore? Store => _store;
     public AssetStore Assets => _assets;
@@ -59,6 +68,8 @@ public sealed class LibraryWorkspace
         _store = store;
         _intake = null;
         _query = new EntryQuery();
+        _scope = BrowseScope.All;
+        _pageIndex = 0;
     }
 
     /// <summary>草稿脏时替换或重载草稿前确认；取消返回 false，确认后丢弃未保存修改。</summary>
@@ -85,13 +96,24 @@ public sealed class LibraryWorkspace
         var store = _store;
         var query = _query;
         int gen = ++_reloadGeneration;
+        int pageSize = Math.Max(1, PageSize);
+        int requestedPage = Math.Max(0, _pageIndex);
         try
         {
-            ApplyReloadResult(store, gen, query, await Task.Run(() =>
+            var (result, page) = await Task.Run(() =>
             {
                 store.RefreshFileStatuses();
-                return store.Search(query, PageSize, 0);
-            }), selectId);
+                var r = store.Search(query, pageSize, requestedPage * pageSize);
+                if (r.Entries.Count == 0 && r.TotalCount > 0 && requestedPage > 0)
+                {
+                    // 当前页因删除/筛选变化已越界：回到最后一页重新取
+                    int last = (r.TotalCount - 1) / pageSize;
+                    r = store.Search(query, pageSize, last * pageSize);
+                    return (r, last);
+                }
+                return (r, requestedPage);
+            });
+            ApplyReloadResult(store, gen, query, result, page, selectId);
         }
         catch (Exception ex)
         {
@@ -99,11 +121,12 @@ public sealed class LibraryWorkspace
         }
     }
 
-    private void ApplyReloadResult(LibraryStore store, int gen, EntryQuery query, SearchResult result, long? selectId)
+    private void ApplyReloadResult(LibraryStore store, int gen, EntryQuery query, SearchResult result, int pageIndex, long? selectId)
     {
         // 存储已切换或已有更新的重载请求时丢弃过期结果
         if (gen != _reloadGeneration || !ReferenceEquals(store, _store)) return;
-        _vm.LoadEntries(result.Entries, selectId, result.HasMore);
+        _pageIndex = pageIndex;
+        _vm.LoadPage(result.Entries, selectId, result.TotalCount, pageIndex, Math.Max(1, PageSize));
         (_vm.CountText, _vm.EmptyHintText) = (
             FormatCount(result),
             query.IsEmpty ? "媒体库为空。点击「入库视频…」选择本地视频，或点击「新建条目」只录入元数据；把视频拖入播放器窗口也可自动入库。" : "没有匹配的条目。调整筛选条件或点击「重置」。");
@@ -136,7 +159,9 @@ public sealed class LibraryWorkspace
             _vm.StatusText = "筛选条件错误：" + error;
             return false;
         }
+        _scope.ApplyTo(built);
         _query = built;
+        _pageIndex = 0;
         _vm.DetailMessage = "";
         return true;
     }
@@ -144,15 +169,64 @@ public sealed class LibraryWorkspace
     public async Task ResetFilterAsync()
     {
         if (!await ConfirmDiscardDraftAsync()) return;
-        ResetFilterState(true);
+        // 「重置」只清筛选表单，保留当前字段范围（清除范围走范围条的「清除范围」或「全部条目」）
+        ResetFilterState(true, resetScope: false);
         await ReloadCoreAsync();
         _vm.StatusText = "已重置筛选";
     }
-    private void ResetFilterState(bool clearDetail)
+    private void ResetFilterState(bool clearDetail, bool resetScope = true)
     {
         _vm.ResetFilters();
+        if (resetScope) _scope = BrowseScope.All;
         _query = new EntryQuery();
+        _scope.ApplyTo(_query);
+        _pageIndex = 0;
         if (clearDetail) _vm.DetailMessage = "";
+    }
+
+    /// <summary>字段跳转：清空筛选表单，按给定范围（类别/系列/出版商/人员/评分/状态/编码等）加载第 1 页。</summary>
+    public async Task ApplyScopeAsync(BrowseScope scope)
+    {
+        if (_store == null) return;
+        ResetFilterState(true);
+        _scope = scope ?? BrowseScope.All;
+        _query = new EntryQuery();
+        _scope.ApplyTo(_query);
+        _pageIndex = 0;
+        await ReloadCoreAsync();
+        _vm.StatusText = _scope.IsAll ? "已显示全部条目" : "已按范围筛选：" + _scope.Label;
+    }
+
+    /// <summary>主页搜索：清空筛选与范围，按关键词显示第 1 页结果。</summary>
+    public async Task<bool> SearchAllAsync(string keyword)
+    {
+        if (_store == null || !await ConfirmDiscardDraftAsync()) return false;
+        ResetFilterState(true);
+        _vm.FilterKeyword = (keyword ?? "").Trim();
+        if (!TryApplyFilter()) return false;
+        await ReloadCoreAsync();
+        ReportFilterApplied();
+        return true;
+    }
+
+    /// <summary>翻页：整页替换为指定页（0 起），越界钳制。</summary>
+    public async Task GoToPageAsync(int pageIndex)
+    {
+        if (_store == null || !await ConfirmDiscardDraftAsync()) return;
+        int maxPage = Math.Max(0, _vm.PageCount - 1);
+        _pageIndex = Math.Clamp(pageIndex, 0, maxPage);
+        await ReloadCoreAsync();
+    }
+
+    /// <summary>切换每页条数（只接受 25 / 50 / 100）：重置到第 1 页并重新加载。</summary>
+    public async Task SetPageSizeAsync(int pageSize)
+    {
+        if (_store == null || !await ConfirmDiscardDraftAsync()) return;
+        int normalized = Array.IndexOf(PageSizeOptions, pageSize) >= 0 ? pageSize : DefaultPageSize;
+        if (PageSize == normalized) return;
+        PageSize = normalized;
+        _pageIndex = 0;
+        await ReloadCoreAsync();
     }
 
     public async Task LoadMoreAsync()
@@ -662,6 +736,23 @@ public sealed class LibraryWorkspace
         catch (Exception ex)
         {
             DiagLog.Write("record watch failed: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>记录观看位置（秒）：原片暂停/切回媒体库/关闭时回写，详情页显示续播进度。</summary>
+    public async Task<bool> RecordWatchProgressAsync(long entryId, double seconds)
+    {
+        var store = _store;
+        if (store == null) return false;
+        try
+        {
+            await Task.Run(() => store.RecordWatchProgress(entryId, seconds));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("record watch progress failed: " + ex.Message);
             return false;
         }
     }

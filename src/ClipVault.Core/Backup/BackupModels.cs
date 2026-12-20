@@ -10,8 +10,8 @@ public enum ImportMode
 
 public sealed class BackupManifest
 {
-    /// <summary>v1：条目元数据；v2：扩展元数据/人员资料/图片资产；v3：内容描述、条目关系、艺名、社交账号与类别别名。</summary>
-    public const int SupportedSchemaVersion = 3;
+    /// <summary>v1：条目元数据；v2：扩展元数据/人员资料/图片资产；v3：内容描述、条目关系、艺名、社交账号与类别别名；v4：观看进度、最近剪辑、语言/字幕语言与历史路径。</summary>
+    public const int SupportedSchemaVersion = 4;
 
     public string Format { get; set; } = "ClipVault.mblib";
     public int SchemaVersion { get; set; } = SupportedSchemaVersion;
@@ -59,6 +59,16 @@ public sealed class BackupEntry
     public string Notes { get; set; } = "";
     /// <summary>视频内容描述；v3 起写入。</summary>
     public string Content { get; set; } = "";
+    /// <summary>上次观看位置（秒）；v4 起写入。</summary>
+    public double WatchProgressSeconds { get; set; }
+    /// <summary>最近一次导出剪辑结果时间；v4 起写入。</summary>
+    public string LastEditedAt { get; set; } = "";
+    /// <summary>音轨语言；v4 起写入。</summary>
+    public string AudioLanguage { get; set; } = "";
+    /// <summary>字幕语言；v4 起写入。</summary>
+    public string SubtitleLanguages { get; set; } = "";
+    /// <summary>历史文件位置（不含当前路径）；v4 起写入。</summary>
+    public List<string> PathHistory { get; set; } = new();
     /// <summary>包内稳定条目键（编号或指纹）；仅用于重建关系。</summary>
     public string EntryKey { get; set; } = "";
     /// <summary>同内容组键；同键条目属于同一组。</summary>

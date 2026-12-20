@@ -377,6 +377,7 @@ public sealed partial class MainWindow : Window, IDisposable
             {
                 /* 切换视图时播放器已释放则忽略 */
             }
+            SaveWatchProgressNow();
         }
         if (_mpvHwnd != IntPtr.Zero)
             _ = Win32.ShowWindow(_mpvHwnd, 0);
@@ -529,6 +530,7 @@ public sealed partial class MainWindow : Window, IDisposable
         _vm.ReportStatus($"正在读取媒体信息：{Path.GetFileName(path)}");
         MediaInfo? info = null;
         string fp = "";
+        SaveWatchProgressNow();
         _currentEntryId = null;
         try
         {
@@ -1196,6 +1198,27 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             _player.SetPaused(true);
             ApplyPlaybackUi(true, false);
+            SaveWatchProgressNow();
+        }
+    }
+
+    /// <summary>暂停/切回媒体库/关闭时把当前播放位置（秒）写回当前条目；仅原片已加载且已入库时写入。</summary>
+    private void SaveWatchProgressNow()
+    {
+        long? entryId = _currentEntryId;
+        var player = _player;
+        if (entryId is not long id || player is null || !player.IsInitialized || string.IsNullOrEmpty(player.CurrentPath))
+            return;
+        try
+        {
+            double position = player.Position;
+            if (double.IsNaN(position) || double.IsInfinity(position) || position <= 0)
+                return;
+            AppServices.Library.RecordWatchProgress(id, position);
+        }
+        catch (Exception ex)
+        {
+            DiagLog.Write("record watch progress failed: " + ex.Message);
         }
     }
 
@@ -1292,6 +1315,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _closing = true;
+        SaveWatchProgressNow();
         _source.CancelProxyJob();
         StopKeyframeSession();
         try
