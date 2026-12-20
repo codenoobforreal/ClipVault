@@ -57,7 +57,7 @@
                         <TextBlock Text="媒体库总览" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBox x:Name="HomeSearchBox" AutomationProperties.AutomationId="HomeSearchBox" Width="520" Height="34"
-                                     PlaceholderText="全文搜索：标题 / 中文译名 / 编号 / 系列 / 出版商 / 演员 / 导演 / 类别 / 备注"
+                                     PlaceholderText="全文搜索：标题 / 中文译名 / 编号 / 内容描述 / 系列 / 出版商 / 演员 / 导演 / 类别 / 备注"
                                      KeyDown="OnHomeSearchKeyDown" />
                             <Button x:Name="HomeSearchButton" AutomationProperties.AutomationId="HomeSearchButton" Content="搜索" Padding="18,6"
                                     Click="OnHomeSearchClick" />
@@ -154,7 +154,7 @@
                             <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,4,12,4">
                                 <TextBlock Text="关键词" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                                 <TextBox x:Name="FilterKeywordBox" AutomationProperties.AutomationId="FilterKeywordBox" Width="260" Height="30"
-                                         PlaceholderText="编号/标题/译名/人员/类别/系列/出版商/备注" TextChanged="OnFilterBoxTextChanged" />
+                                         PlaceholderText="编号/标题/译名/内容描述/人员/类别/系列/出版商/备注" TextChanged="OnFilterBoxTextChanged" />
                             </StackPanel>
                             <Button x:Name="SearchButton" AutomationProperties.AutomationId="SearchButton" Content="搜索" Padding="16,4" Margin="0,4,0,4"
                                     VerticalAlignment="Center" Click="OnSearchClick" />
@@ -287,6 +287,10 @@
                         <StackPanel x:Name="EntryDirectorsPanel" Orientation="Horizontal" Spacing="4" />
                         <TextBlock Text="类别" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                         <StackPanel x:Name="EntryCategoriesPanel" Orientation="Horizontal" Spacing="4" />
+                        <TextBlock Text="内容描述" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                        <TextBlock x:Name="EntryContentText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <TextBlock Text="条目关系" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                        <TextBlock x:Name="EntryRelationsText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                         <TextBlock Text="备注" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                         <TextBlock x:Name="EntryNotesText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                         <TextBlock x:Name="EntryViewSourceText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
@@ -382,6 +386,11 @@
                             <TextBox x:Name="MagnetBox" AutomationProperties.AutomationId="MagnetBox" AcceptsReturn="True" TextWrapping="Wrap" Height="64" />
                         </StackPanel>
                         <StackPanel>
+                            <TextBlock Text="内容描述（视频内容，不是录入备注）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                            <TextBox x:Name="ContentBox" AutomationProperties.AutomationId="ContentBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72"
+                                     PlaceholderText="描述视频内容；可全文搜索" />
+                        </StackPanel>
+                        <StackPanel>
                             <TextBlock Text="备注" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                             <TextBox x:Name="NotesBox" AutomationProperties.AutomationId="NotesBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72" />
                         </StackPanel>
@@ -393,10 +402,25 @@
                                 <TextBox x:Name="DirectorsBox" AutomationProperties.AutomationId="DirectorsBox" Height="30" PlaceholderText="导演" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
-                                <TextBlock Text="类别（分隔同上）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="CategoriesBox" AutomationProperties.AutomationId="CategoriesBox" Height="30" PlaceholderText="类别" />
+                                <TextBlock Text="类别（分隔同上；可输入新类别，保存时自动归并）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                <AutoSuggestBox x:Name="CategorySuggestBox" AutomationProperties.AutomationId="CategorySuggestBox"
+                                                PlaceholderText="搜索类别或别名；回车加入"
+                                                TextChanged="OnCategorySuggestTextChanged"
+                                                SuggestionChosen="OnCategorySuggestionChosen"
+                                                QuerySubmitted="OnCategorySuggestQuerySubmitted" />
+                                <TextBox x:Name="CategoriesBox" AutomationProperties.AutomationId="CategoriesBox" Height="30" PlaceholderText="类别（逗号/顿号分隔）" />
                             </StackPanel>
                         </Grid>
+                        <StackPanel>
+                            <TextBlock Text="同内容组（其它条目的编号，逗号分隔；换标题/编号但内容相同）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                            <TextBox x:Name="ContentGroupCodesBox" AutomationProperties.AutomationId="ContentGroupCodesBox" Height="30" PlaceholderText="例如 ABC-001、ABC-002" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="片段映射（每行：目标编号|类型|起点|终点|目标起点|目标终点|备注；类型 contains/contained_by/overlap，时间用 - 表示整片）"
+                                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                            <TextBox x:Name="SegmentMatchTextBox" AutomationProperties.AutomationId="SegmentMatchTextBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72"
+                                     PlaceholderText="ABC-002|overlap|10|30|45|65|同一片段" />
+                        </StackPanel>
                         <TextBlock Text="视频预览图（最多 50 张，首张为封面；单张不超过 20 MB）" Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
@@ -427,6 +451,8 @@
                                 <TextBlock x:Name="PersonNameText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                                 <TextBlock x:Name="PersonRealNameText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="PersonFormerNamesText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="PersonNameUsagesText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="PersonSocialText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="PersonBirthText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="PersonStatsText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Accent.Light}" />
                                 <TextBlock x:Name="PersonBioText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
@@ -475,8 +501,20 @@
                             </StackPanel>
                         </Grid>
                         <StackPanel>
-                            <TextBlock Text="曾用名（一行一个，或逗号/顿号分隔）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                            <TextBlock Text="曾用名（旧字段，一行一个，或逗号/顿号分隔）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                             <TextBox x:Name="FormerNamesBox" AutomationProperties.AutomationId="FormerNamesBox" AcceptsReturn="True" TextWrapping="Wrap" Height="64" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="艺名使用（每行：艺名|开始日期|结束日期；结束留空表示当前在用，可重拾旧艺名）"
+                                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                            <TextBox x:Name="NameUsagesBox" AutomationProperties.AutomationId="NameUsagesBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72"
+                                     PlaceholderText="艺名A|2020-01-01|2022-12-31" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="社交账号（每行：平台|账号|显示名|URL|开始|结束|主账号；平台不存在时自动新建）"
+                                       Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                            <TextBox x:Name="SocialAccountsBox" AutomationProperties.AutomationId="SocialAccountsBox" AcceptsReturn="True" TextWrapping="Wrap" Height="72"
+                                     PlaceholderText="bilibili|123456|小号|https://space.bilibili.com/123456||1" />
                         </StackPanel>
                         <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
                             <StackPanel Grid.Column="0">
@@ -519,6 +557,7 @@
                         <TextBlock x:Name="EntityNameText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
                         <TextBlock x:Name="EntityStatsText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Accent.Light}" />
                         <TextBlock x:Name="EntityDescriptionText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="EntityAliasesText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                         <TextBlock Text="关联作品" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,8,0,0" />
                         <TextBlock x:Name="EntityNoWorksText" Text="暂无关联作品" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
                         <ListView x:Name="EntityWorksList" AutomationProperties.AutomationId="EntityWorksList" SelectionMode="None" IsItemClickEnabled="True"
@@ -540,6 +579,10 @@
                         <StackPanel>
                             <TextBlock Text="名称" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                             <TextBox x:Name="EntityNameBox" AutomationProperties.AutomationId="EntityNameBox" Height="30" />
+                        </StackPanel>
+                        <StackPanel x:Name="EntityAliasesEditPanel">
+                            <TextBlock Text="别名（一行一个；用于搜索命中，保存时归并为当前类别）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                            <TextBox x:Name="EntityAliasesBox" AutomationProperties.AutomationId="EntityAliasesBox" AcceptsReturn="True" TextWrapping="Wrap" Height="64" />
                         </StackPanel>
                         <StackPanel>
                             <TextBlock Text="说明" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />

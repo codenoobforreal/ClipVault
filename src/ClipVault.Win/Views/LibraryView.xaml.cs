@@ -301,6 +301,21 @@ public sealed partial class LibraryView : UserControl
         EntryPublisherLink.Visibility = Vis(e.PublisherId is long && !string.IsNullOrWhiteSpace(e.PublisherName));
         EntryViewMagnet.Text = string.IsNullOrWhiteSpace(e.Magnet) ? "磁力链接：（无）" : "磁力链接：\n" + e.Magnet;
         EntryNotesText.Text = string.IsNullOrWhiteSpace(e.Notes) ? "（无）" : e.Notes;
+        EntryContentText.Text = string.IsNullOrWhiteSpace(e.Content) ? "（无）" : e.Content;
+        var relationLines = new List<string>();
+        if (e.ContentGroupCodes.Count > 0)
+            relationLines.Add("同内容组：" + string.Join("、", e.ContentGroupCodes));
+        foreach (var m in e.SegmentMatches)
+        {
+            string kind = m.MatchKind switch
+            {
+                LibraryStore.MatchKindContains => "包含",
+                LibraryStore.MatchKindContainedBy => "被包含于",
+                _ => "片段交叠",
+            };
+            relationLines.Add($"{kind} {m.RelatedCode} {TimeText(m.FromStart, m.FromEnd)} ↔ {TimeText(m.ToStart, m.ToEnd)}{m.Note}");
+        }
+        EntryRelationsText.Text = relationLines.Count == 0 ? "（无）" : string.Join("\n", relationLines);
         EntryViewSourceText.Text = e.SourceEntryId is long sid ? $"来源：由来源条目 #{sid} 的合并导出自动入库" : "";
         EntryViewSourceText.Visibility = Vis(e.SourceEntryId is long);
         FillEntryLinks(EntryActorsPanel, e.Actors, e.ActorIds, id => _ = Navigator.GoAsync(LibraryNavTarget.Person(id)));
@@ -459,6 +474,9 @@ public sealed partial class LibraryView : UserControl
         PersonNameText.Text = p.Name;
         PersonRealNameText.Text = "真名：" + (string.IsNullOrWhiteSpace(p.RealName) ? "（未填写）" : p.RealName);
         PersonFormerNamesText.Text = "曾用名：" + (p.FormerNames.Count == 0 ? "（无）" : string.Join("、", p.FormerNames));
+        PersonNameUsagesText.Text = "艺名：" + (p.NameUsages.Count == 0 ? "（无）" : string.Join("、", p.NameUsages.Select(u =>
+            $"{u.Name}{(u.ValidFrom.Length > 0 ? "（" + u.ValidFrom : "")}{(u.ValidTo.Length > 0 ? "–" + u.ValidTo : "")}{(u.ValidFrom.Length > 0 || u.ValidTo.Length > 0 ? "）" : "")}")));
+        PersonSocialText.Text = "社交账号：" + (p.SocialAccounts.Count == 0 ? "（无）" : string.Join("、", p.SocialAccounts.Select(a => $"{a.PlatformName}@{a.Handle}")));
         PersonBirthText.Text = $"生日：{(string.IsNullOrWhiteSpace(p.Birthday) ? "（未填写）" : p.Birthday)} · 出生地：{(string.IsNullOrWhiteSpace(p.Birthplace) ? "（未填写）" : p.Birthplace)}";
         PersonStatsText.Text = $"参演 {detail.ActorCount} 部 · 执导 {detail.DirectorCount} 部";
         PersonBioText.Text = string.IsNullOrWhiteSpace(p.Bio) ? "（暂无简介）" : p.Bio;
@@ -476,6 +494,8 @@ public sealed partial class LibraryView : UserControl
         PersonNameBox.Text = p.Name;
         RealNameBox.Text = p.RealName;
         FormerNamesBox.Text = string.Join("\n", p.FormerNames);
+        NameUsagesBox.Text = PersonNameUsage.FormatText(p.NameUsages);
+        SocialAccountsBox.Text = PersonSocialAccount.FormatText(p.SocialAccounts);
         BirthdayBox.Text = p.Birthday;
         BirthplaceBox.Text = p.Birthplace;
         BioBox.Text = p.Bio;
@@ -531,6 +551,8 @@ public sealed partial class LibraryView : UserControl
             Name = PersonNameBox.Text ?? "",
             RealName = RealNameBox.Text ?? "",
             FormerNames = LibraryStore.ParseNameList(FormerNamesBox.Text),
+            NameUsageText = NameUsagesBox.Text ?? "",
+            SocialAccountText = SocialAccountsBox.Text ?? "",
             Birthday = BirthdayBox.Text ?? "",
             Birthplace = BirthplaceBox.Text ?? "",
             Bio = BioBox.Text ?? "",
@@ -588,6 +610,12 @@ public sealed partial class LibraryView : UserControl
             ? $"{detail.EntryCount} 部作品 · 平均评分 {avg:0.0} / 10"
             : $"{detail.EntryCount} 部作品";
         EntityDescriptionText.Text = string.IsNullOrWhiteSpace(detail.Description) ? "（暂无说明）" : detail.Description;
+        bool isCategory = string.Equals(detail.Kind, LibraryStore.EntityCategory, StringComparison.OrdinalIgnoreCase);
+        EntityAliasesText.Text = isCategory
+            ? "别名：" + (detail.Aliases.Count == 0 ? "（无）" : string.Join("、", detail.Aliases))
+            : "";
+        EntityAliasesText.Visibility = Vis(isCategory);
+        EntityAliasesEditPanel.Visibility = Vis(isCategory);
         _entityEntries.Clear();
         foreach (var e in detail.Entries)
             _entityEntries.Add(e);
@@ -595,6 +623,7 @@ public sealed partial class LibraryView : UserControl
         EntityWorksList.Visibility = Vis(detail.Entries.Count > 0);
         EntityNameBox.Text = detail.Name;
         EntityDescriptionBox.Text = detail.Description;
+        EntityAliasesBox.Text = string.Join("\n", detail.Aliases);
         ApplyEditModeToCurrentPage();
     }
 
@@ -603,7 +632,8 @@ public sealed partial class LibraryView : UserControl
     private async void OnSaveEntityClick(object sender, RoutedEventArgs e)
     {
         if (Navigator.Snapshot.Entity is null) return;
-        await Navigator.SaveEntityAsync(EntityNameBox.Text ?? "", EntityDescriptionBox.Text ?? "");
+        var aliases = LibraryStore.ParseNameList(EntityAliasesBox.Text);
+        await Navigator.SaveEntityAsync(EntityNameBox.Text ?? "", EntityDescriptionBox.Text ?? "", aliases);
     }
 
     private async void OnCancelEntityEditClick(object sender, RoutedEventArgs e) => await Navigator.CancelEditAsync();
@@ -782,6 +812,9 @@ public sealed partial class LibraryView : UserControl
 
     private static Visibility Vis(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
+    private static string TimeText(double? start, double? end)
+        => start is double s && end is double e ? $"{s:0.##}-{e:0.##}s" : "整片";
+
     private void InitEditFieldControls()
     {
         foreach (var field in EntryMetadataDraft.Fields)
@@ -804,6 +837,38 @@ public sealed partial class LibraryView : UserControl
                 combo.SelectionChanged += OnEditComboSelectionChanged;
             }
         }
+    }
+
+    private void OnCategorySuggestTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (_syncingVm || args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+        string query = (sender.Text ?? "").Trim();
+        var names = Workspace.Store?.GetAllCategoryNamesWithAliases() ?? new List<string>();
+        sender.ItemsSource = query.Length == 0
+            ? names.Take(20).ToList()
+            : names.Where(n => n.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(20).ToList();
+    }
+
+    private void OnCategorySuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is string name) AppendCategory(name);
+        sender.Text = "";
+    }
+
+    private void OnCategorySuggestQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        string name = (args.QueryText ?? sender.Text ?? "").Trim();
+        if (name.Length > 0) AppendCategory(name);
+        sender.Text = "";
+    }
+
+    private void AppendCategory(string name)
+    {
+        if (_syncingVm || string.IsNullOrWhiteSpace(name)) return;
+        var current = LibraryStore.ParseNameList(CategoriesBox.Text);
+        if (!current.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))) current.Add(name.Trim());
+        CategoriesBox.Text = string.Join("、", current);
+        Vm.SetEditField("Categories", CategoriesBox.Text);
     }
 
     private static string EditFieldKeyOf(string controlName, string suffix)
