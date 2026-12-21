@@ -61,13 +61,15 @@ public sealed partial class MainWindow : Window, IDisposable
     private readonly PlaybackSourceMachine _source;
     private readonly PlayerController _playerController;
     private readonly VideoOpener _videoOpener;
+    private readonly EditSessionController _editSession;
     private string? _startupFile;
     private bool _startEdit, _suppressQualityEvents, _closing, _allowClose, _confirmCloseShowing;
     private bool _isSelfTestRun;
     private IntPtr _mainHwnd, _mpvHwnd;
     /// <summary>播放器只读转发：播放控制归 <see cref="_playerController"/>，窗口与自测经此读取当前播放器。</summary>
     private IPlaybackSourcePlayer? _player => _playerController.Player;
-    private KeyframeSession? _keyframeSession;
+    /// <summary>当前关键帧会话只读转发：会话归 <see cref="_editSession"/>，窗口与自测经此观察。</summary>
+    private KeyframeSession? _keyframeSession => _editSession.KeyframeSession;
     /// <summary>当前打开条目 id 只读转发：打开链路归 <see cref="_videoOpener"/>。</summary>
     private long? _currentEntryId => _videoOpener.CurrentEntryId;
     /// <summary>当前打开媒体信息只读转发：打开链路归 <see cref="_videoOpener"/>，窗口与自测经此读取。</summary>
@@ -124,6 +126,38 @@ public sealed partial class MainWindow : Window, IDisposable
             status => LibraryView.Workspace.SetStatus(status),
             LibraryView.Workspace.RecordWatchAsync,
             ConfirmOpenNewFileAsync);
+        _editSession = new EditSessionController(
+            _vm,
+            _edit,
+            _visuals,
+            _source,
+            _tools,
+            _playerController,
+            _videoOpener,
+            _nav,
+            _dispatcher,
+            Timeline,
+            EditPanel,
+            TimelineZoomBar,
+            () => _closing,
+            IsTextInputFocused,
+            () => _showWaveform,
+            () => _showThumbnails,
+            () => _mediaInfo,
+            ShowPlayerSurface,
+            ShowLibrarySurface,
+            ShowLibraryView,
+            SyncShellChrome,
+            RepositionChild,
+            UpdateZoomUi,
+            UpdateEditTimelineHeight,
+            SyncEditState,
+            SyncDisplayFlagsFromConfig,
+            SyncTimelineInteractionSettings,
+            ApplyResponsiveLayout,
+            RefreshLibraryAsync,
+            Observe,
+            message => LibraryView.Workspace.SetDetailMessage(message));
         SegmentList.ItemsSource = _vm.Segments;
         Timeline.ScrubStarted += _playerController.HandleScrubStarted;
         Timeline.ScrubPreview += _playerController.HandleScrubPreview;
@@ -816,7 +850,6 @@ public sealed partial class MainWindow : Window, IDisposable
         _closing = true;
         _playerController.SaveWatchProgressNow();
         _source.CancelProxyJob();
-        StopKeyframeSession();
         try
         {
             // 关闭阶段只清理剪辑会话，不触发页面导航与媒体库刷新

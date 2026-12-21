@@ -19,10 +19,12 @@ public sealed partial class MainWindow
 
     private readonly EditWorkspace _edit;
     private readonly TimelineVisualSession _visuals;
-    private int _editGeneration;
-    private bool _editAwaitingVideo, _syncingEdit, _suppressZoomUi;
+    private bool _syncingEdit, _suppressZoomUi;
     private bool _showThumbnails = true, _showWaveform = true;
     private string _reportedStripError = "", _reportedWaveError = "";
+
+    /// <summary>剪辑台等待视频态只读转发：会话归 <see cref="_editSession"/>，窗口与自测经此读取。</summary>
+    private bool _editAwaitingVideo => _editSession.IsEditAwaitingVideo;
 
     // 片段卡片拖拽排序（自绘插入指示线，手柄独占拖动避免误拖）
     private bool _draggingSegment;
@@ -63,49 +65,27 @@ public sealed partial class MainWindow
             Observe(RunExportInteractiveAsync(), "export");
     }
 
-    private void OnCtrlZ() => RunEditShortcut(() => _edit.Undo());
-    private void OnCtrlY() => RunEditShortcut(() => _edit.Redo());
-
-    private void RunEditShortcut(Action action)
-    {
-        if (IsTextInputFocused() || !_edit.IsEditing || _vm.IsExporting)
-            return;
-        action();
-    }
-
-    private void RunIfIdle(Action action)
-    {
-        if (!_vm.IsExporting)
-            action();
-    }
+    private void OnCtrlZ() => _editSession.Undo();
+    private void OnCtrlY() => _editSession.Redo();
 
     private static bool PathEquals(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-    private void OnEditExitClick(object sender, RoutedEventArgs e) => ExitEditMode();
-    private void OnEditSetStartClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.SetStartForSelectedSegment());
-    private void OnEditNewSegmentClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.StartNewSegmentFromPlayhead());
+    private void OnEditExitClick(object sender, RoutedEventArgs e) => _editSession.ExitEditMode();
+    private void OnEditSetStartClick(object sender, RoutedEventArgs e) => _editSession.SetStartForSelectedSegment();
+    private void OnEditNewSegmentClick(object sender, RoutedEventArgs e) => _editSession.StartNewSegmentFromPlayhead();
     private void OnEditOpenVideoClick(object sender, RoutedEventArgs e) => _ = _videoOpener.PickAndOpenAsync();
-    private void OnEditSetEndClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.SetEndFromPlayhead());
-    private void OnEditClearSelectionClick(object sender, RoutedEventArgs e) => _edit.ClearSelection();
-    private void OnEditRemoveSegmentClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.RemoveSelectedSegment());
+    private void OnEditSetEndClick(object sender, RoutedEventArgs e) => _editSession.SetEndFromPlayhead();
+    private void OnEditClearSelectionClick(object sender, RoutedEventArgs e) => _editSession.ClearSelection();
+    private void OnEditRemoveSegmentClick(object sender, RoutedEventArgs e) => _editSession.RemoveSelectedSegment();
 
     private void OnSegmentDeleteClick(object sender, RoutedEventArgs e)
     {
-        if (_vm.IsExporting)
-            return;
         if (sender is FrameworkElement { Tag: ClipSegment seg })
-        {
-            _edit.SelectSegment(seg);
-            _edit.RemoveSelectedSegment();
-        }
+            _editSession.SelectAndRemoveSegment(seg);
     }
 
-    private void OnEditSplitClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.SplitAtPlayhead());
-    private void OnEditSortByStartClick(object sender, RoutedEventArgs e)
-    {
-        if (!_vm.IsExporting && _vm.IsEditing)
-            _edit.SortSegmentsByStartTime();
-    }
+    private void OnEditSplitClick(object sender, RoutedEventArgs e) => _editSession.SplitAtPlayhead();
+    private void OnEditSortByStartClick(object sender, RoutedEventArgs e) => _editSession.SortSegmentsByStartTime();
 
     private void OnSegmentDragHandlePressed(object sender, PointerRoutedEventArgs e)
     {
@@ -270,8 +250,8 @@ public sealed partial class MainWindow
             (SegmentDropIndicator.Visibility, SegmentDropIndicator.Opacity) = (Visibility.Collapsed, 1.0);
     }
 
-    private void OnEditUndoClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.Undo());
-    private void OnEditRedoClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.Redo());
+    private void OnEditUndoClick(object sender, RoutedEventArgs e) => _editSession.Undo();
+    private void OnEditRedoClick(object sender, RoutedEventArgs e) => _editSession.Redo();
     private void OnThumbnailToggleClick(object sender, RoutedEventArgs e)
         => SetEditDisplayFlags(ThumbToggle.IsChecked == true, _showWaveform, persist: true);
     private void OnWaveformToggleClick(object sender, RoutedEventArgs e)
@@ -309,7 +289,7 @@ public sealed partial class MainWindow
         if (Timeline is not null)
         {
             if (_edit.IsEditing)
-                UpdateEditKeyframeText();
+                _editSession.RefreshKeyframeText();
             else if (_editAwaitingVideo)
                 Timeline.WaveformPlaceholder = showWaveform ? "打开视频后生成声波图" : "";
         }
@@ -352,7 +332,7 @@ public sealed partial class MainWindow
                 _vm.ReportEditFeedback("声波图生成失败：" + state.WaveError, severity: EditFeedbackSeverity.Warning);
         }
         if (_edit.IsEditing)
-            UpdateEditKeyframeText();
+            _editSession.RefreshKeyframeText();
     }
 
     private void OnEditClearSegmentsClick(object sender, RoutedEventArgs e)
@@ -547,218 +527,17 @@ public sealed partial class MainWindow
     private void OnEditCancelExportClick(object sender, RoutedEventArgs e) => _edit.CancelExport();
     private void OnEditSystemPlayerClick(object sender, RoutedEventArgs e) => OpenCurrentInSystemPlayer();
 
-    public Task<bool> EnterEditModeAsync()
-    {
-        if (_closing)
-            return Task.FromResult(false);
-        _nav.RequestEdit();
-        SyncDisplayFlagsFromConfig();
-        SyncTimelineInteractionSettings();
-        ApplyResponsiveLayout();
-        if (_player is not { IsInitialized: true } || _source.OriginalPath == null || !_vm.HasFile)
-        {
-            // 无视频也可进入剪辑台：显示空剪辑壳，视频从剪辑台内打开后再启动会话
-            ShowPlayerSurface();
-            SyncShellChrome();
-            (EditPanel.Visibility, TimelineZoomBar.Visibility) = (Visibility.Visible, Visibility.Visible);
-            _editAwaitingVideo = true;
-            UpdateEditTimelineHeight();
-            Timeline.ResetZoom();
-            UpdateZoomUi();
-            Timeline.ShowKeyframes = true;
-            _visuals.End();
-            Timeline.WaveformPlaceholder = _showWaveform ? "打开视频后生成声波图" : "";
-            RepositionChild();
-            _vm.EditSourceText = "尚未打开视频 · 点击「打开视频…」或拖入视频";
-            (_vm.Keyframes, _vm.KeyframesReady) = (Array.Empty<double>(), false);
-            SyncEditState();
-            _vm.ReportStatus("已进入剪辑台：请点击「打开视频…」或拖入视频");
-            return Task.FromResult(true);
-        }
-        _editAwaitingVideo = false;
-        ShowPlayerSurface();
-        SyncShellChrome();
-        Timeline.ShowKeyframes = true;
-        _editGeneration++;
-        int gen = _editGeneration;
-        (EditPanel.Visibility, TimelineZoomBar.Visibility) = (Visibility.Visible, Visibility.Visible);
-        Timeline.ResetZoom();
-        UpdateZoomUi();
-        _vm.EditSourceText = $"{Path.GetFileName(_source.OriginalPath)} · {MediaProbe.BuildSummary(_mediaInfo)}";
-        (_vm.KeyframesReady, _vm.Keyframes) = (false, Array.Empty<double>());
-        _visuals.End();
+    /// <summary>进入剪辑台：剪辑会话生命周期归 <see cref="_editSession"/>，窗口与自测经此转发。</summary>
+    public Task<bool> EnterEditModeAsync() => _editSession.EnterEditModeAsync();
 
-        // 关键帧只在进入剪辑台后才开始解析：播放态不解析；退出剪辑即停止
-        StopKeyframeSession();
-        string path = _source.OriginalPath;
-        KeyframeSession? session = null;
-        if (_tools.FfprobePath.Length > 0)
-        {
-            var cfg = AppServices.Settings.Current;
-            session = new KeyframeSession(
-                _tools.FfprobePath, path, AppServices.Keyframes,
-                windowRadiusSeconds: cfg.KeyframeWindowSeconds, threads: cfg.KeyframeThreads);
-            _keyframeSession = session;
-            session.Changed += list => _dispatcher.TryEnqueue(() => OnEditKeyframesChanged(session, list, gen));
-            session.Start();
-            session.RequestWindow(_player?.Position ?? 0);
-        }
-        IReadOnlyList<double> kfs = session?.Snapshot() ?? Array.Empty<double>();
-        _vm.Keyframes = kfs;
-        _edit.BeginSession(path, _source.Duration, kfs);
-        // 会话开始后 _edit.IsEditing 才为 true：此时再刷新一次缩放 UI，滑块与视口条才进入可用态。
-        UpdateZoomUi();
-        UpdateEditTimelineHeight();
-        if (_source.Fingerprint.Length > 0)
-            _visuals.Begin(new TimelineVisualInput(path, _source.Fingerprint, _source.Duration));
-        if (session is null)
-        {
-            // 无 ffprobe：直接进入就绪（空列表），由校验给出提示
-            _vm.KeyframesReady = true;
-        }
-        else if (session.IsComplete)
-        {
-            // 缓存命中时后台任务可能在快照与完成判定之间结束：完成判定后重新取快照，避免界面拿到空列表
-            kfs = session.Snapshot();
-            _vm.Keyframes = kfs;
-            _vm.KeyframesReady = true;
-            _edit.SetKeyframes(kfs, complete: true);
-            UpdateEditKeyframeText();
-        }
-        UpdateEditKeyframeText();
-        RepositionChild();
-        DiagLog.Write(
-            $"edit enter: path={path} duration={_source.Duration:0.000} keyframes={kfs.Count} complete={session?.IsComplete} " +
-            $"thumbnails={_showThumbnails} waveform={_showWaveform}");
-        return Task.FromResult(true);
-    }
+    /// <summary>退出剪辑台：剪辑会话生命周期归 <see cref="_editSession"/>，窗口与自测经此转发。</summary>
+    public void ExitEditMode() => _editSession.ExitEditMode();
 
-    private void OnEditKeyframesChanged(KeyframeSession session, IReadOnlyList<double> list, int gen)
-    {
-        if (_closing || gen != _editGeneration || !_edit.IsEditing || !ReferenceEquals(_keyframeSession, session))
-            return;
-        _vm.Keyframes = list;
-        bool complete = session.IsComplete, wasReady = _vm.KeyframesReady;
-        _vm.KeyframesReady = complete;
-        _edit.SetKeyframes(list, complete);
-        if (complete && !wasReady)
-            DiagLog.Write($"edit keyframes complete: count={list.Count}; path={session.FilePath}");
-        UpdateEditKeyframeText();
-    }
+    /// <summary>只清理剪辑会话与剪辑台控件：会话归 <see cref="_editSession"/>，窗口与自测经此转发。</summary>
+    private void TeardownEditSession() => _editSession.TeardownEditSession();
 
-    private void StopKeyframeSession()
-    {
-        _keyframeSession?.Dispose();
-        _keyframeSession = null;
-    }
-
-    private void UpdateEditKeyframeText()
-    {
-        if (!_edit.IsEditing)
-            return;
-        var kfs = _vm.Keyframes;
-        string kfPart = !_vm.KeyframesReady ? $"关键帧 {kfs.Count} 个，补齐中…"
-            : kfs.Count > 0 ? $"关键帧 {kfs.Count} 个（{kfs[0]:0.000}s … {kfs[^1]:0.000}s）· 时长 {_source.Duration:0.000}s"
-            : "未获取到关键帧列表（检查 ffprobe），无法校验裁剪点";
-        var visual = _visuals.Snapshot;
-        string thumbPart = visual.StripPhase switch
-        {
-            TimelineVisualStripPhase.Disabled => " · 缩略图已关闭",
-            TimelineVisualStripPhase.Ready => $" · 缩略图条 {ThumbnailService.StripFrames} 帧",
-            TimelineVisualStripPhase.Failed => " · 缩略图条生成失败",
-            TimelineVisualStripPhase.Loading when visual.StripFramesReady > 0 => $" · 缩略图条 {visual.StripFramesReady}/{ThumbnailService.StripFrames} 帧…",
-            _ => " · 缩略图条加载中…",
-        };
-        string wavePart = visual.WavePhase switch
-        {
-            TimelineVisualWavePhase.Disabled => " · 声波图已关闭",
-            TimelineVisualWavePhase.Failed => " · 声波图生成失败",
-            TimelineVisualWavePhase.Ready => " · 声波图已生成",
-            TimelineVisualWavePhase.NoAudio => " · 无音频",
-            _ => " · 声波图加载中…",
-        };
-        _vm.EditKeyframeText = kfPart + thumbPart + wavePart;
-    }
-
-    /// <summary>退出剪辑台按钮/Esc：清理剪辑会话并回到进入前的来源页（媒体库或播放页）。</summary>
-    public void ExitEditMode()
-    {
-        if (!_edit.IsEditing && !_editAwaitingVideo)
-            return;
-        bool wasEditPage = _nav.Page == ShellPage.Edit;
-        TeardownEditSession();
-        if (!wasEditPage)
-        {
-            RepositionChild();
-            return;
-        }
-        _nav.ExitEdit();
-        if (_nav.Page == ShellPage.Player)
-        {
-            ShowPlayerSurface();
-            RepositionChild();
-        }
-        else
-        {
-            _playerController.PauseForPlayerHidden();
-            ShowLibrarySurface();
-            Observe(RefreshLibraryAsync(), "library refresh");
-        }
-        SyncShellChrome();
-    }
-
-    /// <summary>只清理剪辑会话与剪辑台控件（不改变页面、不导航）；供导航、换文件与打开播放页前调用。</summary>
-    private void TeardownEditSession()
-    {
-        if (!_edit.IsEditing && !_editAwaitingVideo)
-            return;
-        _editAwaitingVideo = false;
-        Timeline.ShowKeyframes = false;
-        if (_edit.IsEditing)
-        {
-            StopKeyframeSession();
-            _vm.KeyframesReady = false;
-            _visuals.End();
-            _editGeneration++;
-            _edit.EndSession();
-        }
-        else
-            _visuals.End();
-        (EditPanel.Visibility, TimelineZoomBar.Visibility, Timeline.Height) = (Visibility.Collapsed, Visibility.Collapsed, 40);
-        Timeline.ResetZoom();
-        UpdateZoomUi();
-        RepositionChild();
-    }
-
-    private async Task OpenEntryInEditorAsync(LibraryEntry entry)
-    {
-        if (!entry.IsOnline && !File.Exists(entry.FilePath))
-        {
-            LibraryView.Workspace.SetDetailMessage("原片处于丢失状态，无法进入剪辑台：" + entry.FilePath);
-            return;
-        }
-        if (_edit.IsEditing || _editAwaitingVideo)
-            TeardownEditSession();
-        _nav.OpenEntryInEdit();
-        ShowPlayerSurface();
-        SyncShellChrome();
-        if (!await _playerController.EnsureReadyAsync())
-        {
-            _vm.ReportStatus("播放器尚未就绪，无法进入剪辑台");
-            _nav.GoLibrary();
-            ShowLibraryView();
-            return;
-        }
-        await _videoOpener.OpenFileAsync(entry.FilePath);
-        bool loaded = await WaitUntilAsync(
-            () => _vm.HasFile && _player is not null && PathEquals(_player.CurrentPath, Path.GetFullPath(entry.FilePath)), 15000, 30);
-        if (!loaded)
-        {
-            _vm.ReportStatus("打开原片超时，无法进入剪辑台：" + entry.FilePath);
-            return;
-        }
-        _ = await EnterEditModeAsync();
-    }
+    /// <summary>条目进入剪辑台：打开链路与剪辑会话归 <see cref="_editSession"/>，窗口与自测经此转发。</summary>
+    private Task OpenEntryInEditorAsync(LibraryEntry entry) => _editSession.OpenEntryInEditorAsync(entry);
 
     private void HandleTimelineZoomChanged()
     {

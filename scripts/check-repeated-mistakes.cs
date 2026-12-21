@@ -36,7 +36,7 @@
 //  33. tests/ XML configs (*.runsettings, *.csproj) must stay well-formed: XML comments cannot contain "--" (error names file:line). [working tree]
 //  34. Live surfaces only name existing test sources: tests/ClipVault.Tests/... paths and *Tests identifiers must match a real file or [TestClass] under tests/. [working tree]
 //  35. Tests stay on MSTest only; RunSettingsFilePath is ClipVault.Tests.runsettings (default filter TestCategory!=EndToEnd) with ClipVault.Tests.e2e.runsettings selecting EndToEnd; every [TestClass] carries [TestCategory("Unit"|"Integration"|"EndToEnd")] except TestEnvironment. [working tree]
-//  36. KeyframeSession may only be created in src/ClipVault.Win/MainWindow.Edit.cs; open and playback paths must not parse keyframes; selftests guard both. [both trees]
+//  36. KeyframeSession may only be created in src/ClipVault.Win/EditSessionController.cs; open and playback paths must not parse keyframes; selftests guard both. [both trees]
 //  37. Keyframe/cache tuning defaults and ranges live only in AppConfig (Default*/Min*/Max* constants): no numeric literals in media layer or settings dialog, no second Default* constant. [both trees]
 //  38. Automated selftests never launch the OS shell association: Core.Verification and src/ClipVault.Win/SelfTest pass a launcher callback to SystemPlayer.Open (never null); M4-style button checks set SystemOpenLauncherOverride first; production's user-initiated shell open stays intact. [both trees]
 //  39. scripts/gate.cs disables dotnet CLI telemetry for all child processes (Environment.SetEnvironmentVariable("DOTNET_CLI_TELEMETRY_OPTOUT", "1")) so timed steps do not flake on a ~10s network telemetry timeout. [both trees]
@@ -1672,7 +1672,7 @@ static List<string> CheckPrivateKeys(string root) => Collect(e =>
 
 static List<string> CheckKeyframeSessionScope(string root, string? gitRef) => Collect(e =>
 {
-    const string editOwner = WinSrc + "/MainWindow.Edit.cs";
+    const string editOwner = WinSrc + "/EditSessionController.cs";
     string marker = "new " + "KeyframeSession(";
     ForLines(SourceFiles(root, gitRef, ["*.cs"]), (rel, lineno, line) =>
     {
