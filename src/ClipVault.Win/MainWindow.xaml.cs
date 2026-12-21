@@ -115,8 +115,11 @@ public sealed partial class MainWindow : Window, IDisposable
             // 只挂接存储；首次进入媒体库时异步加载，避免构造期在 UI 线程扫描文件状态
             LibraryView.Workspace.AttachStore(AppServices.Library);
         }
+        LibraryView.OpenVideoRequested += () => Observe(PickAndOpenAsync(), "open video");
         LibraryView.OpenInPlayerRequested += entry => Observe(OpenEntryInPlayerAsync(entry), "open entry");
+        LibraryView.PlaySelectedRequested += entry => Observe(PlaySelectedEntryAsync(entry), "play selected");
         LibraryView.EditRequested += entry => Observe(OpenEntryInEditorAsync(entry), "open entry editor");
+        LibraryView.EditSelectedRequested += entry => Observe(OpenEntryInEditorAsync(entry), "edit selected");
         LibraryView.SystemOpenRequested += OpenEntryWithSystemPlayer;
         InitQualityOptions();
         SyncShellChrome();
@@ -128,7 +131,6 @@ public sealed partial class MainWindow : Window, IDisposable
         ApplyVmState();
         AddAccelerator(Windows.System.VirtualKey.O, Windows.System.VirtualKeyModifiers.Control, () => _ = PickAndOpenAsync());
         AddAccelerator(Windows.System.VirtualKey.L, Windows.System.VirtualKeyModifiers.Control, ShowLibraryView);
-        AddAccelerator(Windows.System.VirtualKey.P, Windows.System.VirtualKeyModifiers.Control, OnCtrlP);
         AddAccelerator(Windows.System.VirtualKey.S, Windows.System.VirtualKeyModifiers.Control, OnCtrlS);
         AddAccelerator(Windows.System.VirtualKey.E,
             Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, OnCtrlShiftE);
@@ -413,32 +415,18 @@ public sealed partial class MainWindow : Window, IDisposable
         LibraryRoot.Visibility = Visibility.Visible;
     }
 
-    /// <summary>渲染顶栏导航高亮与画质档位可见性：画质档位只在播放页/剪辑台出现。</summary>
+    /// <summary>播放条按页显隐：返回媒体库/剪辑当前视频只在播放页出现；画质档位只在播放页与剪辑台出现。</summary>
     private void SyncShellChrome()
     {
-        if (LibraryButton is null || QualityPanel is null)
+        if (BackToLibraryButton is null || QualityPanel is null)
             return;
-        ApplyNavHighlight(LibraryButton, _nav.Page == ShellPage.Library);
-        ApplyNavHighlight(PlayerNavButton, _nav.Page == ShellPage.Player);
-        ApplyNavHighlight(EditToggleButton, _nav.Page == ShellPage.Edit);
+        bool player = _nav.Page == ShellPage.Player;
+        BackToLibraryButton.Visibility = Vis(player);
+        EditCurrentVideoButton.Visibility = Vis(player);
         QualityPanel.Visibility = Vis(_nav.ShowQualityPicker);
-        ToolTipService.SetToolTip(PlayerNavButton, _nav.HasVideo ? "去播放页（Ctrl+P）" : "去播放页（需先从媒体库播放视频）");
-    }
-
-    private static void ApplyNavHighlight(Button button, bool active)
-    {
-        if (active)
-        {
-            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? style) && style is Style s)
-                button.Style = s;
-            else
-                button.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        }
-        else
-        {
-            button.ClearValue(FrameworkElement.StyleProperty);
-            button.ClearValue(Control.FontWeightProperty);
-        }
+        bool wide = (Root.ActualWidth > 0 ? Root.ActualWidth : 1200) >= 1440;
+        PlaybackBadgeTextBlock.Visibility = Vis(wide && _nav.Page != ShellPage.Library);
+        VolumeTextBlock.Visibility = Vis(wide || Root.ActualWidth <= 0 || Root.ActualWidth >= 1080);
     }
 
     private async Task RefreshLibraryAsync()
@@ -448,43 +436,13 @@ public sealed partial class MainWindow : Window, IDisposable
         DiagLog.Write($"library ready: entries={LibraryView.Workspace.ViewModel.Entries.Count}; root={AppServices.Layout.Root}");
     }
 
-    private void OnShowLibraryClick(object sender, RoutedEventArgs e) => ShowLibraryView();
+    private void OnBackToLibraryClick(object sender, RoutedEventArgs e) => ShowLibraryView();
 
-    private void OnPlayerNavClick(object sender, RoutedEventArgs e) => GoPlayerFromNav();
-
-    private void GoPlayerFromNav()
+    private void OnEditCurrentVideoClick(object sender, RoutedEventArgs e)
     {
         if (_nav.Page == ShellPage.Player)
-            return;
-        if (!_nav.RequestPlayer())
-        {
-            _vm.ReportStatus("请先从媒体库选择视频并在应用内播放");
-            if (_nav.Page != ShellPage.Library)
-                ShowLibraryView();
-            else
-                SyncShellChrome();
-            return;
-        }
-        if (_edit.IsEditing || _editAwaitingVideo)
-            TeardownEditSession();
-        ShowPlayerSurface();
-        SyncShellChrome();
+            Observe(EnterEditModeAsync(), "enter edit");
     }
-
-    private void OnEditNavClick(object sender, RoutedEventArgs e)
-    {
-        if (_nav.Page == ShellPage.Edit)
-            return;
-        Observe(EnterEditModeAsync(), "enter edit");
-    }
-
-    private void OnCtrlP()
-    {
-        if (!IsTextInputFocused())
-            GoPlayerFromNav();
-    }
-
-    private async void OnOpenClick(object sender, RoutedEventArgs e) => await PickAndOpenAsync();
 
     private async Task PickAndOpenAsync()
     {
@@ -1014,6 +972,49 @@ public sealed partial class MainWindow : Window, IDisposable
         }
         else
             _vm.ReportStatus("播放器尚未就绪，请稍后重试");
+    }
+
+    /// <summary>媒体库「播放选中」：按当前选中条目播放；同一条目已加载则回到播放页继续播放，不同条目则加载新条目并播放。</summary>
+    private async Task PlaySelectedEntryAsync(LibraryEntry entry)
+    {
+        if (!entry.HasOriginalFile || !File.Exists(entry.FilePath))
+        {
+            LibraryView.Workspace.SetDetailMessage("原片处于丢失状态，无法在应用内播放：" + entry.FilePath);
+            return;
+        }
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(entry.FilePath);
+        }
+        catch
+        {
+            fullPath = entry.FilePath;
+        }
+        if (_player is { IsInitialized: true } && _vm.HasFile
+            && _source.OriginalPath is { Length: > 0 } loaded && PathEquals(loaded, fullPath))
+        {
+            if (_edit.IsEditing || _editAwaitingVideo)
+                TeardownEditSession();
+            _nav.OpenVideoInPlayer();
+            ShowPlayerSurface();
+            SyncShellChrome();
+            ResumePlayerPlayback();
+            return;
+        }
+        await OpenEntryInPlayerAsync(entry);
+    }
+
+    private void ResumePlayerPlayback()
+    {
+        if (_player is null || !_vm.HasFile || !_player.IsPaused)
+            return;
+        bool atEnd = _player.EofReached || _vm.IsEnded
+                     || (_source.Duration > 0 && _player.Position >= _source.Duration - 0.05);
+        if (atEnd)
+            _player.SeekExact(0);
+        _player.SetPaused(false);
+        ApplyPlaybackUi(false, false, atEnd ? 0 : null);
     }
 
     private void OpenEntryWithSystemPlayer(LibraryEntry entry)

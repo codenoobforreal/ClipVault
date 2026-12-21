@@ -304,41 +304,69 @@ public sealed partial class MainWindow
                 $"ActivityList存在={hasActivityList}，RecentEntries存在={hasRecentEntries}，" +
                 $"FavoriteCheck存在={hasFavoriteCheck}，RatingBox存在={hasRatingBox}，RatingStars存在={hasRatingStars}");
 
-            // 从媒体库进入剪辑台 → 点顶栏「剪辑台」不退出、仍编辑中 → 点顶栏「媒体库」回媒体库 → 点顶栏「播放」去播放页而不是剪辑台
+            // ---------- 8b2. 媒体库为根：播放选中/返回媒体库/剪辑当前视频/编辑布局 ----------
+            await PlaySelectedEntryAsync(afterReprobe);
+            await WaitUntilAsync(() => _nav.Page == ShellPage.Player && _player is { IsInitialized: true, IsPaused: false }, 5000, 30);
+            ShellPage playSamePage = _nav.Page;
+            Visibility playSameBack = BackToLibraryButton.Visibility, playSameEditBtn = EditCurrentVideoButton.Visibility;
+            Visibility playSameQuality = QualityPanel.Visibility;
+            bool sameEntryResume = playSamePage == ShellPage.Player && PlayerRoot.Visibility == Visibility.Visible
+                && LibraryRoot.Visibility != Visibility.Visible && playSameBack == Visibility.Visible
+                && playSameEditBtn == Visibility.Visible && playSameQuality == Visibility.Visible
+                && _player is { IsPaused: false };
+            OnBackToLibraryClick(this, new RoutedEventArgs());
+            ShellPage backLibPage = _nav.Page;
+            Visibility backLibPlayer = PlayerRoot.Visibility, backLibQuality = QualityPanel.Visibility;
+            bool backToLibraryOk = backLibPage == ShellPage.Library && backLibPlayer != Visibility.Visible
+                && LibraryRoot.Visibility == Visibility.Visible && backLibQuality != Visibility.Visible
+                && _player is { IsPaused: true };
+            report.AddCheck("媒体库「播放选中」同条目回播放页继续播放；返回媒体库暂停并保存进度、隐藏画质档位",
+                sameEntryResume && backToLibraryOk,
+                $"同条目播放：页面={playSamePage}，BackToLibrary={playSameBack}，EditCurrentVideo={playSameEditBtn}，QualityPanel={playSameQuality}，播放中={sameEntryResume}；" +
+                $"返回媒体库：页面={backLibPage}，PlayerRoot={backLibPlayer}，QualityPanel={backLibQuality}，已暂停={backToLibraryOk}");
+
             await OpenEntryInEditorAsync(afterReprobe);
             await WaitUntilAsync(() => _edit.IsEditing, 8000, 30);
-            ShellPage editEntryPage = _nav.Page;
-            bool editStarted = _edit.IsEditing && editEntryPage == ShellPage.Edit && QualityPanel.Visibility == Visibility.Visible;
-            OnEditNavClick(this, new RoutedEventArgs());
-            ShellPage editStayPage = _nav.Page;
-            Visibility editStayPanel = EditPanel.Visibility;
-            bool editStay = _edit.IsEditing && editStayPage == ShellPage.Edit && editStayPanel == Visibility.Visible;
-            ShowLibraryView();
-            ShellPage backLibraryPage = _nav.Page;
-            Visibility backLibraryQuality = QualityPanel.Visibility;
-            bool backToLibrary = backLibraryPage == ShellPage.Library && LibraryRoot.Visibility == Visibility.Visible
-                && PlayerRoot.Visibility != Visibility.Visible && !_edit.IsEditing && backLibraryQuality != Visibility.Visible;
-            GoPlayerFromNav();
-            ShellPage navPlayerPage = _nav.Page;
-            Visibility navPlayerEditPanel = EditPanel.Visibility, navPlayerQuality = QualityPanel.Visibility;
-            bool playerNotEdit = navPlayerPage == ShellPage.Player && PlayerRoot.Visibility == Visibility.Visible
-                && navPlayerEditPanel != Visibility.Visible && navPlayerQuality == Visibility.Visible
-                && LibraryRoot.Visibility != Visibility.Visible && !_edit.IsEditing;
-            report.AddCheck("导航：剪辑中点剪辑台保持不动，点媒体库回媒体库，再点播放进播放页而非剪辑台",
-                editStarted && editStay && backToLibrary && playerNotEdit,
-                $"进入剪辑={editStarted}，再点剪辑台保持={editStay}，点媒体库回媒体库={backToLibrary}，点播放进播放页={playerNotEdit}（页面={navPlayerPage}，EditPanel={navPlayerEditPanel}，QualityPanel={navPlayerQuality}）");
-
-            // 从播放页进剪辑台 → 退出回播放页（来源页返回）
-            _ = await EnterEditModeAsync();
-            ShellPage editOriginPage = _nav.EditReturnPage;
-            bool fromPlayerToEdit = _edit.IsEditing && _nav.Page == ShellPage.Edit && editOriginPage == ShellPage.Player;
+            ShellPage editLibPage = _nav.Page;
+            Visibility editLibBack = BackToLibraryButton.Visibility, editLibQuality = QualityPanel.Visibility;
+            double editLibHeight = Timeline.Height;
+            bool editFromLibraryOk = editLibPage == ShellPage.Edit && editLibBack != Visibility.Visible
+                && editLibQuality == Visibility.Visible && editLibHeight == 110;
             ExitEditMode();
-            ShellPage exitPage = _nav.Page;
-            Visibility exitEditPanel = EditPanel.Visibility;
-            bool exitToPlayer = !_edit.IsEditing && exitPage == ShellPage.Player && PlayerRoot.Visibility == Visibility.Visible
-                && exitEditPanel != Visibility.Visible;
-            report.AddCheck("导航：播放页进剪辑台，退出回播放页", fromPlayerToEdit && exitToPlayer,
-                $"进入剪辑={fromPlayerToEdit}（来源页={editOriginPage}），退出后页面={exitPage}，EditPanel={exitEditPanel}");
+            ShellPage exitLibPage = _nav.Page;
+            bool exitToLibraryOk = !_edit.IsEditing && exitLibPage == ShellPage.Library && PlayerRoot.Visibility != Visibility.Visible;
+            report.AddCheck("媒体库「剪辑选中」进剪辑台（返回按钮隐藏、画质可见），退出回媒体库",
+                editFromLibraryOk && exitToLibraryOk,
+                $"进入剪辑：页面={editLibPage}，BackToLibrary={editLibBack}，QualityPanel={editLibQuality}，Timeline.Height={editLibHeight}；退出后页面={exitLibPage}");
+
+            await PlaySelectedEntryAsync(afterReprobe);
+            OnEditCurrentVideoClick(this, new RoutedEventArgs());
+            await WaitUntilAsync(() => _edit.IsEditing, 8000, 30);
+            ShellPage editFromPlayerPage = _nav.Page, editOrigin = _nav.EditReturnPage;
+            Visibility editPlayerQuality = QualityPanel.Visibility;
+            bool editFromPlayerOk = editFromPlayerPage == ShellPage.Edit && editOrigin == ShellPage.Player
+                && editPlayerQuality == Visibility.Visible;
+            ExitEditMode();
+            ShellPage exitPlayerPage = _nav.Page;
+            Visibility exitPlayerPanel = EditPanel.Visibility;
+            bool exitToPlayerOk = !_edit.IsEditing && exitPlayerPage == ShellPage.Player && exitPlayerPanel != Visibility.Visible;
+            report.AddCheck("播放页「剪辑当前视频」进剪辑台，退出回播放页",
+                editFromPlayerOk && exitToPlayerOk,
+                $"进入剪辑：页面={editFromPlayerPage}，来源页={editOrigin}，QualityPanel={editPlayerQuality}；退出后页面={exitPlayerPage}，EditPanel={exitPlayerPanel}");
+
+            ShowLibraryView();
+            await LibraryView.Workspace.ReloadAsync(afterReprobe.Id);
+            await LibraryView.Navigator.GoAsync(LibraryNavTarget.Entry(afterReprobe.Id));
+            await LibraryView.Navigator.SetEditingAsync(true);
+            await WaitUntilAsync(() => LibraryView.EntryEditHeaderVisibleInEdit, 3000, 20);
+            bool editHeaderOk = LibraryView.EntryEditHeaderVisibleInEdit;
+            double editScrollOffset = LibraryView.DetailEditScrollOffset;
+            string editHeaderSummary = LibraryView.Workspace.ViewModel.SelectedEntry?.TitleDisplay ?? "";
+            bool detailEditLayoutOk = editHeaderOk && Math.Abs(editScrollOffset) < 0.5 && editHeaderSummary.Length > 0;
+            await LibraryView.Navigator.SetEditingAsync(false);
+            report.AddCheck("编辑模式：固定标题栏含保存/取消，进入编辑滚动复位到顶部",
+                detailEditLayoutOk,
+                $"标题栏可见={editHeaderOk}，滚动偏移={editScrollOffset:0.0}，摘要=「{editHeaderSummary}」");
             ShowLibraryView();
 
             // ---------- 8c. 窗口拖放：AllowDrop + 落点处理器 ----------
@@ -420,6 +448,35 @@ public sealed partial class MainWindow
             report.Metrics["final_entry_count"] = reopened.CountEntries();
             report.AddCheck("清空后无残留条目/FTS/人员", allGone,
                 $"条目={reopened.CountEntries()}，FTS={Scalar(reopened.DbPath, "SELECT COUNT(*) FROM entries_fts")}，people={Scalar(reopened.DbPath, "SELECT COUNT(*) FROM people")}");
+
+            // ---------- 11. 切换条目后播放：点「播放选中」载入新条目而不是保留上次视频 ----------
+            string hevcPath = Path.Combine(Path.GetDirectoryName(videoPath)!, "clip_4k_hevc10.mp4");
+            if (!File.Exists(hevcPath)) throw new InvalidOperationException("缺少切换条目测试视频：" + hevcPath);
+            var probeA = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath);
+            string fpA = await Task.Run(() => Fingerprint.ComputeQuick(videoPath));
+            var entryA = reopened.Ingest(videoPath, probeA, fpA);
+            var probeB = await MediaProbe.ProbeAsync(_tools.FfprobePath, hevcPath);
+            string fpB = await Task.Run(() => Fingerprint.ComputeQuick(hevcPath));
+            var entryB = reopened.Ingest(hevcPath, probeB, fpB);
+            await LibraryView.Workspace.ReloadAsync();
+            ShowLibraryView();
+            await LibraryView.Workspace.ReloadAsync(entryB.EntryId);
+            long seqB = _source.FileLoadedSeq;
+            await PlaySelectedEntryAsync(reopened.GetById(entryB.EntryId)!);
+            bool loadedB = await WaitForFileLoadedAsync(seqB, 15000, hevcPath);
+            OnBackToLibraryClick(this, new RoutedEventArgs());
+            await LibraryView.Workspace.ReloadAsync(entryA.EntryId);
+            long seqA = _source.FileLoadedSeq;
+            await PlaySelectedEntryAsync(reopened.GetById(entryA.EntryId)!);
+            bool loadedA = await WaitForFileLoadedAsync(seqA, 15000, videoPath);
+            string switchedSource = _source.OriginalPath ?? "";
+            ShellPage switchedPage = _nav.Page;
+            bool switchedOk = loadedA && loadedB && PathEquals(switchedSource, videoPath)
+                && _player is not null && PathEquals(_player.CurrentPath, videoPath) && switchedPage == ShellPage.Player;
+            report.AddCheck("切换条目后「播放选中」载入新条目（不保留上次视频）",
+                switchedOk,
+                $"先播放={loadedB}（{Path.GetFileName(hevcPath)}），切换条目后加载={loadedA}，播放源=「{switchedSource}」，期望=「{videoPath}」，页面={switchedPage}");
+            ShowLibraryView();
         }
         catch (Exception ex)
         {

@@ -46,8 +46,15 @@ public sealed partial class MainWindow
 
     private void OnCtrlE()
     {
-        if (!IsTextInputFocused())
-            OnEditNavClick(this, new RoutedEventArgs());
+        if (IsTextInputFocused())
+            return;
+        if (_nav.Page == ShellPage.Player)
+        {
+            Observe(EnterEditModeAsync(), "enter edit");
+            return;
+        }
+        if (_nav.Page == ShellPage.Library && LibraryView.Workspace.ViewModel.SelectedEntry is { } entry)
+            Observe(OpenEntryInEditorAsync(entry), "edit selected");
     }
 
     private void OnCtrlShiftE()
@@ -479,13 +486,13 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>响应式三档：紧凑 &lt;1080（收起说明、收窄剪辑面板与工具栏）、标准 1080–1439、宽屏 ≥1440（展开说明/宽面板/更多片段高度）。</summary>
+    /// <summary>响应式三档：紧凑 &lt;1080（收起说明、收窄剪辑面板与播放条）、标准 1080–1439、宽屏 ≥1440（展开徽标/说明/宽面板）。</summary>
     private void ApplyResponsiveLayout()
     {
         if (Root is null || EditPanel is null)
             return;
         double width = Root.ActualWidth > 0 ? Root.ActualWidth : 1200;
-        bool compact = width < 1080, wide = width >= 1440;
+        bool compact = width < 1080, wide = width >= 1440, tightBar = width < 1200;
         EditPanel.Width = compact ? 288 : wide ? 400 : 344;
         if (SegmentList is not null)
             SegmentList.MaxHeight = compact ? 180 : wide ? 400 : 280;
@@ -496,23 +503,29 @@ public sealed partial class MainWindow
         if (EditSourceTextBlock is not null)
             EditSourceTextBlock.MaxLines = compact ? 1 : 2;
         if (ToolbarQualityLabel is not null)
-            ToolbarQualityLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            ToolbarQualityLabel.Visibility = tightBar ? Visibility.Collapsed : Visibility.Visible;
         if (QualityBox is not null)
-            QualityBox.Width = compact ? 150 : wide ? 210 : 180;
+            QualityBox.Width = compact ? 150 : wide ? 210 : 176;
         if (ProxyStatusTextBlock is not null)
-            ProxyStatusTextBlock.MaxWidth = compact ? 110 : wide ? 340 : 220;
+            ProxyStatusTextBlock.MaxWidth = compact ? 80 : wide ? 240 : 140;
         if (NoticeTextBlock is not null)
             NoticeTextBlock.MaxWidth = compact ? 180 : wide ? 480 : 360;
         if (Toolbar is not null)
-            Toolbar.Padding = compact ? new Thickness(12, 8, 12, 8) : new Thickness(16, 12, 16, 12);
+            Toolbar.Padding = compact ? new Thickness(12, 6, 12, 6) : new Thickness(16, 8, 16, 8);
         if (PlaybackBar is not null)
-            PlaybackBar.Padding = compact ? new Thickness(12, 4, 12, 10) : new Thickness(16, 4, 16, 12);
+            PlaybackBar.Padding = compact ? new Thickness(12, 4, 12, 8) : new Thickness(16, 6, 16, 10);
         if (TimelineZoomSlider is not null)
             TimelineZoomSlider.Width = compact ? 96 : 140;
         if (TimelineGestureHintTextBlock is not null)
             TimelineGestureHintTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
         if (MediaInfoTextBlock is not null)
             MediaInfoTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+        if (PlaybackBadgeTextBlock is not null)
+            PlaybackBadgeTextBlock.Visibility = Vis(wide && _nav.Page != ShellPage.Library);
+        if (VolumeTextBlock is not null)
+            VolumeTextBlock.Visibility = Vis(!compact);
+        if (VolumeSlider is not null)
+            VolumeSlider.Width = compact ? 86 : 110;
         RepositionChild();
         _dispatcher.TryEnqueue(RepositionChild);
     }

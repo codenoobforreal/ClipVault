@@ -9,10 +9,10 @@ public enum ShellPage
 }
 
 /// <summary>
-/// 壳层导航状态机：每个入口只表示“去某页”，不做切换开关。
-/// 规则：顶栏「媒体库」永远回媒体库；「播放页」需要已有已加载视频，否则拒绝（由界面提示从媒体库选片）；
-/// 「剪辑台」进入时记住来源页，退出剪辑台回到来源页（媒体库或播放页）；
-/// 从媒体库打开条目播放入播放页，打开剪辑入剪辑台；画质档位只在播放页与剪辑台可见。
+/// 壳层导航状态机：应用以媒体库为根，全局顶栏不再放页面切换按钮；
+/// 入口都在媒体库条目操作里（播放选中 / 剪辑选中 / 打开视频），播放页与剪辑台提供返回媒体库/退出。
+/// 规则：媒体库操作「播放」入播放页、「剪辑」入剪辑台并记来源页（媒体库）；从播放页进剪辑台则退出回播放页；
+/// 返回媒体库任何情况下都直达媒体库；画质档位只在播放页与剪辑台可见。
 /// </summary>
 public sealed class ShellNavigator
 {
@@ -46,14 +46,6 @@ public sealed class ShellNavigator
         return SetPage(ShellPage.Library);
     }
 
-    /// <summary>顶栏「播放页」：已加载视频才可进入；当前已在播放页或无视频时返回 false。</summary>
-    public bool RequestPlayer()
-    {
-        if (!HasVideo)
-            return false;
-        return SetPage(ShellPage.Player);
-    }
-
     /// <summary>从媒体库条目「在应用内播放」或工具栏打开视频：必定进入播放页（不是剪辑台）。</summary>
     public void OpenVideoInPlayer()
     {
@@ -62,7 +54,7 @@ public sealed class ShellNavigator
         SetPage(ShellPage.Player);
     }
 
-    /// <summary>顶栏「剪辑台」：进入并记录来源页；无视频也可进入空剪辑台。</summary>
+    /// <summary>从播放页「剪辑当前视频」进入剪辑台：来源页记为播放页；无视频也可进入空剪辑台。</summary>
     public bool RequestEdit()
     {
         if (Page == ShellPage.Edit)

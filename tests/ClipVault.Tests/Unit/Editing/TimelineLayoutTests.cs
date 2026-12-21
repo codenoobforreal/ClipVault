@@ -77,12 +77,15 @@ public sealed class TimelineLayoutTests
             (976, result.UsableWidth),
             (12, result.TrackX),
             (976, result.TrackWidth),
-            (6, result.TrackHeight),
+            (16, result.TrackHeight),
             (52, result.TrackY),
-            (43, result.SegmentAreaY),
-            (18, result.SegmentAreaHeight),
-            (42, result.DraftAreaY),
-            (20, result.DraftAreaHeight),
+            (44, result.TrackTop),
+            (60, result.TrackBottom),
+            (1, result.TrackLaneCount),
+            (44, result.SegmentAreaY),
+            (16, result.SegmentAreaHeight),
+            (44, result.DraftAreaY),
+            (16, result.DraftAreaHeight),
             (12, result.SecondsToX(0)),
             (500, result.SecondsToX(30)),
             (988, result.SecondsToX(60)),
@@ -105,8 +108,10 @@ public sealed class TimelineLayoutTests
             (976, full.StripWidth),
             (44, full.StripHeight),
             (89, full.TrackY),
-            (2, full.SegmentAreaY),
-            (44, full.SegmentAreaHeight),
+            (81, full.TrackTop),
+            (97, full.TrackBottom),
+            (81, full.SegmentAreaY),
+            (16, full.SegmentAreaHeight),
             (2, full.DraftAreaY),
             (44, full.DraftAreaHeight));
         var medium = Compute(FitView(), FullStrip(0, 60), height: 50);
@@ -114,7 +119,7 @@ public sealed class TimelineLayoutTests
         Close((26, medium.StripHeight));
         var shortLayout = Compute(FitView(), FullStrip(0, 60), height: 43);
         Assert.IsFalse(shortLayout.ShowStrip || shortLayout.ShowFullStrip);
-        Close((23.5, shortLayout.TrackY), (14.5, shortLayout.SegmentAreaY));
+        Close((23.5, shortLayout.TrackY), (15.5, shortLayout.SegmentAreaY));
     }
 
     [TestMethod]
@@ -140,8 +145,8 @@ public sealed class TimelineLayoutTests
         Eq((-1, mismatched.HitSegment(250, 10)), (0, mismatched.HitSegment(250, 52)));
         var matched = Compute(ZoomedView(), FullStrip(20, 25), segments: segments);
         Assert.IsTrue(matched.StripRangeMatches && matched.ShowStrip);
-        Close((89, matched.TrackY));
-        Eq((0, matched.HitSegment(250, 20)), (-1, matched.HitSegment(250, 52)));
+        Close((89, matched.TrackY), (81, matched.SegmentAreaY));
+        Eq((0, matched.HitSegment(250, 89)), (-1, matched.HitSegment(250, 20)), (-1, matched.HitSegment(250, 52)));
     }
 
     [TestMethod]
@@ -178,12 +183,12 @@ public sealed class TimelineLayoutTests
         Assert.IsFalse(result.HasOverlap);
         Assert.AreEqual(3, result.Segments.Count);
         var first = result.Segments[0];
-        Eq((0, first.SegmentIndex), (0, first.Lane), (true, first.Visible));
-        Close((43, first.BoxY), (18, first.BoxHeight), (12, first.BoxX));
+        Eq((0, first.SegmentIndex), (0, first.Lane), (true, first.Visible), (1, result.TrackLaneCount));
+        Close((44, first.BoxY), (16, first.BoxHeight), (12, first.BoxX));
         Close(1e-6, (976.0 * 10 / 60, first.BoxWidth));
         var second = result.Segments[1];
         Eq((1, second.SegmentIndex), (0, second.Lane), (true, second.Visible));
-        Close((43, second.BoxY), (18, second.BoxHeight));
+        Close((44, second.BoxY), (16, second.BoxHeight));
         Close(1e-6, (12 + 976.0 * 20 / 60, second.BoxX), (976.0 * 10 / 60, second.BoxWidth));
         var offscreen = result.Segments[2];
         Eq((2, offscreen.SegmentIndex), (0, offscreen.Lane), (false, offscreen.Visible));
@@ -191,17 +196,22 @@ public sealed class TimelineLayoutTests
     }
 
     [TestMethod]
-    public void OverlappingSegmentsShareSingleLaneDirectlyAndKeepLabels()
+    public void OverlappingSegmentsSplitIntoTwoTrackLanesAndHideLabelsWhenLaneTooThin()
     {
         SegmentRange[] segments = [new(0, 30, 0, false, 1, 1), new(10, 20, 1, false, 2, 2), new(40, 50, 2, false, 3, 3)];
         var result = Compute(FitView(), NoStrip(), segments: segments);
         Assert.IsTrue(result.HasOverlap);
+        Assert.AreEqual(2, result.TrackLaneCount);
         Assert.AreEqual(3, result.Segments.Count);
         var segs = result.Segments;
-        Eq((0, segs[0].Lane), (0, segs[1].Lane), (0, segs[2].Lane));
-        Close((18, segs[0].BoxHeight), (18, segs[1].BoxHeight), (18, segs[2].BoxHeight), (43, segs[0].BoxY), (43, segs[1].BoxY), (43, segs[2].BoxY));
-        Assert.IsTrue(segs[0].ShowLabel && segs[1].ShowLabel);
+        Eq((0, segs[0].Lane), (1, segs[1].Lane), (0, segs[2].Lane));
+        Close((8, segs[0].BoxHeight), (8, segs[1].BoxHeight), (8, segs[2].BoxHeight),
+            (44, segs[0].BoxY), (52, segs[1].BoxY), (44, segs[2].BoxY));
+        Assert.IsFalse(segs[0].ShowLabel || segs[1].ShowLabel || segs[2].ShowLabel, "8px 子带高度不足显示序号标签");
         Eq((1, segs[0].GenerationIndex), (2, segs[1].GenerationIndex), (2, segs[1].ColorSlot));
+        // 片段框整体位于进度轨道内，不进入缩略图/声波带
+        foreach (var box in segs)
+            Assert.IsTrue(box.BoxY >= result.TrackTop - 1e-9 && box.BoxY + box.BoxHeight <= result.TrackBottom + 1e-9);
     }
 
     [TestMethod]
@@ -210,10 +220,10 @@ public sealed class TimelineLayoutTests
         SegmentRange[] segments = [new(0, 10, 0), new(20, 30, 1)];
         var result = Compute(FitView(), NoStrip(), segments: segments);
         Eq(
-            (0, result.HitSegment(50, 41)),
-            (0, result.HitSegment(50, 63)),
-            (-1, result.HitSegment(50, 40.9)),
-            (-1, result.HitSegment(50, 63.1)),
+            (0, result.HitSegment(50, 42)),
+            (0, result.HitSegment(50, 62)),
+            (-1, result.HitSegment(50, 41.9)),
+            (-1, result.HitSegment(50, 62.1)),
             (0, result.HitSegment(12, 52)),
             (0, result.HitSegment(174.6, 52)),
             (-1, result.HitSegment(175, 52)),
@@ -230,11 +240,12 @@ public sealed class TimelineLayoutTests
         // 同一点同时落在 gen1 与 gen5 的 X 范围：命中生成序号更大的（最新创建）
         Eq(
             (1, result.HitSegment(250, 52)),
-            (1, result.HitSegment(250, 45)),
+            (0, result.HitSegment(250, 46)),
+            (1, result.HitSegment(250, 57)),
             (-1, result.HitSegment(250, 40)),
             (-1, result.HitSegment(250, 65)),
-            (-1, result.HitSegment(600, 45)),
-            (2, result.HitSegment(700, 45)));
+            (-1, result.HitSegment(600, 46)),
+            (2, result.HitSegment(700, 46)));
         // 旧片段被选中时优先命中选中片段；选中片段未覆盖、但未选中片段覆盖的位置仍命中未选中片段
         SegmentRange[] withSelected = [new(0, 30, 0, true, 1, 1), new(10, 40, 1, false, 5, 2)];
         var selectedResult = Compute(FitView(), NoStrip(), segments: withSelected);
@@ -309,7 +320,7 @@ public sealed class TimelineLayoutTests
     {
         var box = Compute(FitView(), NoStrip(), segments: [new SegmentRange(0, 60, 0, IsSelected: true)]).Segments[0];
         Assert.IsTrue(box.ShowLabel);
-        Close((17, box.LabelX), (45, box.LabelY), (12, box.StartHandleX!.Value), (985, box.EndHandleX!.Value));
+        Close((17, box.LabelX), (46, box.LabelY), (12, box.StartHandleX!.Value), (985, box.EndHandleX!.Value));
     }
 
     [TestMethod]
@@ -332,12 +343,13 @@ public sealed class TimelineLayoutTests
     {
         var both = Compute(FitView(), FullStrip(0, 60), height: 96, showThumbnails: true, showWaveform: true);
         Assert.IsTrue(both.ShowStrip && both.ShowWaveform);
-        Close((44, both.StripHeight), (22, both.WaveformHeight), (48, both.WaveformY), (68, both.SegmentAreaHeight), (85, both.TrackY),
-            (12, both.WaveformX), (976, both.WaveformWidth));
+        Close((44, both.StripHeight), (22, both.WaveformHeight), (48, both.WaveformY), (16, both.SegmentAreaHeight), (85, both.TrackY),
+            (77, both.SegmentAreaY), (12, both.WaveformX), (976, both.WaveformWidth));
         var waveOnly = Compute(FitView(), NoStrip(), height: 68, showThumbnails: true, showWaveform: true);
         Assert.IsFalse(waveOnly.ShowStrip);
         Assert.IsTrue(waveOnly.ShowWaveform);
-        Close((44, waveOnly.WaveformHeight), (2, waveOnly.WaveformY), (44, waveOnly.SegmentAreaHeight), (57, waveOnly.TrackY));
+        Close((44, waveOnly.WaveformHeight), (2, waveOnly.WaveformY), (16, waveOnly.SegmentAreaHeight), (57, waveOnly.TrackY),
+            (49, waveOnly.SegmentAreaY));
     }
 
     [TestMethod]
@@ -346,11 +358,11 @@ public sealed class TimelineLayoutTests
         var hidden = Compute(FitView(), FullStrip(0, 60), height: 68, segments: [new SegmentRange(0, 60, 1, false, 1, 1)],
             showThumbnails: false, showWaveform: false);
         Assert.IsFalse(hidden.ShowStrip || hidden.ShowFullStrip || hidden.ShowWaveform);
-        Close((36, hidden.TrackY), (27, hidden.SegmentAreaY), (18, hidden.SegmentAreaHeight), (0, hidden.StripHeight), (0, hidden.WaveformHeight));
+        Close((36, hidden.TrackY), (28, hidden.SegmentAreaY), (16, hidden.SegmentAreaHeight), (0, hidden.StripHeight), (0, hidden.WaveformHeight));
         var waveOnly = Compute(FitView(), FullStrip(0, 60), height: 50, showThumbnails: false, showWaveform: true);
         Assert.IsFalse(waveOnly.ShowStrip);
         Assert.IsTrue(waveOnly.ShowWaveform);
-        Close((26, waveOnly.WaveformHeight), (39, waveOnly.TrackY));
+        Close((26, waveOnly.WaveformHeight), (39, waveOnly.TrackY), (31, waveOnly.SegmentAreaY));
     }
 
     [TestMethod]

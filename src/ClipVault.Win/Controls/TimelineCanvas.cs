@@ -29,7 +29,7 @@ public sealed partial class TimelineCanvas : UserControl
         VerticalAlignment = VerticalAlignment.Stretch,
     };
     private readonly TimelineViewport _viewport = new();
-    private Color _trackColor, _hoverTrackColor, _progressColor, _keyframeColor, _knobColor, _knobRingColor;
+    private Color _trackColor, _hoverTrackColor, _progressColor, _keyframeColor;
     private Color _segmentSelectedOutlineColor, _stripBackColor, _playheadColor, _draftColor;
     private Color _labelColor, _waveformColor, _waveformLabelColor;
     private Color[] _segmentColors = Array.Empty<Color>();
@@ -76,8 +76,8 @@ public sealed partial class TimelineCanvas : UserControl
     {
         ResourceDictionary tokens = ResolveTokenDictionary();
         Color C(string key) => ColorOf(tokens, key);
-        (_trackColor, _hoverTrackColor, _progressColor, _keyframeColor, _knobColor, _knobRingColor) =
-            (C("TrackBrush"), C("Track.Hover"), C("AccentBrush"), C("Accent.Muted"), C("Playhead"), C("Accent.Light"));
+        (_trackColor, _hoverTrackColor, _progressColor, _keyframeColor) =
+            (C("TrackBrush"), C("Track.Hover"), C("AccentBrush"), C("Accent.Muted"));
         (_segmentSelectedOutlineColor, _stripBackColor, _playheadColor, _draftColor) =
             (C("Timeline.SegmentSelectedOutline"), C("Bg.Deep"), C("Timeline.Playhead"), C("Accent.Light"));
         (_labelColor, _waveformColor, _waveformLabelColor) = (C("Text.Primary"), C("Timeline.Waveform"), C("Text.Tertiary"));
@@ -358,7 +358,6 @@ public sealed partial class TimelineCanvas : UserControl
             return;
         }
 
-        bool hasBands = layout.ShowStrip || layout.ShowWaveform;
         if (layout.ShowStrip)
         {
             float stripX = (float)layout.StripX, stripY = (float)layout.StripY,
@@ -380,34 +379,30 @@ public sealed partial class TimelineCanvas : UserControl
                 DrawPartialStrip(ds, layout, partialFrames);
             ds.DrawRoundedRectangle(stripX, stripY, stripW, stripH, _cornerRadius, _cornerRadius, _trackColor, 1f);
         }
+        // 声波带与缩略图带保持干净：片段只画在下方进度+片段轨道内
         if (layout.ShowWaveform) DrawWaveformBand(ds, layout);
-        if (hasBands)
-        {
-            DrawSegments(ds, layout);
-            DrawDraftMarker(ds, layout);
-        }
-        ds.FillRoundedRectangle(trackX, cy - trackH / 2, trackW, trackH, trackRadius, trackRadius,
+
+        float trackTop = (float)layout.TrackTop;
+        ds.FillRoundedRectangle(trackX, trackTop, trackW, trackH, trackRadius, trackRadius,
             _hover || _dragging ? _hoverTrackColor : _trackColor);
-        if (!hasBands)
-        {
+        using (var trackLayer = ds.CreateLayer(1f, new Rect(trackX, trackTop, trackW, trackH)))
             DrawSegments(ds, layout);
-            DrawDraftMarker(ds, layout);
-        }
+        DrawDraftMarker(ds, layout);
         if (_showKeyframes)
             DrawKeyframeDensity(ds, layout, cy, trackH);
 
-        // 播放头：在视口外时不画旋钮/贯穿线，避免暗示边缘位置；进度填充只画到播放头（视口内）
+        // 播放头：贯穿缩略图/声波/进度轨的竖线（不再画圆形旋钮）；视口外不画
         double sec = _dragging ? _dragSeconds : Math.Clamp(_position, 0, _duration);
         if (sec >= _viewport.ViewStart - 1e-6 && sec <= _viewport.ViewEnd + 1e-6)
         {
-            float px = (float)layout.SecondsToX(sec), fillW = px - trackX;
+            float px = (float)layout.SecondsToX(sec), fillW = Math.Clamp(px - trackX, 0, trackW);
             if (fillW > 0.5f)
-                ds.FillRoundedRectangle(trackX, cy - trackH / 2, fillW, trackH, trackRadius, trackRadius, _progressColor);
-            if (hasBands)
-                ds.DrawLine(px, (float)layout.SegmentAreaY, px,
-                    (float)layout.SegmentAreaY + (float)layout.SegmentAreaHeight, _playheadColor, 1.2f);
-            ds.FillCircle(px, cy, 9f, _knobRingColor);
-            ds.FillCircle(px, cy, 6f, _knobColor);
+            {
+                using var progressLayer = ds.CreateLayer(1f, new Rect(trackX, trackTop, trackW, trackH));
+                ds.FillRoundedRectangle(trackX, trackTop, fillW, trackH, trackRadius, trackRadius,
+                    Color.FromArgb(42, _progressColor.R, _progressColor.G, _progressColor.B));
+            }
+            ds.DrawLine(px, 1.5f, px, (float)layout.Height - 2.5f, _playheadColor, 2f);
         }
     }
 
@@ -435,11 +430,17 @@ public sealed partial class TimelineCanvas : UserControl
         }
     }
 
-    /// <summary>关键帧不再画成贯穿进度条的长线：改为进度条上方的低透明度密度带（按桶聚合），仅在播放头附近画吸附提示点。</summary>
+    /// <summary>关键帧不再画成贯穿进度条的长线：在媒体带与进度轨之间的窄间隙画低透明度密度条，仅在播放头附近画吸附提示点。</summary>
     private void DrawKeyframeDensity(CanvasDrawingSession ds, TimelineLayoutResult layout, float cy, float trackH)
     {
-        float bandBottom = cy - trackH / 2 - 4f;
-        float bandTop = bandBottom - 4f;
+        float gapBottom = (float)layout.TrackTop - 1f;
+        double mediaBottom = layout.ShowStrip
+            ? (layout.ShowWaveform ? layout.WaveformY + layout.WaveformHeight : layout.StripY + layout.StripHeight)
+            : layout.ShowWaveform ? layout.WaveformY + layout.WaveformHeight : 0;
+        float maxH = layout.ShowStrip || layout.ShowWaveform
+            ? Math.Max(1f, gapBottom - (float)mediaBottom - 0.5f)
+            : 4f;
+        float bandTop = gapBottom - maxH;
         if (_showKeyframeDensity && layout.KeyframeDensity.Count > 0)
         {
             for (int i = 0; i < layout.KeyframeDensity.Count; i++)
@@ -451,8 +452,8 @@ public sealed partial class TimelineCanvas : UserControl
                 if (w <= 0.2f) continue;
                 byte alpha = (byte)Math.Clamp(36 + 110 * intensity, 0, 255);
                 Color barColor = Color.FromArgb(alpha, _keyframeColor.R, _keyframeColor.G, _keyframeColor.B);
-                float h = 1.5f + intensity * 2.5f;
-                ds.FillRoundedRectangle(x, bandBottom - h, Math.Max(1f, w - 0.6f), h, 0.8f, 0.8f, barColor);
+                float h = 1f + intensity * Math.Max(0.5f, maxH - 1f);
+                ds.FillRoundedRectangle(x, gapBottom - h, Math.Max(1f, w - 0.6f), h, 0.8f, 0.8f, barColor);
             }
         }
         double current = _dragging ? _dragSeconds : Math.Clamp(_position, 0, _duration);
@@ -462,7 +463,7 @@ public sealed partial class TimelineCanvas : UserControl
         {
             float kx = (float)layout.SecondsToX(kf);
             if (Math.Abs(kx - currentX) > snapWindowPx) continue;
-            ds.FillCircle(kx, bandTop - 2f, 2.2f, _segmentSelectedOutlineColor);
+            ds.FillCircle(kx, bandTop + 1f, 1.2f, _segmentSelectedOutlineColor);
         }
     }
 
@@ -484,10 +485,10 @@ public sealed partial class TimelineCanvas : UserControl
             float fx = (float)box.BoxX, fy = (float)box.BoxY, fw = (float)box.BoxWidth, fh = (float)box.BoxHeight;
             float radius = Math.Min(_cornerRadius, fh / 2f);
             Color color = SegmentColorOf(box.ColorSlot);
-            Color fill = Color.FromArgb((byte)(box.IsSelected ? 104 : 56), color.R, color.G, color.B);
+            Color fill = Color.FromArgb((byte)(box.IsSelected ? 240 : 190), color.R, color.G, color.B);
             ds.FillRoundedRectangle(fx, fy, fw, fh, radius, radius, fill);
             ds.DrawRoundedRectangle(fx, fy, fw, fh, radius, radius,
-                box.IsSelected ? _segmentSelectedOutlineColor : color, box.IsSelected ? 2.2f : 1.4f);
+                box.IsSelected ? _segmentSelectedOutlineColor : color, box.IsSelected ? 2f : 1f);
             if (box.IsSelected && box.StartHandleX is double startX)
                 ds.FillRoundedRectangle((float)startX, fy, 3f, fh, 1.5f, 1.5f, _segmentSelectedOutlineColor);
             if (box.IsSelected && box.EndHandleX is double endX)
@@ -499,7 +500,7 @@ public sealed partial class TimelineCanvas : UserControl
     }
 
     private Color SegmentColorOf(int slot) => _segmentColors.Length == 0
-        ? _knobRingColor
+        ? _progressColor
         : _segmentColors[((slot - 1) % _segmentColors.Length + _segmentColors.Length) % _segmentColors.Length];
 
     private void DrawWaveformBand(CanvasDrawingSession ds, TimelineLayoutResult layout)

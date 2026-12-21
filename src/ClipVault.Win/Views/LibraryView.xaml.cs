@@ -20,8 +20,11 @@ public sealed partial class LibraryView : UserControl
 {
     private const string UnlinkedHint = "该条目尚未关联原片，请先点击「关联本地文件…」";
 
+    public event Action? OpenVideoRequested;
     public event Action<LibraryEntry>? OpenInPlayerRequested;
+    public event Action<LibraryEntry>? PlaySelectedRequested;
     public event Action<LibraryEntry>? EditRequested;
+    public event Action<LibraryEntry>? EditSelectedRequested;
     public event Action<LibraryEntry>? SystemOpenRequested;
 
     private static readonly string[] BackupExtensions = [".mblib"];
@@ -237,6 +240,13 @@ public sealed partial class LibraryView : UserControl
 
     internal bool HasNamedControl(string name) => FindName(name) is not null;
 
+    internal bool OpenVideoButtonPassive => !OpenVideoButton.AllowFocusOnInteraction;
+
+    internal bool EntryEditHeaderVisibleInEdit => EntryEditHeaderBar.Visibility == Visibility.Visible
+        && SaveButton.Visibility == Visibility.Visible && CancelEditButton.Visibility == Visibility.Visible;
+
+    internal double DetailEditScrollOffset => EntryDetailScroll.VerticalOffset;
+
     internal void SimulateRatingClickForSelfTest(double x) => RatingStars.ApplyPointerAt(x);
 
     // ---------------------------------------------------------------- 响应式布局（紧凑 <1080 / 标准 / 宽屏 ≥1440）
@@ -247,27 +257,28 @@ public sealed partial class LibraryView : UserControl
     {
         if (ActionBarGrid is null) return;
         double width = ActualWidth > 0 ? ActualWidth : 1200;
-        bool compact = width < 1080, wide = width >= 1440;
+        bool compact = width < 1080, wide = width >= 1440, barCompact = width < 1160;
 
         // 操作栏：窄窗口把次要备份/重定位操作收进「更多」菜单，避免横向溢出
         (RelocateHistoryButton.Visibility, RelocateDirectoryButton.Visibility, ExportBackupButton.Visibility,
-            ImportBackupButton.Visibility, OverflowActionsButton.Visibility) = compact
+            ImportBackupButton.Visibility, OverflowActionsButton.Visibility) = barCompact
             ? (Visibility.Collapsed, Visibility.Collapsed, Visibility.Collapsed, Visibility.Collapsed, Visibility.Visible)
             : (Visibility.Visible, Visibility.Visible, Visibility.Visible, Visibility.Visible, Visibility.Collapsed);
         if (CountTextBlock is not null)
             CountTextBlock.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
-        double margin = compact ? 12 : 20;
+        double margin = compact ? 12 : wide ? 24 : 20;
         HomeContentPanel.Margin = new Thickness(margin, 12, margin, 16);
         HomeContentPanel.MaxWidth = wide ? 1600 : 1180;
         HomeContentPanel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        double detailMax = wide ? 1400 : 1080;
+        double detailMax = compact ? 1080 : wide ? 1680 : 1280;
         foreach (var panel in new[] { EntryDetailContentPanel, PersonContentPanel, EntityContentPanel })
         {
-            panel.Margin = new Thickness(margin, 12, margin, 16);
+            panel.Margin = new Thickness(margin, 12, margin, 24);
             panel.MaxWidth = detailMax;
-            panel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+            panel.HorizontalAlignment = HorizontalAlignment.Left;
         }
+        EntryEditHeaderBar.Padding = new Thickness(margin, 10, margin, 10);
 
         ApplyHomeStatsLayout(compact);
         RecentEntriesList.MaxHeight = compact ? 240 : wide ? 480 : 330;
@@ -489,6 +500,7 @@ public sealed partial class LibraryView : UserControl
         if (e == null) return;
         EntryHeaderText.Text = $"{e.CodeDisplay} · {e.TitleDisplay}";
         EntryHeaderSubText.Text = string.IsNullOrWhiteSpace(e.TitleZh) ? "" : "中文译名：" + e.TitleZh;
+        EntryEditHeaderSummary.Text = $"{e.CodeDisplay} · {e.TitleDisplay}" + (string.IsNullOrWhiteSpace(e.TitleZh) ? "" : " · " + e.TitleZh);
         EntryViewTitle.Text = e.TitleDisplay;
         EntryViewTitleZh.Text = string.IsNullOrWhiteSpace(e.TitleZh) ? "" : e.TitleZh;
         EntryViewMetaLine.Text = string.Join(" · ", new[]
@@ -981,6 +993,9 @@ public sealed partial class LibraryView : UserControl
         await Navigator.SetEditingAsync(EditModeToggle.IsChecked == true);
     }
 
+    private bool _entryEditWasActive;
+    private long _detailEntryId;
+
     private void ApplyEditModeToCurrentPage()
     {
         if (EntryViewPanel == null) return;
@@ -1000,12 +1015,18 @@ public sealed partial class LibraryView : UserControl
         {
             EntryViewPanel.Visibility = Vis(!edit);
             EntryEditPanel.Visibility = Vis(edit);
+            EntryEditHeaderBar.Visibility = Vis(edit);
+            long entryId = Vm.SelectedEntry?.Id ?? 0;
+            if (edit && (!_entryEditWasActive || _detailEntryId != entryId))
+                EntryDetailScroll.ChangeView(null, 0, null, true);
+            _detailEntryId = entryId;
             if (edit)
             {
                 PushInputs();
                 BuildEntryImagesEditPanel();
             }
         }
+        _entryEditWasActive = edit && page == LibraryPage.EntryDetail;
         if (page == LibraryPage.Person)
         {
             PersonViewPanel.Visibility = Vis(!edit);
@@ -1379,8 +1400,43 @@ public sealed partial class LibraryView : UserControl
         else Workspace.SetDetailMessage(lostPrefix + entry.FilePath);
     }
 
+    private void OnOpenVideoClick(object sender, RoutedEventArgs e) => OpenVideoRequested?.Invoke();
+
     private void OnPlayInAppClick(object sender, RoutedEventArgs e) =>
         WithPlayableEntry("原片处于丢失状态，无法在应用内播放：", entry => OpenInPlayerRequested?.Invoke(entry));
+
+    private void OnPlaySelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (RequireSelectedPlayableEntry("原片处于丢失状态，无法在应用内播放：") is { } entry)
+            PlaySelectedRequested?.Invoke(entry);
+    }
+
+    private void OnEditSelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (RequireSelectedPlayableEntry("原片处于丢失状态，无法进入剪辑台：") is { } entry)
+            EditSelectedRequested?.Invoke(entry);
+    }
+
+    private LibraryEntry? RequireSelectedPlayableEntry(string lostPrefix)
+    {
+        var entry = Vm.SelectedEntry;
+        if (entry is null)
+        {
+            Workspace.SetStatus("请先选择一个条目");
+            return null;
+        }
+        if (!entry.HasOriginalFile)
+        {
+            ShowUnlinkedHint();
+            return null;
+        }
+        if (!File.Exists(entry.FilePath))
+        {
+            Workspace.SetDetailMessage(lostPrefix + entry.FilePath);
+            return null;
+        }
+        return entry;
+    }
 
     private void OnEditClick(object sender, RoutedEventArgs e) =>
         WithPlayableEntry("原片处于丢失状态，无法进入剪辑台：", entry => EditRequested?.Invoke(entry));

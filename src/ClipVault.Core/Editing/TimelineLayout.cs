@@ -75,6 +75,10 @@ public sealed class TimelineLayoutResult
     public double TrackY { get; init; }
     public double TrackWidth { get; init; }
     public double TrackHeight { get; init; }
+    public double TrackTop { get; init; }
+    public double TrackBottom { get; init; }
+    /// <summary>片段轨道通道数：无重叠为 1（占满轨道），有重叠为 2（上下两条 8px 子带）。</summary>
+    public int TrackLaneCount { get; init; } = 1;
     public bool ShowStrip { get; init; }
     public bool ShowFullStrip { get; init; }
     public bool ShowPartialStrip { get; init; }
@@ -136,9 +140,12 @@ public sealed class TimelineLayoutResult
 public static class TimelineLayout
 {
     public const double PadX = 12, HitPadding = 2, MinKeyframeTickSpacingPx = 3, StripRangeToleranceSeconds = 0.08, KeyframeDensityBucketWidth = 4;
-    private const double StripTop = 2, StripBottomMargin = 24, MaxStripHeight = 44, WaveformGap = 2,
-        CompactWaveformHeight = 22, MinWaveformHeight = 18, TrackHeight = 6;
-    private const double NoStripSegmentBandHeight = 18, NoStripDraftBandHeight = 20, MinBoxWidth = 0.5,
+    private const double StripTop = 2, MaxStripHeight = 44, WaveformGap = 2,
+        CompactWaveformHeight = 22, MinWaveformHeight = 18;
+    /// <summary>进度+片段轨道：顶距 2 + 媒体带间隔 3 + 轨道 16 + 底距 3 = 24（与旧底部轨道区等高，缩略图/声波不被压缩）。</summary>
+    public const double TrackHeight = 16, TrackBottomMargin = 3, TrackMediaGap = 3, TrackAreaHeight = StripTop + TrackMediaGap + TrackHeight + TrackBottomMargin;
+    public const double TrackLaneHeight = TrackHeight / 2;
+    private const double NoStripDraftBandHeight = TrackHeight, MinBoxWidth = 0.5,
         MinLabelBandHeight = 12, MinLabelRawWidth = 20;
     private const double LabelRightMargin = 18, LabelOffsetX = 5, LabelOffsetY = 2, HandleHalfWidth = 1.5, KeyframeViewMarginSeconds = 0.01;
     private const double KeyframePixelMargin = 1, HitTolerance = 1e-6, LabelStartTolerance = 0.5, HandleEndOverflow = 1.5;
@@ -169,7 +176,7 @@ public static class TimelineLayout
         bool showFullStrip = stripEligible && strip.HasFullStrip, showPartialStrip = stripEligible && !strip.HasFullStrip && strip.HasPartialFrames;
         bool showStrip = showFullStrip || showPartialStrip;
 
-        double availableBand = height - StripBottomMargin, stripHeight = 0, waveformHeight = 0;
+        double availableBand = height - TrackAreaHeight, stripHeight = 0, waveformHeight = 0;
         double requestedWave = input.WaveformHeight > 0 ? input.WaveformHeight : 0;
         if (showStrip)
         {
@@ -195,21 +202,26 @@ public static class TimelineLayout
         double waveformX = PadX, waveformWidth = stripWidth, waveformY = showStrip ? StripTop + stripHeight + WaveformGap : StripTop;
         bool hasBand = showStrip || showWaveform;
         double mediaBottom = hasBand ? (showWaveform ? waveformY + waveformHeight : stripY + stripHeight) : 0;
-        double trackX = PadX, trackWidth = width - PadX * 2, trackY = hasBand ? height - 11 : height * 0.5 + 2;
+        double trackX = PadX, trackWidth = width - PadX * 2, trackHeight = TrackHeight,
+            trackY = hasBand ? height - TrackBottomMargin - trackHeight / 2 : height * 0.5 + 2,
+            trackTop = trackY - trackHeight / 2, trackBottom = trackY + trackHeight / 2;
         bool hasDuration = duration > 0;
         double segmentAreaX = 0, segmentAreaY = 0, segmentAreaWidth = 0, segmentAreaHeight = 0, draftAreaY = 0, draftAreaHeight = 0;
         IReadOnlyList<TimelineSegmentBox> boxes = Array.Empty<TimelineSegmentBox>();
         IReadOnlyList<float> ticks = Array.Empty<float>();
         IReadOnlyList<float> density = Array.Empty<float>();
         bool overlap = false;
+        int laneCount = 1;
         double? draftMarkerX = null;
         if (hasDuration)
         {
-            (segmentAreaX, segmentAreaY, segmentAreaWidth) = (PadX, hasBand ? StripTop : trackY - 9, stripWidth);
-            (segmentAreaHeight, draftAreaY, draftAreaHeight) = (hasBand ? mediaBottom - StripTop : NoStripSegmentBandHeight,
-                hasBand ? StripTop : trackY - 10, hasBand ? mediaBottom - StripTop : NoStripDraftBandHeight);
+            // 片段只画在进度+片段轨道内（缩略图带与声波带不再被片段蒙层覆盖）
+            (segmentAreaX, segmentAreaY, segmentAreaWidth, segmentAreaHeight) = (PadX, trackTop, stripWidth, trackHeight);
+            (draftAreaY, draftAreaHeight) = hasBand
+                ? (StripTop, mediaBottom - StripTop)
+                : (trackTop, NoStripDraftBandHeight);
             boxes = BuildSegments(input.Segments, segmentAreaX, segmentAreaY, segmentAreaWidth, segmentAreaHeight,
-                viewStart, span, PadX, usableWidth, out overlap);
+                viewStart, span, PadX, usableWidth, out overlap, out laneCount);
             ticks = BuildKeyframeTicks(input.Keyframes, input.ShowKeyframes, duration, viewStart, viewEnd, span, PadX, usableWidth,
                 stripX + stripWidth);
             if (input.ShowKeyframes && input.ShowKeyframeDensity)
@@ -231,6 +243,9 @@ public static class TimelineLayout
             TrackY = trackY,
             TrackWidth = trackWidth,
             TrackHeight = TrackHeight,
+            TrackTop = trackTop,
+            TrackBottom = trackBottom,
+            TrackLaneCount = laneCount,
             ShowStrip = showStrip,
             ShowFullStrip = showFullStrip,
             ShowPartialStrip = showPartialStrip,
@@ -267,20 +282,29 @@ public static class TimelineLayout
         => padX + (span > 0 ? (seconds - viewStart) / span : 0) * usableWidth;
 
     private static List<TimelineSegmentBox> BuildSegments(IReadOnlyList<SegmentRange>? segments, double areaX, double areaY, double areaW, double areaH,
-        double viewStart, double span, double padX, double usableWidth, out bool overlap)
+        double viewStart, double span, double padX, double usableWidth, out bool overlap, out int laneCount)
     {
         var boxes = new List<TimelineSegmentBox>();
         overlap = segments is not null && segments.Count > 0 && HasAnyOverlap(segments);
+        laneCount = overlap ? 2 : 1;
         if (segments is null || segments.Count == 0) return boxes;
+        double laneHeight = overlap ? TrackLaneHeight : areaH;
         double maxX = areaX + areaW, maxHandleX = Math.Max(areaX, maxX - HandleHalfWidth * 2);
+        var laneIntervals = new List<(double Start, double End)>[laneCount];
+        for (int lane = 0; lane < laneCount; lane++) laneIntervals[lane] = new List<(double, double)>();
         for (int i = 0; i < segments.Count; i++)
         {
             SegmentRange seg = segments[i];
+            int lane = 0;
+            if (overlap && OverlapsAny(laneIntervals[0], seg))
+                lane = 1;
+            laneIntervals[lane].Add((seg.Start, seg.End));
             double rawX1 = SecondsToX(seg.Start, viewStart, span, padX, usableWidth),
                 rawX2 = SecondsToX(seg.End, viewStart, span, padX, usableWidth);
             double x1 = Math.Max(areaX, rawX1), x2 = Math.Min(maxX, rawX2);
             bool visible = seg.End > seg.Start && (x2 - x1) >= MinBoxWidth;
-            bool showLabel = visible && areaH >= MinLabelBandHeight && rawX2 - rawX1 >= MinLabelRawWidth
+            double boxY = areaY + lane * laneHeight;
+            bool showLabel = visible && laneHeight >= MinLabelBandHeight && rawX2 - rawX1 >= MinLabelRawWidth
                 && rawX1 >= areaX - LabelStartTolerance && rawX1 <= maxX - LabelRightMargin;
             double? startHandle = null, endHandle = null;
             if (visible && seg.IsSelected)
@@ -296,23 +320,30 @@ public static class TimelineLayout
                 LabelIndex = seg.Index,
                 GenerationIndex = seg.GenerationIndex,
                 ColorSlot = seg.ColorSlot,
-                Lane = 0,
+                Lane = lane,
                 IsSelected = seg.IsSelected,
                 Visible = visible,
                 RawX1 = rawX1,
                 RawX2 = rawX2,
                 BoxX = Math.Min(x1, maxX),
-                BoxY = areaY,
+                BoxY = boxY,
                 BoxWidth = visible ? x2 - x1 : 0,
-                BoxHeight = areaH,
+                BoxHeight = laneHeight,
                 ShowLabel = showLabel,
                 LabelX = rawX1 + LabelOffsetX,
-                LabelY = areaY + LabelOffsetY,
+                LabelY = boxY + LabelOffsetY,
                 StartHandleX = startHandle,
                 EndHandleX = endHandle,
             });
         }
         return boxes;
+    }
+
+    private static bool OverlapsAny(List<(double Start, double End)> intervals, SegmentRange seg)
+    {
+        foreach (var (start, end) in intervals)
+            if (seg.Start < end - HitTolerance && start < seg.End - HitTolerance) return true;
+        return false;
     }
 
     private static bool HasAnyOverlap(IReadOnlyList<SegmentRange> segs)

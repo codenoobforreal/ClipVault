@@ -64,13 +64,13 @@ public sealed partial class MainWindow
                 ? fe.Name
                 : focusedAfterOpen?.GetType().Name ?? "(none)";
             bool timelineFocused = ReferenceEquals(focusedAfterOpen, Timeline);
-            bool openButtonPassive = !OpenButton.AllowFocusOnInteraction;
-            SetMetrics(report, ("focus_after_open", focusAfterOpenName), ("open_button_allow_focus_on_interaction", OpenButton.AllowFocusOnInteraction));
+            bool openButtonPassive = LibraryView.OpenVideoButtonPassive;
+            SetMetrics(report, ("focus_after_open", focusAfterOpenName), ("open_button_allow_focus_on_interaction", !openButtonPassive));
             report.AddCheck(
-                "打开后焦点落在时间轴而非「打开视频」按钮",
+                "打开后焦点落在时间轴而非媒体库「打开视频」按钮",
                 timelineFocused && openButtonPassive,
                 $"打开后焦点={focusAfterOpenName}（期望 Timeline）；" +
-                $"OpenButton.AllowFocusOnInteraction={openButtonPassive}（期望 False，点击不抢焦点）");
+                $"LibraryView.OpenVideoButton.AllowFocusOnInteraction={!openButtonPassive}（期望 False，点击不抢焦点）");
 
             var (playbackKeyframeSession, playbackKeyframeCount, playbackKeyframesReady) = (
                 _keyframeSession is not null,

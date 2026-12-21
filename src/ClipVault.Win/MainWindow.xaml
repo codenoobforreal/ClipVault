@@ -3,28 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="using:ClipVault.Win.Controls" xmlns:ed="using:ClipVault.Editing"
         xmlns:views="using:ClipVault.Win.Views" Title="ClipVault · 媒体库与播放">
     <Grid x:Name="Root" AllowDrop="True" Background="{ThemeResource Bg.Base}" RowDefinitions="Auto,*,Auto">
-        <!-- 工具栏 -->
+        <!-- 顶栏：应用以媒体库为根，只保留全局设置与阻断提示 -->
         <Border x:Name="Toolbar" Grid.Row="0" Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="0,0,0,1"
-                Padding="16,12">
-            <Grid x:Name="ToolbarGrid" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
-                <Button x:Name="OpenButton" AutomationProperties.AutomationId="OpenButton" Grid.Column="0" Content="打开视频" Padding="20,8"
-                        AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+O 打开视频" Click="OnOpenClick" />
-                <Button x:Name="LibraryButton" AutomationProperties.AutomationId="LibraryButton" Grid.Column="1" Content="媒体库" Padding="16,8"
-                        Margin="12,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="去媒体库（Ctrl+L）" Click="OnShowLibraryClick" />
-                <Button x:Name="PlayerNavButton" AutomationProperties.AutomationId="PlayerButton" Grid.Column="2" Content="播放" Padding="16,8"
-                        Margin="8,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="去播放页" Click="OnPlayerNavClick" />
-                <Button x:Name="EditToggleButton" AutomationProperties.AutomationId="EditToggleButton" Grid.Column="3" Content="剪辑台" Padding="16,8"
-                        Margin="8,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="去剪辑台（Ctrl+E）" Click="OnEditNavClick" />
-                <StackPanel x:Name="QualityPanel" Grid.Column="4" Orientation="Horizontal" Spacing="8" Margin="20,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="ToolbarQualityLabel" Text="画质档位" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
-                    <ComboBox x:Name="QualityBox" AutomationProperties.AutomationId="QualityBox" Width="190" SelectionChanged="OnQualitySelectionChanged" />
-                    <TextBlock x:Name="ProxyStatusTextBlock" Foreground="{ThemeResource Status.Warning}" VerticalAlignment="Center" Margin="8,0,0,0"
-                               MaxWidth="280" TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <Button x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Grid.Column="6" Content="设置" Padding="16,8"
+                Padding="16,8">
+            <Grid x:Name="ToolbarGrid" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                <Button x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Grid.Column="1" Content="设置" Padding="16,6"
                         HorizontalAlignment="Right" VerticalAlignment="Center" AllowFocusOnInteraction="False"
                         ToolTipService.ToolTip="应用设置（关键帧解析、缓存、快进、工具路径）" Click="OnSettingsClick" />
-                <TextBlock x:Name="NoticeTextBlock" Grid.Column="7" Foreground="{ThemeResource Status.Danger}" VerticalAlignment="Center" TextWrapping="Wrap"
+                <TextBlock x:Name="NoticeTextBlock" Grid.Column="2" Foreground="{ThemeResource Status.Danger}" VerticalAlignment="Center" TextWrapping="Wrap"
                            MaxWidth="430" TextAlignment="Right" Visibility="Collapsed" />
             </Grid>
         </Border>
@@ -306,17 +292,30 @@
                         </Grid>
                     </Grid>
                 </Border>
-                <!-- 播控 + 当前播放源徽标 + 监听音量（播放与剪辑共用） -->
-                <Border x:Name="PlaybackBar" Grid.Row="2" Background="{ThemeResource Bg.Panel}" Padding="16,4,16,12">
-                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
-                        <Button x:Name="PlayPauseButton" AutomationProperties.AutomationId="PlayPauseButton" Grid.Column="0" Width="86" Content="播放"
+                <!-- 播控（播放页/剪辑台共用）：返回媒体库、剪辑当前视频、画质档位、徽标与监听音量 -->
+                <Border x:Name="PlaybackBar" Grid.Row="2" Background="{ThemeResource Bg.Panel}" Padding="16,6,16,10">
+                    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+                        <Button x:Name="BackToLibraryButton" AutomationProperties.AutomationId="BackToLibraryButton" Grid.Column="0"
+                                Content="返回媒体库" Padding="12,6" VerticalAlignment="Center" Click="OnBackToLibraryClick"
+                                ToolTipService.ToolTip="暂停并保存进度，回到媒体库（Ctrl+L）" />
+                        <Button x:Name="PlayPauseButton" AutomationProperties.AutomationId="PlayPauseButton" Grid.Column="1" Width="86" Content="播放"
                                 HorizontalContentAlignment="Center" IsEnabled="False" Click="OnPlayPauseClick"
                                 ToolTipService.ToolTip="空格 播放/暂停 · ←/→ 快退/快进 5 秒" />
-                        <TextBlock x:Name="TimeTextBlock" Grid.Column="1" Text="--:-- / --:--" FontFamily="Consolas"
-                                   Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" Margin="16,0,0,0"
+                        <TextBlock x:Name="TimeTextBlock" Grid.Column="2" Text="--:-- / --:--" FontFamily="Consolas"
+                                   Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center"
                                    Foreground="{ThemeResource Text.Primary}" />
-                        <TextBlock x:Name="PlaybackBadgeTextBlock" Grid.Column="3" VerticalAlignment="Center" Foreground="{ThemeResource Text.Badge}" />
-                        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="16,0,0,0" VerticalAlignment="Center">
+                        <StackPanel x:Name="QualityPanel" Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock x:Name="ToolbarQualityLabel" Text="画质档位" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="QualityBox" AutomationProperties.AutomationId="QualityBox" Width="176" SelectionChanged="OnQualitySelectionChanged" />
+                            <TextBlock x:Name="ProxyStatusTextBlock" Foreground="{ThemeResource Status.Warning}" VerticalAlignment="Center"
+                                       MaxWidth="170" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Button x:Name="EditCurrentVideoButton" AutomationProperties.AutomationId="EditCurrentVideoButton" Grid.Column="4"
+                                Content="剪辑当前视频" Padding="12,6" VerticalAlignment="Center" Click="OnEditCurrentVideoClick"
+                                ToolTipService.ToolTip="带当前视频进入剪辑台（Ctrl+E）" />
+                        <TextBlock x:Name="PlaybackBadgeTextBlock" Grid.Column="6" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                   Foreground="{ThemeResource Text.Badge}" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <ToggleButton x:Name="MuteButton" AutomationProperties.AutomationId="MuteButton" Width="34" Height="30" Padding="0"
                                           Click="OnMuteClick" ToolTipService.ToolTip="静音 (M)" AutomationProperties.Name="静音">
                                 <TextBlock x:Name="MuteIcon" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource BodyTextBlockStyle}"

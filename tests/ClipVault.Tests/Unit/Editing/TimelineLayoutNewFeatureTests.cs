@@ -32,7 +32,10 @@ public sealed class TimelineLayoutNewFeatureTests
         Assert.AreEqual(40, layout.WaveformHeight, 1e-9);
         Assert.AreEqual(48, layout.WaveformY, 1e-9);
         Assert.AreEqual(110 - 11, layout.TrackY, 1e-9);
-        Assert.AreEqual(86, layout.SegmentAreaHeight, 1e-9);
+        Assert.AreEqual(91, layout.SegmentAreaY, 1e-9);
+        Assert.AreEqual(16, layout.SegmentAreaHeight, 1e-9);
+        // 片段轨道在声波带下方且不重叠（声波底 48+40=88，轨道顶 91）
+        Assert.IsTrue(layout.SegmentAreaY >= layout.WaveformY + layout.WaveformHeight);
         var waveOnly = TimelineLayout.Compute(Input(height: 68, showWaveform: true, waveformHeight: 40, showThumbnails: false));
         Assert.IsTrue(waveOnly.ShowWaveform);
         Assert.AreEqual(40, waveOnly.WaveformHeight, 1e-9);

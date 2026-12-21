@@ -322,7 +322,7 @@ public sealed class TimelineVisualSession
         }
     }
 
-    /// <summary>轨道高度：两带同开 = 顶距 2 + 缩略图 44 + 间隔 2 + 声波 + 底部轨道区 24。</summary>
+    /// <summary>轨道高度：两带同开 = 顶距 2 + 缩略图 44 + 间隔 2 + 声波 + 底部轨道区 24（进度+片段轨 16 + 媒体间隔 5 + 底距 3）。</summary>
     public static double ComputeTimelineHeight(bool showThumbnails, bool showWaveform, double waveformHeight)
     {
         int bands = (showThumbnails ? 1 : 0) + (showWaveform ? 1 : 0);

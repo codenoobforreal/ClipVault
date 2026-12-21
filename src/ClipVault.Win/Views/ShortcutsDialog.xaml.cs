@@ -16,7 +16,7 @@ public sealed partial class ShortcutsDialog : Window
         string keyframe = MainWindow.ModifierLabel(cfg.WheelKeyframeModifierKey);
         string segment = MainWindow.ModifierLabel(cfg.SegmentModifierKey);
         PlaybackTextBlock.Text =
-            $"空格：播放 / 暂停；重播（片尾）\n← / →：后退 / 前进 {seek} 秒（快进步长可在设置调整）\n↑ / ↓：监听音量 ±5%\nM：静音开关\nCtrl+O：打开视频；Ctrl+L：媒体库 / 播放器切换；Ctrl+E：进入 / 退出剪辑台";
+            $"空格：播放 / 暂停；重播（片尾）\n← / →：后退 / 前进 {seek} 秒（快进步长可在设置调整）\n↑ / ↓：监听音量 ±5%\nM：静音开关\nCtrl+O：打开视频；Ctrl+L：返回媒体库；Ctrl+E：播放页进剪辑台 / 媒体库对选中条目进剪辑台";
         EditTextBlock.Text =
             "I：设为起点（选中片段时调整该片段起点；未选中时开始新片段）\nO：设为终点（选中片段时调整终点；有待定起点时完成新片段）\nEsc：取消选中 / 丢弃待定起点\nS：在播放头处分割片段\nDelete：删除选中片段\nCtrl+Z：撤销；Ctrl+Y：重做\nCtrl+Shift+E：导出";
         MouseTextBlock.Text =
