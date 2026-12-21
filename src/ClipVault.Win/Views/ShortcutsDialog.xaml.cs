@@ -11,10 +11,10 @@ public sealed partial class ShortcutsDialog : Window
     {
         InitializeComponent();
         int seek = Math.Clamp(cfg.SeekStepSeconds, AppConfig.MinSeekStepSeconds, AppConfig.MaxSeekStepSeconds);
-        string zoom = MainWindow.ModifierLabel(cfg.WheelZoomModifierKey);
-        string frame = MainWindow.ModifierLabel(cfg.WheelFrameModifierKey);
-        string keyframe = MainWindow.ModifierLabel(cfg.WheelKeyframeModifierKey);
-        string segment = MainWindow.ModifierLabel(cfg.SegmentModifierKey);
+        string zoom = SettingsApplier.ModifierLabel(cfg.WheelZoomModifierKey);
+        string frame = SettingsApplier.ModifierLabel(cfg.WheelFrameModifierKey);
+        string keyframe = SettingsApplier.ModifierLabel(cfg.WheelKeyframeModifierKey);
+        string segment = SettingsApplier.ModifierLabel(cfg.SegmentModifierKey);
         PlaybackTextBlock.Text =
             $"空格：播放 / 暂停；重播（片尾）\n← / →：后退 / 前进 {seek} 秒（快进步长可在设置调整）\n↑ / ↓：监听音量 ±5%\nM：静音开关\nCtrl+O：打开视频；Ctrl+L：返回媒体库；Ctrl+E：播放页进剪辑台 / 媒体库对选中条目进剪辑台";
         EditTextBlock.Text =

@@ -62,6 +62,8 @@ public sealed partial class MainWindow : Window, IDisposable
     private readonly PlayerController _playerController;
     private readonly VideoOpener _videoOpener;
     private readonly EditSessionController _editSession;
+    private readonly ShellChrome _shell;
+    private readonly SettingsApplier _settings;
     private string? _startupFile;
     private bool _startEdit, _suppressQualityEvents, _closing, _allowClose, _confirmCloseShowing;
     private bool _isSelfTestRun;
@@ -126,6 +128,48 @@ public sealed partial class MainWindow : Window, IDisposable
             status => LibraryView.Workspace.SetStatus(status),
             LibraryView.Workspace.RecordWatchAsync,
             ConfirmOpenNewFileAsync);
+        _shell = new ShellChrome(
+            _nav,
+            _dispatcher,
+            () => _mainHwnd,
+            () => _mpvHwnd,
+            new ShellChrome.ShellChromeControls(
+                Root: Root,
+                Toolbar: Toolbar,
+                EditPanel: EditPanel,
+                PlaybackBar: PlaybackBar,
+                StatusBarHost: StatusBarHost,
+                TimelineHost: TimelineHost,
+                PlayerRoot: PlayerRoot,
+                SegmentList: SegmentList,
+                QualityBox: QualityBox,
+                BackToLibraryButton: BackToLibraryButton,
+                EditCurrentVideoButton: EditCurrentVideoButton,
+                QualityPanel: QualityPanel,
+                PlaybackBadgeTextBlock: PlaybackBadgeTextBlock,
+                VolumeTextBlock: VolumeTextBlock,
+                VolumeSlider: VolumeSlider,
+                EditShortcutHintTextBlock: EditShortcutHintTextBlock,
+                EditHeaderSubtitleTextBlock: EditHeaderSubtitleTextBlock,
+                EditSourceTextBlock: EditSourceTextBlock,
+                ToolbarQualityLabel: ToolbarQualityLabel,
+                ProxyStatusTextBlock: ProxyStatusTextBlock,
+                NoticeTextBlock: NoticeTextBlock,
+                TimelineZoomSlider: TimelineZoomSlider,
+                TimelineGestureHintTextBlock: TimelineGestureHintTextBlock,
+                MediaInfoTextBlock: MediaInfoTextBlock));
+        _settings = new SettingsApplier(
+            _vm,
+            _edit,
+            _visuals,
+            Timeline,
+            ThumbToggle,
+            WaveToggle,
+            Root,
+            TimelineGestureHintTextBlock,
+            () => _mediaInfo,
+            () => _player,
+            _shell.ApplyResponsiveLayout);
         _editSession = new EditSessionController(
             _vm,
             _edit,
@@ -141,8 +185,8 @@ public sealed partial class MainWindow : Window, IDisposable
             TimelineZoomBar,
             () => _closing,
             IsTextInputFocused,
-            () => _showWaveform,
-            () => _showThumbnails,
+            () => _settings.ShowWaveform,
+            () => _settings.ShowThumbnails,
             () => _mediaInfo,
             ShowPlayerSurface,
             ShowLibrarySurface,
@@ -158,6 +202,7 @@ public sealed partial class MainWindow : Window, IDisposable
             RefreshLibraryAsync,
             Observe,
             message => LibraryView.Workspace.SetDetailMessage(message));
+        _settings.BindEditSession(() => _editSession.IsEditAwaitingVideo, () => _editSession.RefreshKeyframeText());
         SegmentList.ItemsSource = _vm.Segments;
         Timeline.ScrubStarted += _playerController.HandleScrubStarted;
         Timeline.ScrubPreview += _playerController.HandleScrubPreview;
@@ -472,19 +517,8 @@ public sealed partial class MainWindow : Window, IDisposable
         LibraryRoot.Visibility = Visibility.Visible;
     }
 
-    /// <summary>播放条按页显隐：返回媒体库/剪辑当前视频只在播放页出现；画质档位只在播放页与剪辑台出现。</summary>
-    private void SyncShellChrome()
-    {
-        if (BackToLibraryButton is null || QualityPanel is null)
-            return;
-        bool player = _nav.Page == ShellPage.Player;
-        BackToLibraryButton.Visibility = Vis(player);
-        EditCurrentVideoButton.Visibility = Vis(player);
-        QualityPanel.Visibility = Vis(_nav.ShowQualityPicker);
-        bool wide = (Root.ActualWidth > 0 ? Root.ActualWidth : 1200) >= 1440;
-        PlaybackBadgeTextBlock.Visibility = Vis(wide && _nav.Page != ShellPage.Library);
-        VolumeTextBlock.Visibility = Vis(wide || Root.ActualWidth <= 0 || Root.ActualWidth >= 1080);
-    }
+    /// <summary>播放条按页显隐归 <see cref="_shell"/>，窗口与模块委托经此转发。</summary>
+    private void SyncShellChrome() => _shell.SyncShellChrome();
 
     private async Task RefreshLibraryAsync()
     {
@@ -538,66 +572,11 @@ public sealed partial class MainWindow : Window, IDisposable
         }
     }
 
-    private void ApplySettings(AppConfig updated)
-    {
-        bool saved = AppServices.Settings.Commit(updated);
-        var cfg = AppServices.Settings.Current;
-        _vm.ReportStatus(saved
-            ? "设置已保存（界面主题/时间轴/键鼠/剪辑台显示/导出默认值立即生效；默认画质与工具路径下次启动生效）"
-            : "设置已应用，但写入 config.json 失败（只读介质？）");
-        DiagLog.Write(
-            $"settings saved={saved}: window={cfg.KeyframeWindowSeconds}s threads={cfg.KeyframeThreads} " +
-            $"cache={cfg.KeyframeCacheCapacity}/{cfg.KeyframeCacheTtlDays}d seek={cfg.SeekStepSeconds}s quality={cfg.DefaultQuality} " +
-            $"thumbnails={cfg.ShowThumbnails} waveform={cfg.ShowWaveform} waveHeight={cfg.WaveformHeight} theme={cfg.ThemeMode} " +
-            $"timecode={cfg.TimecodeDisplay} hwdec={cfg.HardwareDecode} scaling={cfg.VideoScaling}");
-    }
+    /// <summary>设置对话框保存后的套用归 <see cref="_settings"/>，窗口经此转发。</summary>
+    private void ApplySettings(AppConfig updated) => _settings.ApplySettings(updated);
 
-    /// <summary>设置 module 变更订阅点：按 DiffImmediate 清单集中套用界面/播放器/缓存；清单为空（仅下次启动生效字段或音量变化）时跳过。</summary>
-    private void OnSettingsChanged(AppConfig previous, AppConfig current)
-    {
-        if (SettingsModule.DiffImmediate(previous, current).IsEmpty) return;
-        AppServices.Keyframes.ApplySettings(current.KeyframeCacheCapacity, current.KeyframeCacheTtlDays);
-        ApplyThemeFromConfig();
-        SyncTimelineInteractionSettings();
-        ApplyEditDisplayFromConfig();
-        UpdateEditTimelineHeight();
-        ApplyResponsiveLayout();
-        _vm.TimecodeDisplay = current.TimecodeDisplay;
-        _vm.FrameRate = _mediaInfo?.Video?.Fps ?? _vm.FrameRate;
-        _player?.SetPreviewScaling(current.VideoScaling);
-        _player?.SetHardwareDecode(current.HardwareDecode);
-    }
-
-    private void ApplyThemeFromConfig() => ThemeUtil.Apply(Root, AppServices.Settings.Current.ThemeMode);
-
-    private void SyncTimelineInteractionSettings()
-    {
-        if (Timeline is null)
-            return;
-        var cfg = AppServices.Settings.Current;
-        Timeline.WaveformHeight = cfg.WaveformHeight;
-        Timeline.ShowKeyframeDensity = cfg.ShowKeyframeDensity;
-        Timeline.WheelSensitivity = cfg.WheelSensitivity;
-        Timeline.WheelInvert = cfg.WheelInvert;
-        Timeline.WheelZoomModifier = cfg.WheelZoomModifierKey;
-        Timeline.WheelFrameModifier = cfg.WheelFrameModifierKey;
-        Timeline.WheelKeyframeModifier = cfg.WheelKeyframeModifierKey;
-        Timeline.SegmentSelectModifier = cfg.SegmentModifierKey;
-        double fps = _mediaInfo?.Video?.Fps ?? 0;
-        Timeline.FrameDurationSeconds = fps > 0 ? 1.0 / fps : 1.0 / 25.0;
-        if (TimelineGestureHintTextBlock is not null)
-        {
-            TimelineGestureHintTextBlock.Text = $"{ModifierLabel(cfg.WheelZoomModifierKey)}+滚轮 缩放 · " +
-                $"{ModifierLabel(cfg.WheelFrameModifierKey)}+滚轮 逐帧 · {ModifierLabel(cfg.WheelKeyframeModifierKey)}+滚轮 逐关键帧";
-        }
-    }
-
-    internal static string ModifierLabel(string key) => key switch
-    {
-        "alt" => "Alt",
-        "shift" => "Shift",
-        _ => "Ctrl",
-    };
+    /// <summary>设置 module 变更订阅点：套用链路归 <see cref="_settings"/>，窗口经此转发。</summary>
+    private void OnSettingsChanged(AppConfig previous, AppConfig current) => _settings.OnSettingsChanged(previous, current);
 
     /// <summary>L30：已有文件打开时再打开新文件，若当前剪辑有未导出片段则询问；自测不弹窗。</summary>
     private async Task<bool> ConfirmOpenNewFileAsync()
@@ -793,20 +772,8 @@ public sealed partial class MainWindow : Window, IDisposable
         }
     }
 
-    private void RepositionChild()
-    {
-        if (_mainHwnd == IntPtr.Zero || _mpvHwnd == IntPtr.Zero || PlayerRoot.Visibility != Visibility.Visible)
-            return;
-        if (!Win32.GetClientRect(_mainHwnd, out var client) || client.Right <= 0 || client.Bottom <= 0)
-            return;
-        // 不用 TransformToVisual(null)（WinUI 3 会抛 0x8000FFFF）：客户区 + 工具栏/底部各栏（时间轴、播控、状态栏）实际高度 × DPI 算子窗口矩形
-        double scale = Win32.GetDpiForWindow(_mainHwnd) / 96.0;
-        int top = (int)Math.Round(Toolbar.ActualHeight * scale);
-        int bottomReserve = (int)Math.Round(
-            (StatusBarHost.ActualHeight + TimelineHost.ActualHeight + PlaybackBar.ActualHeight) * scale);
-        int panelReserve = EditPanel.Visibility == Visibility.Visible ? (int)Math.Round(EditPanel.ActualWidth * scale) : 0;
-        Win32.PositionChild(_mpvHwnd, 0, top, Math.Max(1, client.Right - panelReserve), client.Bottom - top - bottomReserve);
-    }
+    /// <summary>mpv 子窗口定位归 <see cref="_shell"/>，窗口与模块委托经此转发。</summary>
+    private void RepositionChild() => _shell.RepositionChild();
 
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => _playerController.TogglePlayPause();
 

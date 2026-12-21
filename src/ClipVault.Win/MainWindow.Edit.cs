@@ -20,7 +20,6 @@ public sealed partial class MainWindow
     private readonly EditWorkspace _edit;
     private readonly TimelineVisualSession _visuals;
     private bool _syncingEdit, _suppressZoomUi;
-    private bool _showThumbnails = true, _showWaveform = true;
     private string _reportedStripError = "", _reportedWaveError = "";
 
     /// <summary>剪辑台等待视频态只读转发：会话归 <see cref="_editSession"/>，窗口与自测经此读取。</summary>
@@ -253,57 +252,22 @@ public sealed partial class MainWindow
     private void OnEditUndoClick(object sender, RoutedEventArgs e) => _editSession.Undo();
     private void OnEditRedoClick(object sender, RoutedEventArgs e) => _editSession.Redo();
     private void OnThumbnailToggleClick(object sender, RoutedEventArgs e)
-        => SetEditDisplayFlags(ThumbToggle.IsChecked == true, _showWaveform, persist: true);
+        => SetEditDisplayFlags(ThumbToggle.IsChecked == true, _settings.ShowWaveform, persist: true);
     private void OnWaveformToggleClick(object sender, RoutedEventArgs e)
-        => SetEditDisplayFlags(_showThumbnails, WaveToggle.IsChecked == true, persist: true);
+        => SetEditDisplayFlags(_settings.ShowThumbnails, WaveToggle.IsChecked == true, persist: true);
 
-    private void ApplyEditDisplayFromConfig()
-        => SetEditDisplayFlags(AppServices.Settings.Current.ShowThumbnails, AppServices.Settings.Current.ShowWaveform, persist: false);
-
-    private void SyncDisplayFlagsFromConfig()
-    {
-        var cfg = AppServices.Settings.Current;
-        (_showThumbnails, _showWaveform) = (cfg.ShowThumbnails, cfg.ShowWaveform);
-        ApplyDisplayFlagsToUi();
-        _visuals.SetEnabled(_showThumbnails, _showWaveform);
-    }
-
-    private void ApplyDisplayFlagsToUi()
-    {
-        (Timeline.ShowThumbnails, Timeline.ShowWaveform) = (_showThumbnails, _showWaveform);
-        if (ThumbToggle is not null)
-            ThumbToggle.IsChecked = _showThumbnails;
-        if (WaveToggle is not null)
-            WaveToggle.IsChecked = _showWaveform;
-    }
-
+    /// <summary>剪辑台显示标志套用归 <see cref="_settings"/>，窗口与自测经此转发。</summary>
     private void SetEditDisplayFlags(bool showThumbnails, bool showWaveform, bool persist)
-    {
-        (_showThumbnails, _showWaveform) = (showThumbnails, showWaveform);
-        if (Timeline is not null)
-        {
-            ApplyDisplayFlagsToUi();
-            UpdateEditTimelineHeight();
-        }
-        _visuals.SetEnabled(showThumbnails, showWaveform);
-        if (Timeline is not null)
-        {
-            if (_edit.IsEditing)
-                _editSession.RefreshKeyframeText();
-            else if (_editAwaitingVideo)
-                Timeline.WaveformPlaceholder = showWaveform ? "打开视频后生成声波图" : "";
-        }
-        if (persist)
-            AppServices.Settings.SaveEditDisplayFlags(showThumbnails, showWaveform);
-    }
+        => _settings.SetEditDisplayFlags(showThumbnails, showWaveform, persist);
 
-    private void UpdateEditTimelineHeight()
-    {
-        if (Timeline is null || (!_edit.IsEditing && !_editAwaitingVideo))
-            return;
-        Timeline.Height = TimelineLayout.ComputeHeight(
-            _showThumbnails, _showWaveform, AppServices.Settings.Current.WaveformHeight);
-    }
+    /// <summary>显示标志状态同步归 <see cref="_settings"/>，剪辑会话委托经此转发。</summary>
+    private void SyncDisplayFlagsFromConfig() => _settings.SyncDisplayFlagsFromConfig();
+
+    /// <summary>时间轴交互设置套用归 <see cref="_settings"/>，剪辑会话委托经此转发。</summary>
+    private void SyncTimelineInteractionSettings() => _settings.SyncTimelineInteractionSettings();
+
+    /// <summary>剪辑台时间轴高度归 <see cref="_settings"/>，剪辑会话委托经此转发。</summary>
+    private void UpdateEditTimelineHeight() => _settings.UpdateEditTimelineHeight();
 
     internal void ApplyVisualState(TimelineVisualSnapshot state)
     {
@@ -466,49 +430,8 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>响应式三档：紧凑 &lt;1080（收起说明、收窄剪辑面板与播放条）、标准 1080–1439、宽屏 ≥1440（展开徽标/说明/宽面板）。</summary>
-    private void ApplyResponsiveLayout()
-    {
-        if (Root is null || EditPanel is null)
-            return;
-        double width = Root.ActualWidth > 0 ? Root.ActualWidth : 1200;
-        bool compact = width < 1080, wide = width >= 1440, tightBar = width < 1200;
-        EditPanel.Width = compact ? 288 : wide ? 400 : 344;
-        if (SegmentList is not null)
-            SegmentList.MaxHeight = compact ? 180 : wide ? 400 : 280;
-        if (EditShortcutHintTextBlock is not null)
-            EditShortcutHintTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        if (EditHeaderSubtitleTextBlock is not null)
-            EditHeaderSubtitleTextBlock.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        if (EditSourceTextBlock is not null)
-            EditSourceTextBlock.MaxLines = compact ? 1 : 2;
-        if (ToolbarQualityLabel is not null)
-            ToolbarQualityLabel.Visibility = tightBar ? Visibility.Collapsed : Visibility.Visible;
-        if (QualityBox is not null)
-            QualityBox.Width = compact ? 150 : wide ? 210 : 176;
-        if (ProxyStatusTextBlock is not null)
-            ProxyStatusTextBlock.MaxWidth = compact ? 80 : wide ? 240 : 140;
-        if (NoticeTextBlock is not null)
-            NoticeTextBlock.MaxWidth = compact ? 180 : wide ? 480 : 360;
-        if (Toolbar is not null)
-            Toolbar.Padding = compact ? new Thickness(12, 6, 12, 6) : new Thickness(16, 8, 16, 8);
-        if (PlaybackBar is not null)
-            PlaybackBar.Padding = compact ? new Thickness(12, 4, 12, 8) : new Thickness(16, 6, 16, 10);
-        if (TimelineZoomSlider is not null)
-            TimelineZoomSlider.Width = compact ? 96 : 140;
-        if (TimelineGestureHintTextBlock is not null)
-            TimelineGestureHintTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        if (MediaInfoTextBlock is not null)
-            MediaInfoTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
-        if (PlaybackBadgeTextBlock is not null)
-            PlaybackBadgeTextBlock.Visibility = Vis(wide && _nav.Page != ShellPage.Library);
-        if (VolumeTextBlock is not null)
-            VolumeTextBlock.Visibility = Vis(!compact);
-        if (VolumeSlider is not null)
-            VolumeSlider.Width = compact ? 86 : 110;
-        RepositionChild();
-        _dispatcher.TryEnqueue(RepositionChild);
-    }
+    /// <summary>响应式三档布局归 <see cref="_shell"/>，窗口与模块委托经此转发。</summary>
+    private void ApplyResponsiveLayout() => _shell.ApplyResponsiveLayout();
 
     private void OnExportOptionsClick(object sender, RoutedEventArgs e) => Observe(ShowExportOptionsOnlyAsync(), "export options");
 
@@ -693,9 +616,9 @@ public sealed partial class MainWindow
         SyncHistoryButton(EditUndoButton, _vm.UndoLabel, _vm.IsEditing && !_vm.IsExporting && _vm.CanUndo, "（Ctrl+Z）");
         SyncHistoryButton(EditRedoButton, _vm.RedoLabel, _vm.IsEditing && !_vm.IsExporting && _vm.CanRedo, "（Ctrl+Y）");
         if (ThumbToggle is not null)
-            ThumbToggle.IsChecked = _showThumbnails;
+            ThumbToggle.IsChecked = _settings.ShowThumbnails;
         if (WaveToggle is not null)
-            WaveToggle.IsChecked = _showWaveform;
+            WaveToggle.IsChecked = _settings.ShowWaveform;
 
         if (!ReferenceEquals(SegmentList.SelectedItem, _vm.SelectedSegment))
         {
