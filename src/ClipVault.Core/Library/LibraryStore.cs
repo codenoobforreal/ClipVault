@@ -608,10 +608,6 @@ public sealed partial class LibraryStore
         }
     }
 
-    private static string NormalizeSubtitleMode(string? mode) => MetadataModule.NormalizeSubtitleMode(mode);
-
-    private static string NormalizeMagnet(string? value) => MetadataModule.NormalizeMagnet(value);
-
     private static string DisplayTitle(string? title, string? fallback)
         => !string.IsNullOrWhiteSpace(title) ? title!.Trim() : (fallback ?? "").Trim();
 
