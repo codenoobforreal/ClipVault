@@ -71,9 +71,10 @@
         </Border>
         <!-- 页面内容 -->
         <Grid Grid.Row="2">
-            <!-- 主页：总览统计 + 全局搜索 + 快速筛选 + 最近更新（铺满可用宽度） -->
+            <!-- 主页：总览统计 + 全局搜索 + 快速筛选 + 最近更新（最大宽度 1600，超出居中） -->
             <ScrollViewer x:Name="HomePanel" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
-                <StackPanel x:Name="HomeContentPanel" Spacing="16" Margin="20,16,20,20" HorizontalAlignment="Stretch">
+                <controls:CenteredContentHost x:Name="HomeContentHost" MaxContentWidth="1600" Margin="20,16,20,20">
+                <StackPanel x:Name="HomeContentPanel" Spacing="16" HorizontalAlignment="Stretch">
                     <StackPanel Spacing="6">
                         <TextBlock Text="媒体库总览" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                         <Grid ColumnSpacing="8" ColumnDefinitions="*,Auto,Auto">
@@ -155,6 +156,7 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
+                </controls:CenteredContentHost>
             </ScrollViewer>
             <!-- 全部条目：筛选 + 列表 -->
             <Grid x:Name="BrowsePagePanel" Visibility="Collapsed" RowDefinitions="Auto,*">
@@ -292,8 +294,9 @@
             <!-- 条目详情：查看模式 / 编辑模式（编辑时标题行固定显示保存/取消） -->
             <Grid x:Name="EntryDetailPanel" Visibility="Collapsed" RowDefinitions="Auto,*">
                 <Border x:Name="EntryEditHeaderBar" Grid.Row="0" Visibility="Collapsed" Background="{ThemeResource Bg.Filter}"
-                        BorderBrush="{ThemeResource Border.Default}" BorderThickness="0,0,0,1" Padding="24,10">
-                    <Grid ColumnSpacing="12" ColumnDefinitions="*,Auto,Auto">
+                        BorderBrush="{ThemeResource Border.Default}" BorderThickness="0,0,0,1" Padding="0,10">
+                    <controls:CenteredContentHost x:Name="EntryEditHeaderHost" MaxContentWidth="1440" Margin="24,0,24,0">
+                    <Grid x:Name="EntryEditHeaderInner" ColumnSpacing="12" ColumnDefinitions="*,Auto,Auto">
                         <StackPanel Spacing="2" VerticalAlignment="Center">
                             <TextBlock Text="编辑条目元数据" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                             <TextBlock x:Name="EntryEditHeaderSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
@@ -304,9 +307,11 @@
                         <Button x:Name="SaveButton" AutomationProperties.AutomationId="SaveButton" Grid.Column="2" Content="保存元数据"
                                 Padding="16,6" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}" Click="OnSaveClick" />
                     </Grid>
+                    </controls:CenteredContentHost>
                 </Border>
                 <ScrollViewer x:Name="EntryDetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
-                    <StackPanel x:Name="EntryDetailContentPanel" Spacing="12" Margin="20,16,20,24" HorizontalAlignment="Stretch">
+                    <controls:CenteredContentHost x:Name="EntryDetailContentHost" MaxContentWidth="1440" Margin="20,16,20,24">
+                    <StackPanel x:Name="EntryDetailContentPanel" Spacing="12" HorizontalAlignment="Stretch">
                     <StackPanel Spacing="2">
                         <TextBlock x:Name="EntryHeaderText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
                         <TextBlock x:Name="EntryHeaderSubText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
@@ -553,11 +558,13 @@
                             </Border>
                         </StackPanel>
                     </StackPanel>
+                    </controls:CenteredContentHost>
                 </ScrollViewer>
             </Grid>
             <!-- 人员详情：查看 / 编辑 -->
             <ScrollViewer x:Name="PersonPagePanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
-                <StackPanel x:Name="PersonContentPanel" Spacing="12" Margin="20,16,20,20" HorizontalAlignment="Stretch">
+                <controls:CenteredContentHost x:Name="PersonContentHost" MaxContentWidth="1280" Margin="20,16,20,20">
+                <StackPanel x:Name="PersonContentPanel" Spacing="12" HorizontalAlignment="Stretch">
                     <TextBlock x:Name="PersonHeaderText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                     <StackPanel x:Name="PersonViewPanel" Spacing="10">
                         <Grid ColumnSpacing="16" ColumnDefinitions="Auto,*">
@@ -693,10 +700,12 @@
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
+                </controls:CenteredContentHost>
             </ScrollViewer>
             <!-- 类别 / 系列 / 出版商详情：查看 / 编辑 -->
             <ScrollViewer x:Name="EntityPagePanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
-                <StackPanel x:Name="EntityContentPanel" Spacing="12" Margin="20,16,20,20" HorizontalAlignment="Stretch">
+                <controls:CenteredContentHost x:Name="EntityContentHost" MaxContentWidth="1280" Margin="20,16,20,20">
+                <StackPanel x:Name="EntityContentPanel" Spacing="12" HorizontalAlignment="Stretch">
                     <TextBlock x:Name="EntityHeaderText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                     <StackPanel x:Name="EntityViewPanel" Spacing="8">
                         <TextBlock x:Name="EntityNameText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
@@ -748,6 +757,7 @@
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
+                </controls:CenteredContentHost>
             </ScrollViewer>
         </Grid>
         <!-- 状态栏：状态 / 详情消息 / 长操作进度 -->

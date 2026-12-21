@@ -482,65 +482,94 @@ public sealed partial class MainWindow
                 $"先播放={loadedB}（{Path.GetFileName(hevcPath)}），切换条目后加载={loadedA}，播放源=「{switchedSource}」，期望=「{videoPath}」，页面={switchedPage}");
             ShowLibraryView();
 
-            // ---------- 12. 响应式铺满：960/1200/1920 下主页/条目/人员/实体内容占满可用宽度 ----------
+            // ---------- 12. 响应式最大宽度：960/1280 撑满可用宽度，1920 到达上限后居中 ----------
             await LibraryView.Workspace.ReloadAsync();
             await LibraryView.Navigator.HomeAsync();
             var originalSize = AppWindow.Size;
             double uiScale = ClipVault.Win.Native.Win32.GetDpiForWindow(_mainHwnd) / 96.0;
             if (uiScale <= 0) uiScale = 1.0;
             var fillRatios = new List<string>();
-            bool fillOk = true;
-            foreach (var (rw, rh) in new[] { (960, 600), (1200, 800), (1920, 1080) })
+            bool fillOk = true, playbackBarOk = false;
+            string playbackBarDetail = "未测量";
+            var entryForLayout = reopened.GetById(entryA.EntryId)!;
+            foreach (var (rw, rh) in new[] { (960, 600), (1280, 800), (1920, 1080) })
             {
                 AppWindow.Resize(new Windows.Graphics.SizeInt32((int)Math.Round(rw * uiScale), (int)Math.Round(rh * uiScale)));
                 await WaitUntilAsync(() => Math.Abs(LibraryView.ActualWidth - rw) < 100, 3000, 20);
+                double libW = LibraryView.ActualWidth;
+                double margin = libW < 1080 ? 12 : libW >= 1440 ? 24 : 20;
+                double codeAvail = Math.Max(0, libW - margin * 2);
+                double Expected(double vp, double maxW) => Math.Min(Math.Max(0, vp - margin * 2), maxW);
+
                 await LibraryView.Navigator.HomeAsync();
-                await WaitUntilAsync(() =>
-                {
-                    double r = LibraryView.HomeFillRatio;
-                    return LibraryView.HomeContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
-                }, 3000, 20);
-                double viewport = LibraryView.ActualWidth;
-                double homeRatio = LibraryView.HomeFillRatio, homeLeft = LibraryView.HomeContentLeftMargin;
+                await WaitUntilAsync(() => Math.Abs(LibraryView.HomeContentWidth - Math.Min(Math.Max(0, LibraryView.HomeViewportWidth - margin * 2), 1600)) <= 2
+                    && LibraryView.HomeCenterError < 2, 3000, 20);
+                double homeW = LibraryView.HomeContentWidth, homeVp = LibraryView.HomeViewportWidth;
+                double homeExp = Expected(homeVp, 1600), homeErr = LibraryView.HomeCenterError;
                 int statCols = LibraryView.HomeStatColumns, filterCols = LibraryView.FilterFieldColumns;
+
                 await LibraryView.Navigator.GoAsync(LibraryNavTarget.Entry(entryA.EntryId));
-                await WaitUntilAsync(() =>
-                {
-                    double r = LibraryView.DetailFillRatio;
-                    return LibraryView.DetailContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
-                }, 3000, 20);
-                double detailRatio = LibraryView.DetailFillRatio;
+                await WaitUntilAsync(() => Math.Abs(LibraryView.DetailContentWidth - Math.Min(Math.Max(0, LibraryView.DetailViewportWidth - margin * 2), 1440)) <= 2
+                    && LibraryView.DetailCenterError < 2, 3000, 20);
+                double detailW = LibraryView.DetailContentWidth, detailVp = LibraryView.DetailViewportWidth;
+                double detailExp = Expected(detailVp, 1440), detailErr = LibraryView.DetailCenterError;
                 int cardCols = LibraryView.EntryViewCardColumns;
-                var entryForLayout = reopened.GetById(entryA.EntryId)!;
-                double personRatio = 0, entityRatio = 0;
+
+                double personW = 0, personVp = 0, personErr = 0;
                 if (entryForLayout.ActorIds.Count > 0)
                 {
                     await LibraryView.Navigator.GoAsync(LibraryNavTarget.Person(entryForLayout.ActorIds[0]));
-                    await WaitUntilAsync(() =>
-                    {
-                        double r = LibraryView.PersonFillRatio;
-                        return LibraryView.PersonContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
-                    }, 3000, 20);
-                    personRatio = LibraryView.PersonFillRatio;
+                    await WaitUntilAsync(() => Math.Abs(LibraryView.PersonContentWidth - Math.Min(Math.Max(0, LibraryView.PersonViewportWidth - margin * 2), 1280)) <= 2
+                        && LibraryView.PersonCenterError < 2, 3000, 20);
+                    personW = LibraryView.PersonContentWidth;
+                    personVp = LibraryView.PersonViewportWidth;
+                    personErr = LibraryView.PersonCenterError;
                 }
+                double personExp = personVp > 0 ? Expected(personVp, 1280) : 0;
+
+                double entityW = 0, entityVp = 0, entityErr = 0;
                 if (entryForLayout.CategoryIds.Count > 0)
                 {
                     await LibraryView.Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntityCategory, entryForLayout.CategoryIds[0]));
+                    await WaitUntilAsync(() => Math.Abs(LibraryView.EntityContentWidth - Math.Min(Math.Max(0, LibraryView.EntityViewportWidth - margin * 2), 1280)) <= 2
+                        && LibraryView.EntityCenterError < 2, 3000, 20);
+                    entityW = LibraryView.EntityContentWidth;
+                    entityVp = LibraryView.EntityViewportWidth;
+                    entityErr = LibraryView.EntityCenterError;
+                }
+                double entityExp = entityVp > 0 ? Expected(entityVp, 1280) : 0;
+
+                int expStats = Math.Min(codeAvail, 1600) < 1000 ? 2 : 5;
+                int expFilter = Math.Min(codeAvail, 1600) < 1000 ? 2 : 5;
+                int expCards = Math.Min(codeAvail, 1440) < 1000 ? 1 : Math.Min(codeAvail, 1440) >= 1400 ? 3 : 2;
+                int expWorks = Math.Min(codeAvail, 1280) < 1000 ? 1 : 2;
+                bool homeOk = Math.Abs(homeW - homeExp) <= 2 && homeErr < 2;
+                bool detailOk = Math.Abs(detailW - detailExp) <= 2 && detailErr < 2;
+                bool personOk = personVp <= 0 || (Math.Abs(personW - personExp) <= 2 && personErr < 2);
+                bool entityOk = entityVp <= 0 || (Math.Abs(entityW - entityExp) <= 2 && entityErr < 2);
+                bool colsOk = statCols == expStats && filterCols == expFilter && cardCols == expCards
+                    && (personVp <= 0 || LibraryView.PersonWorksColumns == expWorks);
+                bool sizeOk = libW <= rw + 20 && homeOk && detailOk && personOk && entityOk && colsOk;
+                fillOk &= sizeOk;
+                fillRatios.Add($"{rw}: 视口={libW:0} 主页={homeW:0}/{homeExp:0}(偏差{homeErr:0.0}) 详情={detailW:0}/{detailExp:0}(偏差{detailErr:0.0}) " +
+                    $"人员={personW:0}/{personExp:0}(偏差{personErr:0.0}) 实体={entityW:0}/{entityExp:0}(偏差{entityErr:0.0}) 列={statCols}/{filterCols}/{cardCols}");
+
+                if (rw == 1920)
+                {
+                    ShowPlayerView();
                     await WaitUntilAsync(() =>
                     {
-                        double r = LibraryView.EntityFillRatio;
-                        return LibraryView.EntityContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
+                        double expectedBar = Math.Min(Math.Max(0, PlaybackBar.ActualWidth - PlaybackBar.Padding.Left - PlaybackBar.Padding.Right), 1600);
+                        return PlaybackBar.ActualWidth > 0 && expectedBar >= 1600
+                            && Math.Abs(PlaybackBarContent.ActualWidth - expectedBar) <= 2;
                     }, 3000, 20);
-                    entityRatio = LibraryView.EntityFillRatio;
+                    double barW = PlaybackBarContent.ActualWidth;
+                    double barLeft = PlaybackBarContent.TransformToVisual(PlaybackBar).TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+                    double barRight = PlaybackBar.ActualWidth - barLeft - barW;
+                    playbackBarOk = Math.Abs(barW - 1600) <= 2 && Math.Abs(barLeft - barRight) <= 2;
+                    playbackBarDetail = $"播放条内容宽度={barW:0}（期望 1600），左距={barLeft:0.0}，右距={barRight:0.0}";
+                    ShowLibraryView();
                 }
-                bool colsOk = statCols == (rw < 1080 ? 2 : 5) && filterCols == (rw < 1080 ? 2 : 5)
-                    && cardCols == (rw < 1080 ? 1 : rw >= 1440 ? 3 : 2);
-                bool sizeOk = viewport <= rw + 20 && homeRatio >= 0.86 && homeRatio <= 1.02 && homeLeft <= 40
-                    && detailRatio >= 0.86 && detailRatio <= 1.02
-                    && (entryForLayout.ActorIds.Count == 0 || (personRatio >= 0.86 && personRatio <= 1.02))
-                    && (entryForLayout.CategoryIds.Count == 0 || (entityRatio >= 0.86 && entityRatio <= 1.02)) && colsOk;
-                fillOk &= sizeOk;
-                fillRatios.Add($"{rw}: 视口={viewport:0} 主页={homeRatio:0.00} 左距={homeLeft:0} 详情={detailRatio:0.00} 人员={personRatio:0.00} 实体={entityRatio:0.00} 列={statCols}/{filterCols}/{cardCols}");
             }
             double restoreScale = ClipVault.Win.Native.Win32.GetDpiForWindow(_mainHwnd) / 96.0;
             if (restoreScale <= 0) restoreScale = 1.0;
@@ -549,7 +578,8 @@ public sealed partial class MainWindow
             await WaitUntilAsync(() => Math.Abs(LibraryView.ActualWidth - 1200) < 200, 2000, 20);
             ShowLibraryView();
             bool noHScroll = LibraryView.PageHorizontalScrollDisabled;
-            report.AddCheck("响应式铺满：960/1200/1920 下主页/条目/人员/实体内容铺满可用宽度且左对齐", fillOk, string.Join("；", fillRatios));
+            report.AddCheck("响应式最大宽度与居中：960/1280 撑满可用宽度，1920 主页 1600 / 详情 1440 / 人员实体 1280 居中", fillOk, string.Join("；", fillRatios));
+            report.AddCheck("播放条内容最大宽度 1600 并在宽屏居中", playbackBarOk, playbackBarDetail);
             report.AddCheck("库页面横向滚动条全部禁用（预览图/人员照片自动换行面板）", noHScroll, $"横向滚动均为 Disabled={noHScroll}");
         }
         catch (Exception ex)

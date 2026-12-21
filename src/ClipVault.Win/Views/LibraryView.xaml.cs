@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using ClipVault.Backup;
 using ClipVault.Library;
+using ClipVault.Win.Controls;
 using ClipVault.Media;
 using ClipVault.ViewModels;
 using Microsoft.UI.Xaml;
@@ -252,15 +253,28 @@ public sealed partial class LibraryView : UserControl
 
     internal double ViewportWidth => ActualWidth;
 
-    internal double HomeFillRatio => ActualWidth > 0 ? HomeContentPanel.ActualWidth / ActualWidth : 0;
+    internal double HomeViewportWidth => HomePanel.ViewportWidth;
 
-    internal double DetailFillRatio => ActualWidth > 0 ? EntryDetailContentPanel.ActualWidth / ActualWidth : 0;
+    internal double DetailViewportWidth => EntryDetailScroll.ViewportWidth;
 
-    internal double PersonFillRatio => ActualWidth > 0 ? PersonContentPanel.ActualWidth / ActualWidth : 0;
+    internal double PersonViewportWidth => PersonPagePanel.ViewportWidth;
 
-    internal double EntityFillRatio => ActualWidth > 0 ? EntityContentPanel.ActualWidth / ActualWidth : 0;
+    internal double EntityViewportWidth => EntityPagePanel.ViewportWidth;
 
-    internal double HomeContentLeftMargin => HomeContentPanel.TransformToVisual(this).TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+    internal double HomeCenterError => CenterError(HomeContentPanel, HomePanel);
+
+    internal double DetailCenterError => CenterError(EntryDetailContentPanel, EntryDetailScroll);
+
+    internal double PersonCenterError => CenterError(PersonContentPanel, PersonPagePanel);
+
+    internal double EntityCenterError => CenterError(EntityContentPanel, EntityPagePanel);
+
+    private static double CenterError(FrameworkElement panel, ScrollViewer host)
+    {
+        if (host.ViewportWidth <= 0 || panel.ActualWidth <= 0) return double.NaN;
+        double left = panel.TransformToVisual(host).TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+        return Math.Abs(left - (host.ViewportWidth - panel.ActualWidth) / 2);
+    }
 
     internal double HomeContentWidth => HomeContentPanel.ActualWidth;
 
@@ -269,6 +283,8 @@ public sealed partial class LibraryView : UserControl
     internal double PersonContentWidth => PersonContentPanel.ActualWidth;
 
     internal double EntityContentWidth => EntityContentPanel.ActualWidth;
+
+    internal int PersonWorksColumns => _personWorksColumns;
 
     internal int FilterFieldColumns => _filterFieldColumns;
 
@@ -282,7 +298,11 @@ public sealed partial class LibraryView : UserControl
         && PersonPagePanel.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled
         && EntityPagePanel.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled;
 
-    // ---------------------------------------------------------------- 响应式布局（紧凑 <1080 / 标准 / 宽屏 ≥1440）
+    // ---------------------------------------------------------------- 响应式布局（内容宽度断点：紧凑 <1000 / 标准 / 宽屏 ≥1400）
+
+    private const double HomeMaxWidth = 1600, BrowseMaxWidth = 1600, EntryDetailMaxWidth = 1440,
+        PersonMaxWidth = 1280, EntityMaxWidth = 1280;
+    private const double CompactContentWidth = 1000, WideContentWidth = 1400;
 
     private int _homeStatsColumns;
     private int _filterFieldColumns;
@@ -309,25 +329,27 @@ public sealed partial class LibraryView : UserControl
         if (CountTextBlock is not null)
             CountTextBlock.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
-        // 所有页面强制铺满可用宽度：只留统一外边距，不做 MaxWidth 居中/左对齐
+        // 每页按内容类型设合理最大宽度：不到上限撑满可用宽度，超过上限水平居中
         double leftRight = compact ? 12 : wide ? 24 : 20;
         double top = compact ? 12 : wide ? 20 : 16;
         double bottom = compact ? 16 : wide ? 24 : 20;
-        HomeContentPanel.Margin = new Thickness(leftRight, top, leftRight, bottom);
-        HomeContentPanel.MaxWidth = double.PositiveInfinity;
-        HomeContentPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
-        foreach (var panel in new[] { EntryDetailContentPanel, PersonContentPanel, EntityContentPanel })
-        {
-            panel.Margin = new Thickness(leftRight, top, leftRight, bottom);
-            panel.MaxWidth = double.PositiveInfinity;
-            panel.HorizontalAlignment = HorizontalAlignment.Stretch;
-        }
-        EntryEditHeaderBar.Padding = new Thickness(leftRight, 10, leftRight, 10);
+        SetupContentHost(HomeContentHost, HomeMaxWidth, leftRight, top, bottom);
+        SetupContentHost(EntryDetailContentHost, EntryDetailMaxWidth, leftRight, top, bottom);
+        SetupContentHost(PersonContentHost, PersonMaxWidth, leftRight, top, bottom);
+        SetupContentHost(EntityContentHost, EntityMaxWidth, leftRight, top, bottom);
+        EntryEditHeaderHost.Margin = new Thickness(leftRight, 0, leftRight, 0);
 
-        ArrangeHomeStats(compact);
-        ArrangeFilterFields(compact ? 2 : 5);
-        ArrangeEntryViewCards(compact ? 1 : wide ? 3 : 2);
-        ArrangePersonWorks(wide ? 2 : 1);
+        // 列数按内容宽度切换（与最大宽度后的落位一致，不随窗口继续变化）
+        double available = Math.Max(0, width - leftRight * 2);
+        double homeContent = Math.Min(available, HomeMaxWidth);
+        double browseContent = Math.Min(available, BrowseMaxWidth);
+        double detailContent = Math.Min(available, EntryDetailMaxWidth);
+        double personContent = Math.Min(available, PersonMaxWidth);
+
+        ArrangeHomeStats(homeContent < CompactContentWidth ? 2 : 5);
+        ArrangeFilterFields(browseContent < CompactContentWidth ? 2 : 5);
+        ArrangeEntryViewCards(detailContent < CompactContentWidth ? 1 : detailContent >= WideContentWidth ? 3 : 2);
+        ArrangePersonWorks(personContent < CompactContentWidth ? 1 : 2);
 
         RecentEntriesList.MaxHeight = compact ? 280 : wide ? 480 : 360;
         EntryCoverBorder.Width = compact ? 180 : 240;
@@ -338,14 +360,20 @@ public sealed partial class LibraryView : UserControl
         EntityWorksList.MaxHeight = compact ? 340 : wide ? 600 : 460;
     }
 
-    private void ArrangeHomeStats(bool compact)
+    private static void SetupContentHost(CenteredContentHost host, double maxWidth, double leftRight, double top, double bottom)
     {
-        int cols = compact ? 2 : 5;
+        host.MaxContentWidth = maxWidth;
+        host.HorizontalAlignment = HorizontalAlignment.Stretch;
+        host.Margin = new Thickness(leftRight, top, leftRight, bottom);
+    }
+
+    private void ArrangeHomeStats(int cols)
+    {
         if (HomeStatsGrid is null || _homeStatsColumns == cols) return;
         _homeStatsColumns = cols;
-        int rows = compact ? 3 : 1;
+        int rows = cols == 2 ? 3 : 1;
         RebuildGrid(HomeStatsGrid, cols, rows);
-        if (compact)
+        if (cols == 2)
         {
             Place(StatTotalCard, 0, 0, 1);
             Place(StatDurationCard, 0, 1, 1);

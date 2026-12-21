@@ -294,7 +294,8 @@
                 </Border>
                 <!-- 播控（播放页/剪辑台共用）：返回媒体库、剪辑当前视频、画质档位、徽标与监听音量 -->
                 <Border x:Name="PlaybackBar" Grid.Row="2" Background="{ThemeResource Bg.Panel}" Padding="16,6,16,10">
-                    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+                    <controls:CenteredContentHost x:Name="PlaybackBarHost" MaxContentWidth="1600">
+                    <Grid x:Name="PlaybackBarContent" HorizontalAlignment="Stretch" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
                         <Button x:Name="BackToLibraryButton" AutomationProperties.AutomationId="BackToLibraryButton" Grid.Column="0"
                                 Content="返回媒体库" Padding="12,6" VerticalAlignment="Center" Click="OnBackToLibraryClick"
                                 ToolTipService.ToolTip="暂停并保存进度，回到媒体库（Ctrl+L）" />
@@ -329,6 +330,7 @@
                                        Foreground="{ThemeResource Text.Secondary}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>
+                    </controls:CenteredContentHost>
                 </Border>
             </Grid>
             <Grid x:Name="LibraryRoot" Background="{ThemeResource Bg.Base}" Visibility="Collapsed">
