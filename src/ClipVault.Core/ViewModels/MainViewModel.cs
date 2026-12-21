@@ -126,7 +126,7 @@ public sealed class MainViewModel : ObservableObject
     public bool IsPaused
     {
         get => _isPaused;
-        set
+        private set
         {
             if (Set(ref _isPaused, value)) OnPropertyChanged(nameof(PlayPauseLabel));
         }
@@ -135,7 +135,7 @@ public sealed class MainViewModel : ObservableObject
     public bool IsEnded
     {
         get => _isEnded;
-        set
+        private set
         {
             if (Set(ref _isEnded, value)) OnPropertyChanged(nameof(PlayPauseLabel));
         }

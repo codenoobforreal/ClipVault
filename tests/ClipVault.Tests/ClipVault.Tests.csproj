@@ -1,15 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- TFM 必须与主工程 src/ClipVault.Win/ClipVault.Win.csproj 的基础框架一致（去掉 -windows* 后缀）；改版本时一起改，规则 12 会校验 -->
-    <TargetFramework>net11.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <LangVersion>latest</LangVersion>
-    <!-- 测试代码与主工程同一严格档：测试里的告警同样视为错误 -->
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <AnalysisMode>Recommended</AnalysisMode>
-    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- 应用基础 TFM 与公共严格档来自根目录 Directory.Build.props；测试工程只配运行设置 -->
+    <TargetFramework>$(ClipVaultBaseTfm)</TargetFramework>
     <!-- 默认只跑快速套件（Unit + Integration）；真实媒体工具集用 filter 参数显式运行 -->
     <RunSettingsFilePath>$(MSBuildThisFileDirectory)ClipVault.Tests.runsettings</RunSettingsFilePath>
   </PropertyGroup>

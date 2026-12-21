@@ -1,0 +1,21 @@
+<Project>
+
+  <!-- 工程公共属性的唯一来源：TFM、严格档、审计与锁文件策略。
+       src/ 与 tests/ 下的工程自动继承；新的工具工程放在别的目录树时，用该目录自己的
+       Directory.Build.props 阻断继承（MSBuild 只取最近的这一个文件）。 -->
+  <PropertyGroup>
+    <ClipVaultBaseTfm>net11.0</ClipVaultBaseTfm>
+    <ClipVaultWinTfm>$(ClipVaultBaseTfm)-windows10.0.19041.0</ClipVaultWinTfm>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- 严格档：所有工程同一套告警策略，门禁与本地构建行为一致 -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <!-- 依赖审计覆盖传递依赖，漏洞告警同样被 TreatWarningsAsErrors 升级为错误 -->
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <!-- 还原可复现：锁文件入库，验证与打包使用同一组依赖版本 -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+</Project>

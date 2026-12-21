@@ -1,17 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <LangVersion>latest</LangVersion>
-    <!-- 与主工程同一严格档：规则 11/12 要求 AnalysisMode=Recommended + TreatWarningsAsErrors=true -->
-    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <AnalysisMode>Recommended</AnalysisMode>
-    <!-- 依赖审计覆盖传递依赖，漏洞告警同样被 TreatWarningsAsErrors 升级为错误 -->
-    <NuGetAuditMode>all</NuGetAuditMode>
-    <!-- 还原可复现：锁文件入库，验证与打包使用同一组依赖版本 -->
-    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <TargetFramework>$(ClipVaultBaseTfm)</TargetFramework>
     <AssemblyName>ClipVault.Core</AssemblyName>
     <RootNamespace>ClipVault</RootNamespace>
     <!-- 仅 LibraryImport 生成的 UTF-8 封送代码需要 unsafe；应用代码本身不写 unsafe 块 -->

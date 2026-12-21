@@ -7,4 +7,13 @@
 # 严格构建与格式校验留给 gate --fast 和 CI：放进每次提交会让提交多等一次编译。
 #
 # 断网可用：这条命令只依赖 .NET SDK 与仓库内文件。
+
+# 脚本语言：scripts/ 与 .githooks/ 只允许 C# file-based app（扩展名列表与错误文案见下）；
+# 检查暂存区即可在写入前拦截，避免把 Python/Shell 脚本带进仓库。
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+if [ -n "$staged" ] && printf '%s\n' "$staged" | grep -E '^(scripts|\.agents|\.githooks)/.*\.(py|sh|ps1|bat|cmd)$' >/dev/null 2>&1; then
+    printf 'FAIL [script-language] scripts/.agents/.githooks 只允许 C# file-based app（dotnet run <script>.cs -- <args>）；不要引入 Python/Shell/PowerShell 脚本\n' >&2
+    exit 1
+fi
+
 exec dotnet run scripts/check-repeated-mistakes.cs
