@@ -1,4 +1,3 @@
-using ClipVault.Config;
 using ClipVault.Media;
 
 namespace ClipVault.Editing;
@@ -320,16 +319,6 @@ public sealed class TimelineVisualSession
             }
             cts.Dispose();
         }
-    }
-
-    /// <summary>轨道高度：两带同开 = 顶距 2 + 缩略图 44 + 间隔 2 + 声波 + 底部轨道区 24（进度+片段轨 16 + 媒体间隔 5 + 底距 3）。</summary>
-    public static double ComputeTimelineHeight(bool showThumbnails, bool showWaveform, double waveformHeight)
-    {
-        int bands = (showThumbnails ? 1 : 0) + (showWaveform ? 1 : 0);
-        double wave = Math.Clamp(waveformHeight, AppConfig.MinWaveformHeight, AppConfig.MaxWaveformHeight);
-        double both = 44 + 2 + wave + 24;
-        double single = bands == 1 ? (showThumbnails ? 68 : Math.Max(68, wave + 2 + 24)) : 48;
-        return bands == 2 ? both : single;
     }
 
     private bool TryGetActiveInput(out TimelineVisualInput input, out int gen)

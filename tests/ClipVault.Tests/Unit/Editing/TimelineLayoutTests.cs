@@ -366,6 +366,19 @@ public sealed class TimelineLayoutTests
     }
 
     [TestMethod]
+    public void ComputeHeightMatchesBandFormula()
+    {
+        Close(
+            (48, TimelineLayout.ComputeHeight(false, false, 40)),
+            (68, TimelineLayout.ComputeHeight(true, false, 40)),
+            (68, TimelineLayout.ComputeHeight(false, true, 40)),
+            (110, TimelineLayout.ComputeHeight(true, true, 40)),
+            (150, TimelineLayout.ComputeHeight(true, true, 200)),
+            (68, TimelineLayout.ComputeHeight(false, true, 5)),
+            (94, TimelineLayout.ComputeHeight(true, true, 12)));
+    }
+
+    [TestMethod]
     public void ZeroDurationLayoutHasNoContentButIsNotEmpty()
     {
         var result = Compute(new TimelineViewSnapshot(0, 0, 0, 0, false), FullStrip(0, 0), segments: [new SegmentRange(0, 60, 0)],

@@ -200,18 +200,6 @@ public sealed class TimelineVisualSessionTests
         Assert.AreEqual(("range_2_3.jpg", 2.0, 3.0), host.Strips[^1]);
     }
 
-    [TestMethod]
-    public void ComputeTimelineHeightMatchesBandFormula()
-    {
-        Assert.AreEqual(48.0, TimelineVisualSession.ComputeTimelineHeight(false, false, 40));
-        Assert.AreEqual(68.0, TimelineVisualSession.ComputeTimelineHeight(true, false, 40));
-        Assert.AreEqual(68.0, TimelineVisualSession.ComputeTimelineHeight(false, true, 40));
-        Assert.AreEqual(110.0, TimelineVisualSession.ComputeTimelineHeight(true, true, 40));
-        Assert.AreEqual(150.0, TimelineVisualSession.ComputeTimelineHeight(true, true, 200));
-        Assert.AreEqual(68.0, TimelineVisualSession.ComputeTimelineHeight(false, true, 5));
-        Assert.AreEqual(94.0, TimelineVisualSession.ComputeTimelineHeight(true, true, 12));
-    }
-
     private static async Task<string> WaitCancelledAsync(TaskCompletionSource<bool>? cancelled, CancellationToken ct)
     {
         using var registration = ct.Register(() => cancelled?.TrySetResult(true));

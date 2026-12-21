@@ -321,7 +321,7 @@ public sealed partial class MainWindow
     {
         if (Timeline is null || (!_edit.IsEditing && !_editAwaitingVideo))
             return;
-        Timeline.Height = TimelineVisualSession.ComputeTimelineHeight(
+        Timeline.Height = TimelineLayout.ComputeHeight(
             _showThumbnails, _showWaveform, AppServices.Settings.Current.WaveformHeight);
     }
 

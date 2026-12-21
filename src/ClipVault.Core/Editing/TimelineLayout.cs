@@ -1,3 +1,5 @@
+using ClipVault.Config;
+
 namespace ClipVault.Editing;
 
 /// <summary>时间轴视口快照：来自 <see cref="TimelineViewport"/> 的只读值，保证布局计算不受可变状态影响。</summary>
@@ -141,7 +143,9 @@ public static class TimelineLayout
 {
     public const double PadX = 12, HitPadding = 2, MinKeyframeTickSpacingPx = 3, StripRangeToleranceSeconds = 0.08, KeyframeDensityBucketWidth = 4;
     private const double StripTop = 2, MaxStripHeight = 44, WaveformGap = 2,
-        CompactWaveformHeight = 22, MinWaveformHeight = 18;
+        CompactWaveformHeight = 22;
+    /// <summary>无媒体带时的最小剪辑台高度：仅保留进度轨与操作余量。</summary>
+    public const double MinNoBandHeight = 48;
     /// <summary>进度+片段轨道：顶距 2 + 媒体带间隔 3 + 轨道 16 + 底距 3 = 24（与旧底部轨道区等高，缩略图/声波不被压缩）。</summary>
     public const double TrackHeight = 16, TrackBottomMargin = 3, TrackMediaGap = 3, TrackAreaHeight = StripTop + TrackMediaGap + TrackHeight + TrackBottomMargin;
     public const double TrackLaneHeight = TrackHeight / 2;
@@ -180,20 +184,20 @@ public static class TimelineLayout
         double requestedWave = input.WaveformHeight > 0 ? input.WaveformHeight : 0;
         if (showStrip)
         {
-            bool both = input.ShowWaveform && availableBand >= MaxStripHeight + WaveformGap + MinWaveformHeight;
+            bool both = input.ShowWaveform && availableBand >= MaxStripHeight + WaveformGap + AppConfig.MinWaveformHeight;
             stripHeight = both ? MaxStripHeight : Math.Min(MaxStripHeight, availableBand);
             if (both)
             {
                 double cap = availableBand - MaxStripHeight - WaveformGap;
                 waveformHeight = requestedWave > 0
-                    ? Math.Min(Math.Max(MinWaveformHeight, requestedWave), cap)
+                    ? Math.Min(Math.Max(AppConfig.MinWaveformHeight, requestedWave), cap)
                     : Math.Min(CompactWaveformHeight, cap);
             }
         }
-        else if (input.ShowWaveform && availableBand >= MinWaveformHeight)
+        else if (input.ShowWaveform && availableBand >= AppConfig.MinWaveformHeight)
         {
             waveformHeight = requestedWave > 0
-                ? Math.Min(Math.Max(MinWaveformHeight, requestedWave), availableBand)
+                ? Math.Min(Math.Max(AppConfig.MinWaveformHeight, requestedWave), availableBand)
                 : Math.Min(MaxStripHeight, availableBand);
         }
         bool showWaveform = waveformHeight > 0;
@@ -278,6 +282,21 @@ public static class TimelineLayout
     }
 
     private static double Normalize(double value) => double.IsFinite(value) && value > 0 ? value : 0;
+
+    /// <summary>剪辑台控制区高度：两带同开 = 缩略图带 + 间隔 + 声波带 + 进度轨区；单带与无带按几何下限取。声波高度先按配置区间收敛。</summary>
+    public static double ComputeHeight(bool showThumbnails, bool showWaveform, double waveformHeight)
+    {
+        int bands = (showThumbnails ? 1 : 0) + (showWaveform ? 1 : 0);
+        double wave = Math.Clamp(waveformHeight, AppConfig.MinWaveformHeight, AppConfig.MaxWaveformHeight);
+        return bands switch
+        {
+            2 => MaxStripHeight + WaveformGap + wave + TrackAreaHeight,
+            1 => showThumbnails
+                ? MaxStripHeight + TrackAreaHeight
+                : Math.Max(MaxStripHeight + TrackAreaHeight, wave + WaveformGap + TrackAreaHeight),
+            _ => MinNoBandHeight,
+        };
+    }
     private static double SecondsToX(double seconds, double viewStart, double span, double padX, double usableWidth)
         => padX + (span > 0 ? (seconds - viewStart) / span : 0) * usableWidth;
 
