@@ -241,18 +241,18 @@ public sealed partial class MainWindow
             double scrubBackTarget = Math.Min(kfBack + 1.0, dur - 0.3);
             double scrubForwardTarget = Math.Min(kfForward + 1.0, dur - 0.2);
             double scrubRelease = Math.Min(kfForward + 0.5, dur - 0.1);
-            HandleTimelineScrubStarted(scrubStart);
+            _playerController.HandleScrubStarted(scrubStart);
             await WaitSeekSettledAsync(scrubStart, 0.45, 2500);
             var swPrev1 = Stopwatch.StartNew();
-            HandleTimelineScrubPreview(scrubForwardTarget);
+            _playerController.HandleScrubPreview(scrubForwardTarget);
             bool preview1Ok = await WaitUntilAsync(() => player.Position >= kfForward - 0.15 && player.Position <= kfForward + 1.2, 700, 20);
             double previewPos1 = player.Position;
             long preview1Ms = swPrev1.ElapsedMilliseconds;
-            HandleTimelineScrubPreview(scrubBackTarget);
+            _playerController.HandleScrubPreview(scrubBackTarget);
             bool preview2Ok = await WaitUntilAsync(() => player.Position >= kfBack - 0.05 && player.Position <= kfBack + 0.9, 1000, 20);
             double previewPos2 = player.Position;
             var swScrub = Stopwatch.StartNew();
-            HandleTimelineScrubCompleted(scrubRelease);
+            _playerController.HandleScrubCompleted(scrubRelease);
             bool scrubOk = await WaitSeekSettledAsync(scrubRelease, 0.45, 6000);
             long scrubMs = swScrub.ElapsedMilliseconds;
             double scrubLanded = player.Position;
@@ -273,7 +273,7 @@ public sealed partial class MainWindow
             player.SeekExact(3.0);
             await WaitSeekSettledAsync(3.0, 0.35, 5000);
             await WaitUntilAsync(() => player.IsPaused, 1000);
-            ApplyPlaybackUi(true, _player?.EofReached ?? false);
+            _playerController.ApplyPlaybackUi(true, _player?.EofReached ?? false);
             double beforeProxyPos = player.Position;
             int eh = _source.EffectiveProxyHeight(proxyHeight);
             string expectedProxy = _source.ProxyPathFor(eh);
@@ -552,7 +552,7 @@ public sealed partial class MainWindow
             if (dur <= 1.0) throw new InvalidOperationException($"视频过短（{dur:0.000}s），无法测试片尾重播");
 
             player.SetPaused(false);
-            ApplyPlaybackUi(false, false);
+            _playerController.ApplyPlaybackUi(false, false);
             double seekAt = Math.Max(0, dur - 0.65);
             var swEof = Stopwatch.StartNew();
             player.SeekExact(seekAt);
@@ -594,14 +594,14 @@ public sealed partial class MainWindow
                 $"位置 {p1:0.000}s → {p2:0.000}s（推进={advancing}）");
 
             player.SetPaused(false);
-            ApplyPlaybackUi(false, false);
+            _playerController.ApplyPlaybackUi(false, false);
             player.SeekExact(Math.Max(0, dur - 0.45));
             bool endedAgain = await WaitUntilAsync(
                 () => player.EofReached && player.IsPaused && _vm.IsEnded && _vm.PlayPauseLabel == "重播",
                 6000,
                 25);
             string labelAgain = _vm.PlayPauseLabel;
-            TogglePlayPause();
+            _playerController.TogglePlayPause();
             bool replayClickOk = await WaitUntilAsync(
                 () => !player.IsPaused && !player.EofReached && !_vm.IsEnded && _vm.PlayPauseLabel == "暂停"
                     && player.Position >= 0 && player.Position < Math.Max(1.5, dur * 0.35),

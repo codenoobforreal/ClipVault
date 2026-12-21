@@ -59,16 +59,16 @@ public sealed partial class MainWindow : Window, IDisposable
     private readonly DispatcherQueue _dispatcher;
     private ProxyService _proxyService;
     private readonly PlaybackSourceMachine _source;
+    private readonly PlayerController _playerController;
     private string? _startupFile;
-    private bool _startEdit, _suppressQualityEvents, _closing, _systemFallbackAttempted, _allowClose, _confirmCloseShowing;
+    private bool _startEdit, _suppressQualityEvents, _closing, _allowClose, _confirmCloseShowing;
     private bool _isSelfTestRun;
     private IntPtr _mainHwnd, _mpvHwnd;
-    private IPlaybackSourcePlayer? _player;
+    /// <summary>播放器只读转发：播放控制归 <see cref="_playerController"/>，窗口与自测经此读取当前播放器。</summary>
+    private IPlaybackSourcePlayer? _player => _playerController.Player;
     private KeyframeSession? _keyframeSession;
     private long? _currentEntryId;
     private MediaInfo? _mediaInfo;
-    private bool _syncingVolume;
-    private int _volumeSaveGen;
 
     public MainWindow()
     {
@@ -80,17 +80,34 @@ public sealed partial class MainWindow : Window, IDisposable
         _tools = AppServices.Tools;
         _intake = new LibraryIntake(AppServices.Library, _tools.FfprobePath);
         _proxyService = new ProxyService(_tools.FfmpegPath);
-        _source = new PlaybackSourceMachine(new PlaybackSourceHost(this), () => _proxyService, _tools.FfmpegPath);
         _dispatcher = DispatcherQueue.GetForCurrentThread();
         _visuals = new TimelineVisualSession(new TimelineVisualSource(_tools.FfmpegPath), new TimelineVisualHostAdapter(this));
         _edit = new EditWorkspace(_vm, new EditWorkspaceUi(this), _tools.FfmpegPath, _tools.FfprobePath, persistProject: !_isSelfTestRun, projectsDirectory: AppServices.Layout.ProjectsDir);
+        _playerController = new PlayerController(
+            _vm,
+            _dispatcher,
+            () => _closing,
+            () => _currentEntryId,
+            () => _edit.IsEditing,
+            EnsureMainHwndAsync,
+            OnChildWindowCreated,
+            RepositionChild,
+            () => Toolbar.ActualHeight,
+            _tools.LibmpvPath,
+            SetSelectedQualitySilently,
+            () => SystemOpenLauncherOverride,
+            new PlayerController.PlayerControls(
+                PlayPauseButton, MuteButton, MuteIcon, VolumeSlider, VolumeTextBlock, PlaybackBadgeTextBlock));
+        _source = new PlaybackSourceMachine(_playerController.Host, () => _proxyService, _tools.FfmpegPath);
+        _playerController.AttachSource(_source);
+        _playerController.RequestKeyframeWindow = RequestKeyframeWindow;
         SegmentList.ItemsSource = _vm.Segments;
-        Timeline.ScrubStarted += HandleTimelineScrubStarted;
-        Timeline.ScrubPreview += HandleTimelineScrubPreview;
-        Timeline.ScrubCompleted += HandleTimelineScrubCompleted;
+        Timeline.ScrubStarted += _playerController.HandleScrubStarted;
+        Timeline.ScrubPreview += _playerController.HandleScrubPreview;
+        Timeline.ScrubCompleted += _playerController.HandleScrubCompleted;
         Timeline.ZoomChanged += HandleTimelineZoomChanged;
         Timeline.SegmentClicked += HandleTimelineSegmentClicked;
-        Timeline.SeekRequested += HandleTimelineWheelSeek;
+        Timeline.SeekRequested += _playerController.HandleWheelSeek;
         var savedConfig = AppServices.Settings.Current;
         _vm.VolumePercent = savedConfig.VolumePercent;
         _vm.IsMuted = savedConfig.Muted;
@@ -137,9 +154,9 @@ public sealed partial class MainWindow : Window, IDisposable
         AddAccelerator(Windows.System.VirtualKey.E, Windows.System.VirtualKeyModifiers.Control, OnCtrlE);
         AddAccelerator(Windows.System.VirtualKey.Z, Windows.System.VirtualKeyModifiers.Control, OnCtrlZ);
         AddAccelerator(Windows.System.VirtualKey.Y, Windows.System.VirtualKeyModifiers.Control, OnCtrlY);
-        AddPlayerAccelerator(Windows.System.VirtualKey.Space, TogglePlayPause);
-        AddPlayerAccelerator(Windows.System.VirtualKey.Left, () => HandleRelativeSeek(-AppServices.Settings.Current.SeekStepSeconds));
-        AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => HandleRelativeSeek(AppServices.Settings.Current.SeekStepSeconds));
+        AddPlayerAccelerator(Windows.System.VirtualKey.Space, _playerController.TogglePlayPause);
+        AddPlayerAccelerator(Windows.System.VirtualKey.Left, () => _playerController.HandleRelativeSeek(-AppServices.Settings.Current.SeekStepSeconds));
+        AddPlayerAccelerator(Windows.System.VirtualKey.Right, () => _playerController.HandleRelativeSeek(AppServices.Settings.Current.SeekStepSeconds));
         Root.PreviewKeyDown += OnRootPreviewKeyDown;
         Root.Loaded += OnRootLoaded;
         Root.SizeChanged += (_, _) => ApplyResponsiveLayout();
@@ -314,7 +331,7 @@ public sealed partial class MainWindow : Window, IDisposable
             or nameof(MainViewModel.IsEffectivelyMuted)
             or nameof(MainViewModel.MuteTooltip))
         {
-            SyncVolumeUi();
+            _playerController.SyncVolumeUi();
             return;
         }
         if (e.PropertyName is not null && VmBindings.TryGetValue(e.PropertyName, out var update))
@@ -327,7 +344,7 @@ public sealed partial class MainWindow : Window, IDisposable
             update(this);
         Timeline.ShowKeyframes = _edit.IsEditing || _editAwaitingVideo;
         SyncEditState();
-        SyncVolumeUi();
+        _playerController.SyncVolumeUi();
     }
 
     private void AddAccelerator(Windows.System.VirtualKey key, Windows.System.VirtualKeyModifiers modifiers, Action action, bool playerOnly = false)
@@ -375,27 +392,10 @@ public sealed partial class MainWindow : Window, IDisposable
         if (_edit.IsEditing || _editAwaitingVideo)
             TeardownEditSession();
         _nav.GoLibrary();
-        PauseAndSaveForPlayerHidden();
+        _playerController.PauseForPlayerHidden();
         ShowLibrarySurface();
         SyncShellChrome();
         Observe(RefreshLibraryAsync(), "library refresh");
-    }
-
-    private void PauseAndSaveForPlayerHidden()
-    {
-        if (_player is { IsInitialized: true } && !string.IsNullOrEmpty(_player.CurrentPath))
-        {
-            try
-            {
-                _player.SetPaused(true);
-                ApplyPlaybackUi(true, _player.EofReached);
-            }
-            catch
-            {
-                /* 切换视图时播放器已释放则忽略 */
-            }
-            SaveWatchProgressNow();
-        }
     }
 
     private void ShowPlayerSurface()
@@ -520,7 +520,7 @@ public sealed partial class MainWindow : Window, IDisposable
         if (!enterEditAfterOpen)
             ShowPlayerView();
         long seqBefore = _source.FileLoadedSeq;
-        if (!await EnsureMpvAsync())
+        if (!await _playerController.EnsureReadyAsync())
         {
             _vm.ReportStatus("播放器尚未就绪，请稍后重试");
             return;
@@ -551,7 +551,7 @@ public sealed partial class MainWindow : Window, IDisposable
             return;
         if (_edit.IsEditing)
             TeardownEditSession();
-        _systemFallbackAttempted = false;
+        _playerController.ResetSystemFallback();
         if (_player is not { IsInitialized: true })
         {
             _vm.ReportStatus(_tools.LibmpvPath.Length == 0
@@ -569,7 +569,7 @@ public sealed partial class MainWindow : Window, IDisposable
         _vm.ReportStatus($"正在读取媒体信息：{Path.GetFileName(path)}");
         MediaInfo? info = null;
         string fp = "";
-        SaveWatchProgressNow();
+        _playerController.SaveWatchProgressNow();
         _currentEntryId = null;
         try
         {
@@ -613,7 +613,7 @@ public sealed partial class MainWindow : Window, IDisposable
         _vm.FrameRate = info?.Video?.Fps ?? 0;
         _vm.MediaInfoText = MediaProbe.BuildSummary(info);
         _vm.ReportStatus($"正在加载：{Path.GetFileName(path)}");
-        UpdatePlaybackBadge();
+        _playerController.UpdateBadge();
         _source.LoadOriginal();
         FocusPlayerSurface();
     }
@@ -712,18 +712,6 @@ public sealed partial class MainWindow : Window, IDisposable
         _ => "Ctrl",
     };
 
-    private void HandleTimelineWheelSeek(double target)
-    {
-        if (_player is null || !_vm.HasFile)
-            return;
-        double duration = _source.Duration > 0 ? _source.Duration : _vm.DurationSeconds;
-        target = Math.Clamp(target, 0, duration > 0 ? duration : target);
-        MarkSeekedAwayFromEnd(target);
-        RequestKeyframeWindow(target);
-        _player.SeekExact(target);
-        _vm.SetPosition(target);
-    }
-
     /// <summary>L30：已有文件打开时再打开新文件，若当前剪辑有未导出片段则询问；自测不弹窗。</summary>
     private async Task<bool> ConfirmOpenNewFileAsync()
     {
@@ -798,7 +786,7 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             if (Root.XamlRoot is not null && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), PlayPauseButton))
                 return;
-            RunKey(e, TogglePlayPause);
+            RunKey(e, _playerController.TogglePlayPause);
             return;
         }
         if (IsKeyDown(Windows.System.VirtualKey.Control) || IsKeyDown(Windows.System.VirtualKey.Menu))
@@ -806,13 +794,13 @@ public sealed partial class MainWindow : Window, IDisposable
         switch (e.Key)
         {
             case Windows.System.VirtualKey.M:
-                RunKey(e, ToggleMute);
+                RunKey(e, _playerController.ToggleMute);
                 return;
             case Windows.System.VirtualKey.Up when !IsVolumeStepBlockedByFocus():
-                RunKey(e, () => StepVolume(5));
+                RunKey(e, () => _playerController.StepVolume(5));
                 return;
             case Windows.System.VirtualKey.Down when !IsVolumeStepBlockedByFocus():
-                RunKey(e, () => StepVolume(-5));
+                RunKey(e, () => _playerController.StepVolume(-5));
                 return;
         }
         if (!_edit.IsEditing)
@@ -859,96 +847,15 @@ public sealed partial class MainWindow : Window, IDisposable
         => Root.XamlRoot is not null
            && FocusManager.GetFocusedElement(Root.XamlRoot) is Slider or ListView or ListViewItem or ComboBox or TextBox or ScrollBar;
 
-    private void OnMuteClick(object sender, RoutedEventArgs e) => ToggleMute();
+    private void OnMuteClick(object sender, RoutedEventArgs e) => _playerController.ToggleMute();
 
     private void OnVolumeSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (!_syncingVolume)
-            SetVolumePercent((int)Math.Round(e.NewValue), persist: true);
-    }
-
-    private void ToggleMute() => SetMuted(!_vm.IsMuted);
-
-    private void SetMuted(bool muted)
-    {
-        _vm.IsMuted = muted;
-        _player?.SetMute(muted);
-        SyncVolumeUi();
-        PersistVolumeSoon();
-        DiagLog.Write($"volume mute={muted}");
-    }
-
-    private void SetVolumePercent(int percent, bool persist)
-    {
-        percent = Math.Clamp(percent, 0, 100);
-        _vm.VolumePercent = percent;
-        _player?.SetVolume(percent);
-        SyncVolumeUi();
-        if (persist)
-            PersistVolumeSoon();
-        DiagLog.Write($"volume percent={percent}");
-    }
-
-    private void StepVolume(int delta)
-    {
-        int current = (int)Math.Round(_vm.VolumePercent);
-        int next = Math.Clamp(current + delta, 0, 100);
-        if (next == current)
-            return;
-        SetVolumePercent(next, persist: true);
-    }
-
-    private void SyncVolumeUi()
-    {
-        if (VolumeSlider is null || _syncingVolume)
-            return;
-        _syncingVolume = true;
-        try
-        {
-            double v = Math.Round(_vm.VolumePercent);
-            if (Math.Abs(VolumeSlider.Value - v) > 0.01)
-                VolumeSlider.Value = v;
-            VolumeTextBlock.Text = _vm.VolumeText;
-            bool muted = _vm.IsEffectivelyMuted;
-            if (MuteButton.IsChecked != muted)
-                MuteButton.IsChecked = muted;
-            string glyph = muted ? "\uE74F" : "\uE767";
-            if (MuteIcon.Text != glyph)
-                MuteIcon.Text = glyph;
-            ToolTipService.SetToolTip(MuteButton, _vm.MuteTooltip);
-            AutomationProperties.SetName(MuteButton, _vm.MuteTooltip);
-        }
-        finally
-        {
-            _syncingVolume = false;
-        }
-    }
-
-    /// <summary>音量/静音变更防抖 400ms 后写入 config.json（滑块拖动过程中不反复写盘）。</summary>
-    private void PersistVolumeSoon() => _ = PersistVolumeAfterAsync(++_volumeSaveGen);
-
-    private async Task PersistVolumeAfterAsync(int generation)
-    {
-        try
-        {
-            await Task.Delay(400);
-        }
-        catch
-        {
-            /* 忽略 */
-        }
-        if (generation != _volumeSaveGen || _closing)
-            return;
-        int percent = (int)Math.Round(_vm.VolumePercent);
-        bool muted = _vm.IsMuted;
-        bool saved = AppServices.Settings.SetPlaybackVolume(percent, muted);
-        DiagLog.Write($"volume saved={saved} percent={percent} muted={muted}");
-    }
+        => _playerController.OnVolumeSliderChanged((int)Math.Round(e.NewValue));
 
     private async Task OpenEntryInPlayerAsync(LibraryEntry entry)
     {
         ShowPlayerView();
-        if (await EnsureMpvAsync())
+        if (await _playerController.EnsureReadyAsync())
         {
             await OpenFileAsync(entry.FilePath);
             if (File.Exists(entry.FilePath))
@@ -983,22 +890,10 @@ public sealed partial class MainWindow : Window, IDisposable
             _nav.OpenVideoInPlayer();
             ShowPlayerSurface();
             SyncShellChrome();
-            ResumePlayerPlayback();
+            _playerController.ResumePlayback();
             return;
         }
         await OpenEntryInPlayerAsync(entry);
-    }
-
-    private void ResumePlayerPlayback()
-    {
-        if (_player is null || !_vm.HasFile || !_player.IsPaused)
-            return;
-        bool atEnd = _player.EofReached || _vm.IsEnded
-                     || (_source.Duration > 0 && _player.Position >= _source.Duration - 0.05);
-        if (atEnd)
-            _player.SeekExact(0);
-        _player.SetPaused(false);
-        ApplyPlaybackUi(false, false, atEnd ? 0 : null);
     }
 
     private void OpenEntryWithSystemPlayer(LibraryEntry entry)
@@ -1036,58 +931,15 @@ public sealed partial class MainWindow : Window, IDisposable
         return IntPtr.Zero;
     }
 
-    private async Task<bool> EnsureMpvAsync()
+    /// <summary>播放器子窗口创建回调：记录子窗口句柄并后台等待 mpv 子窗口出现后重新启用；由 PlayerController 经构造注入调用。</summary>
+    private Task OnChildWindowCreated(IntPtr hwnd)
     {
-        if (_player is not null)
-            return true;
-        if (_mainHwnd == IntPtr.Zero && await EnsureMainHwndAsync() == IntPtr.Zero)
-            return false;
-        for (int i = 0; i < 200 && Toolbar.ActualHeight <= 0; i++)
-        {
-            // 固定等待：等 XAML 布局给出工具栏实际高度
-            await Task.Delay(15);
-        }
-        if (_tools.LibmpvPath.Length == 0)
-            return false;
-        try
-        {
-            MpvNative.RegisterResolver(_tools.LibmpvPath);
-            IntPtr child = Win32.CreateWindowExW(
-                0, "STATIC", "ClipVaultMpvChild",
-                Win32.WsChild | Win32.WsVisible | Win32.WsClipChildren | Win32.WsClipSiblings,
-                0, 0, 16, 16, _mainHwnd, IntPtr.Zero, Win32.GetModuleHandleW(null), IntPtr.Zero);
-            if (child == IntPtr.Zero)
-                return false;
-            _mpvHwnd = child;
-            var mpv = new MpvPlayer { HardwareDecodeEnabled = AppServices.Settings.Current.HardwareDecode };
-            WirePlayerEvents(mpv);
-            mpv.Initialize(child);
-            mpv.SetHardwareDecode(AppServices.Settings.Current.HardwareDecode);
-            mpv.SetPreviewScaling(AppServices.Settings.Current.VideoScaling);
-            mpv.SetVolume((int)Math.Round(_vm.VolumePercent));
-            mpv.SetMute(_vm.IsMuted);
-            SetPlayer(mpv);
-            RepositionChild();
-            // libmpv 嵌入模式会把自己的子窗口设为 WS_DISABLED，Windows 会把悬停在该区域的指针显示为忙碌转圈；
-            // 子窗口在首个文件开始加载后才由 mpv 创建：不阻塞打开流程，后台等它出现后重新启用，
-            // 让 mpv 自己处理指针（箭头 / 播放时自动隐藏）。mpv 已禁用输入绑定，且点击不会夺走焦点。
-            _ = EnableMpvChildWhenReadyAsync(child);
-            DiagLog.Write($"win mpv initialized: clientApi={mpv.ApiVersionText}, hwnd=0x{child.ToInt64():X}");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("win mpv init failed: " + ex);
-            _vm.ReportStatus("播放器初始化失败：" + ex.Message);
-            return false;
-        }
-    }
-
-    /// <summary>挂接播放源：壳层只经接口持有播放器，不依赖 MpvPlayer 具体类型（ADR-0008）。</summary>
-    private void SetPlayer(IPlaybackSourcePlayer player)
-    {
-        _player = player;
-        _source.Player = player;
+        _mpvHwnd = hwnd;
+        // libmpv 嵌入模式会把自己的子窗口设为 WS_DISABLED，Windows 会把悬停在该区域的指针显示为忙碌转圈；
+        // 子窗口在首个文件开始加载后才由 mpv 创建：不阻塞打开流程，后台等它出现后重新启用，
+        // 让 mpv 自己处理指针（箭头 / 播放时自动隐藏）。mpv 已禁用输入绑定，且点击不会夺走焦点。
+        _ = EnableMpvChildWhenReadyAsync(hwnd);
+        return Task.CompletedTask;
     }
 
     private async Task EnableMpvChildWhenReadyAsync(IntPtr host)
@@ -1131,223 +983,7 @@ public sealed partial class MainWindow : Window, IDisposable
         Win32.PositionChild(_mpvHwnd, 0, top, Math.Max(1, client.Right - panelReserve), client.Bottom - top - bottomReserve);
     }
 
-    private void WirePlayerEvents(MpvPlayer player)
-    {
-        void OnUi(Action action) => _dispatcher.TryEnqueue(() =>
-        {
-            if (_closing || !ReferenceEquals(_player, player))
-                return;
-            action();
-        });
-        player.FileLoaded += _ => OnUi(_source.OnFileLoaded);
-        player.FileLoadFailed += message => OnUi(() => OnFileLoadFailed(message));
-        player.PositionChanged += seconds => OnUi(() =>
-        {
-            if (_vm.IsEnded && player.EofReached)
-            {
-                // 片尾停帧时保持进度条与时间显示在完整时长（mpv 最后一条 time-pos 常为 11.99）
-                _vm.PositionSeconds = _source.Duration > 0 ? _source.Duration : seconds;
-                RequestKeyframeWindow(_vm.PositionSeconds);
-                return;
-            }
-            _vm.SetPosition(seconds);
-            RequestKeyframeWindow(seconds);
-        });
-        player.DurationChanged += duration => OnUi(() =>
-        {
-            if (_source.UpdateDurationIfUnset(duration))
-                _vm.DurationSeconds = duration;
-        });
-        player.PausedChanged += paused => OnUi(() => ApplyPlaybackUi(paused, player.EofReached));
-        player.EofChanged += eof => OnUi(
-            () => ApplyPlaybackUi(player.IsPaused, eof, eof && _source.Duration > 0 ? _source.Duration : null));
-        player.HwdecChanged += _ => OnUi(UpdatePlaybackBadge);
-        player.VideoCodecChanged += _ => OnUi(UpdatePlaybackBadge);
-        player.DimensionsChanged += _ => OnUi(UpdatePlaybackBadge);
-    }
-
-    private void OnFileLoadFailed(string message)
-    {
-        if (_source.OnFileLoadFailed(message))
-            return;
-        _vm.HasFile = false;
-        // libmpv 应用内播放失败：兜底用系统默认播放器打开原片（每次打开文件只尝试一次）
-        if (!_systemFallbackAttempted && !_closing && _source.OriginalPath != null)
-        {
-            _systemFallbackAttempted = true;
-            _ = TrySystemFallback(message);
-            return;
-        }
-        _vm.ReportStatus("加载失败：" + message);
-    }
-
-    private bool TrySystemFallback(string reason, Action<string>? launcher = null, Action<Process>? started = null, string? pathOverride = null)
-    {
-        var path = pathOverride ?? _source.OriginalPath;
-        if (string.IsNullOrEmpty(path) || !File.Exists(path))
-            return RejectFallback($"应用内播放失败（{reason}），未找到原片，无法用系统播放器兜底");
-        if (!IsVideoPath(path))
-            return RejectFallback($"应用内播放失败（{reason}），非视频文件不调用系统播放器兜底：{Path.GetFileName(path)}");
-        var err = SystemPlayer.Open(path, launcher ?? SystemOpenLauncherOverride, started);
-        if (err != null)
-        {
-            _vm.ReportStatus($"应用内播放失败（{reason}），系统播放器兜底失败：{err}");
-            DiagLog.Write($"system fallback failed: reason={reason} err={err}");
-            return false;
-        }
-        _vm.ReportStatus($"应用内播放失败（{reason}），已用系统默认播放器打开：{Path.GetFileName(path)}");
-        DiagLog.Write($"system player fallback: reason={reason} path={path}");
-        return true;
-    }
-
-    private bool RejectFallback(string message)
-    {
-        _vm.ReportStatus(message);
-        return false;
-    }
-
-    private void ApplyPlaybackUi(bool paused, bool ended, double? positionSeconds = null)
-    {
-        _vm.ApplyPlaybackState(paused, ended, positionSeconds);
-        UpdatePlaybackBadge();
-    }
-
-    private void UpdatePlaybackBadge()
-    {
-        if (_player is null || !_vm.HasFile)
-        {
-            _vm.PlaybackBadge = "";
-            return;
-        }
-        var parts = new List<string> { _source.CurrentSourceLabel };
-        long w = _player.VideoWidth, h = _player.VideoHeight;
-        if (w > 0 && h > 0)
-            parts.Add($"{w}×{h}");
-        if (_player.VideoCodec.Length > 0)
-            parts.Add(ShortCodecName(_player.VideoCodec));
-        string hw = _player.HwdecCurrent;
-        parts.Add(hw switch
-        {
-            "" => "解码信息…",
-            "no" => "软件解码",
-            _ => $"{hw.ToUpperInvariant()} 硬解",
-        });
-        if (_vm.IsEnded)
-            parts.Add("已播放完毕");
-        _vm.PlaybackBadge = string.Join(" · ", parts);
-    }
-
-    private static string ShortCodecName(string codec)
-    {
-        if (string.IsNullOrEmpty(codec))
-            return "";
-        int idx = codec.IndexOf(" / ", StringComparison.Ordinal);
-        if (idx > 0)
-            codec = codec[..idx];
-        idx = codec.IndexOf(" (", StringComparison.Ordinal);
-        if (idx > 0)
-            codec = codec[..idx];
-        return codec.Trim();
-    }
-
-    private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayPause();
-
-    private void TogglePlayPause()
-    {
-        if (_player is null || !_vm.HasFile)
-            return;
-        if (_player.IsPaused)
-        {
-            // 片尾重播判定同时看 eof-reached、界面结束态与近似片尾位置，避免属性事件先后竞争导致“点了没反应”
-            bool atEnd = _player.EofReached || _vm.IsEnded
-                         || (_source.Duration > 0 && _player.Position >= _source.Duration - 0.05);
-            if (atEnd)
-                _player.SeekExact(0);
-            _player.SetPaused(false);
-            ApplyPlaybackUi(false, false, atEnd ? 0 : null);
-        }
-        else
-        {
-            _player.SetPaused(true);
-            ApplyPlaybackUi(true, false);
-            SaveWatchProgressNow();
-        }
-    }
-
-    /// <summary>暂停/切回媒体库/关闭时把当前播放位置（秒）写回当前条目；仅原片已加载且已入库时写入。</summary>
-    private void SaveWatchProgressNow()
-    {
-        long? entryId = _currentEntryId;
-        var player = _player;
-        if (entryId is not long id || player is null || !player.IsInitialized || string.IsNullOrEmpty(player.CurrentPath))
-            return;
-        try
-        {
-            double position = player.Position;
-            if (double.IsNaN(position) || double.IsInfinity(position) || position <= 0)
-                return;
-            AppServices.Library.RecordWatchProgress(id, position);
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("record watch progress failed: " + ex.Message);
-        }
-    }
-
-    private void HandleRelativeSeek(double delta)
-    {
-        if (_player is null || !_vm.HasFile)
-            return;
-        double target = Math.Max(0, _player.Position + delta);
-        if (_source.Duration > 0 && target > _source.Duration - 0.05)
-            target = Math.Max(0, _source.Duration - 0.05);
-        MarkSeekedAwayFromEnd(target);
-        RequestKeyframeWindow(target);
-        _player.SeekExact(target);
-    }
-
-    private void MarkSeekedAwayFromEnd(double target)
-    {
-        if (!_vm.IsEnded && !_player!.EofReached)
-            return;
-        if (_source.Duration > 0 && target >= _source.Duration - 0.02)
-            return;
-        ApplyPlaybackUi(_player!.IsPaused, false);
-    }
-
-    private bool CanScrub => !_closing && _player != null && _vm.HasFile;
-
-    private void HandleTimelineScrubStarted(double seconds)
-    {
-        if (!CanScrub)
-            return;
-        // 单击任意位置：精确 seek；播放页恢复播放，剪辑台保持暂停（暂停点进度条只 seek）
-        MarkSeekedAwayFromEnd(seconds);
-        RequestKeyframeWindow(seconds);
-        _player!.SeekExact(seconds);
-        if (!_edit.IsEditing && (_player.IsPaused || _player.EofReached))
-        {
-            _player.SetPaused(false);
-            ApplyPlaybackUi(false, _source.Duration > 0 && seconds >= _source.Duration - 0.02);
-        }
-    }
-
-    private void HandleTimelineScrubPreview(double seconds)
-    {
-        if (!CanScrub)
-            return;
-        MarkSeekedAwayFromEnd(seconds);
-        _player!.SeekKeyframe(seconds);
-    }
-
-    private void HandleTimelineScrubCompleted(double seconds)
-    {
-        if (!CanScrub)
-            return;
-        MarkSeekedAwayFromEnd(seconds);
-        RequestKeyframeWindow(seconds);
-        _player!.SeekExact(seconds);
-    }
+    private void OnPlayPauseClick(object sender, RoutedEventArgs e) => _playerController.TogglePlayPause();
 
     private void OnQualitySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -1387,7 +1023,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _closing = true;
-        SaveWatchProgressNow();
+        _playerController.SaveWatchProgressNow();
         _source.CancelProxyJob();
         StopKeyframeSession();
         try
@@ -1403,9 +1039,8 @@ public sealed partial class MainWindow : Window, IDisposable
         _vm.PropertyChanged -= OnVmPropertyChanged;
         AppServices.Settings.Changed -= OnSettingsChanged;
         Timeline.Detach();
-        var player = _player;
-        _player = null;
-        _source.Player = null;
+        var player = _playerController.Player;
+        _playerController.ClearPlayer();
         if (player is not null)
         {
             // 限时等待 mpv 销毁：实测“外部系统播放器刚被终止”的时序下 mpv_terminate_destroy 可能长期阻塞，
@@ -1433,24 +1068,6 @@ public sealed partial class MainWindow : Window, IDisposable
             _ = Win32.DestroyWindow(_mpvHwnd);
             _mpvHwnd = IntPtr.Zero;
         }
-    }
-
-    private sealed class PlaybackSourceHost : IPlaybackSourceHost
-    {
-        private readonly MainWindow _w;
-        public PlaybackSourceHost(MainWindow window) => _w = window;
-        public bool IsClosing => _w._closing;
-        public bool HasFile => _w._vm.HasFile;
-        public string SelectedQualityKey => _w._vm.SelectedQuality?.Key ?? PlaybackSourceMachine.SourceKey;
-        public void PostToUi(Action action) => _w._dispatcher.TryEnqueue(() => action());
-        public void SetSelectedQualitySilently(string key) => _w.SetSelectedQualitySilently(key);
-        public void SetProxyStatus(string text) => _w._vm.ReportProxyStatus(text);
-        public void SetStatus(string text) => _w._vm.ReportStatus(text);
-        public void SetHasFile(bool hasFile) => _w._vm.HasFile = hasFile;
-        public void ApplyPlaybackUi(bool paused, bool ended, double? positionSeconds = null)
-            => _w.ApplyPlaybackUi(paused, ended, positionSeconds);
-        public void RefreshPlaybackBadge() => _w.UpdatePlaybackBadge();
-        public void Log(string message) => DiagLog.Write(message);
     }
 
     /// <summary>观察后台任务：失败时写入诊断日志，避免异常被静默丢弃。</summary>

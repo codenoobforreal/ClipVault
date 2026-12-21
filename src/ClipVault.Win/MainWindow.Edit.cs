@@ -700,7 +700,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            PauseAndSaveForPlayerHidden();
+            _playerController.PauseForPlayerHidden();
             ShowLibrarySurface();
             Observe(RefreshLibraryAsync(), "library refresh");
         }
@@ -742,7 +742,7 @@ public sealed partial class MainWindow
         _nav.OpenEntryInEdit();
         ShowPlayerSurface();
         SyncShellChrome();
-        if (!await EnsureMpvAsync())
+        if (!await _playerController.EnsureReadyAsync())
         {
             _vm.ReportStatus("播放器尚未就绪，无法进入剪辑台");
             _nav.GoLibrary();

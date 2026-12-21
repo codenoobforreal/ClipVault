@@ -29,7 +29,7 @@ public sealed partial class MainWindow
             Directory.CreateDirectory(Path.Combine(tempDir, "fixtures"));
             if (_tools.FfmpegPath.Length == 0 || _tools.FfprobePath.Length == 0) throw new InvalidOperationException("未找到 ffmpeg/ffprobe，无法运行 M4 自测");
             ShowPlayerView();
-            bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
+            bool ready = await _playerController.EnsureReadyAsync() && _player is { IsInitialized: true };
             if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
             report.AddCheck("libmpv 初始化", ready, ready ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}" : "初始化失败");
             if (!ready) throw new InvalidOperationException("libmpv 初始化失败");
@@ -54,7 +54,7 @@ public sealed partial class MainWindow
                 $"加载耗时 {swOpen.ElapsedMilliseconds} ms；时长 {loadedDuration:0.000}s；{mediaSummary}");
             if (!loaded) throw new InvalidOperationException("原片加载超时");
             player.SetPaused(true);
-            ApplyPlaybackUi(true, false);
+            _playerController.ApplyPlaybackUi(true, false);
             int thumbLoadsBeforeEdit = _visuals.Snapshot.StripLoadCount;
             bool stripBeforeEdit = Timeline.HasThumbnailStrip;
 
@@ -819,13 +819,13 @@ public sealed partial class MainWindow
 
             string? launchedPath = null;
             SystemOpenLauncherOverride = p => launchedPath = p;
-            _systemFallbackAttempted = false;
-            OnFileLoadFailed("模拟应用内解码失败");
+            _playerController.ResetSystemFallback();
+            _playerController.OnFileLoadFailed("模拟应用内解码失败");
             string fbStatus = _vm.StatusText;
             bool autoFallbackOk = launchedPath != null && PathEquals(launchedPath!, videoPath) && fbStatus.Contains("应用内播放失败")
                 && fbStatus.Contains("系统默认播放器打开");
             string? missingLaunch = null;
-            bool missingOk = !TrySystemFallback("模拟缺失原片", p => missingLaunch = p, pathOverride: Path.Combine(tempDir, "missing-original.mp4"));
+            bool missingOk = !_playerController.TrySystemFallback("模拟缺失原片", p => missingLaunch = p, pathOverride: Path.Combine(tempDir, "missing-original.mp4"));
             string missingStatus = _vm.StatusText;
             bool fallbackOk = autoFallbackOk && missingOk && missingLaunch == null && missingStatus.Contains("未找到原片");
             SystemOpenLauncherOverride = null;

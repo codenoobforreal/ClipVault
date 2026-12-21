@@ -110,7 +110,7 @@ public sealed partial class MainWindow
     private async Task<IPlaybackSourcePlayer> InitSelfTestPlayerAsync(SelfTestReport report, string failureDetail)
     {
         ShowPlayerView();
-        bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
+        bool ready = await _playerController.EnsureReadyAsync() && _player is { IsInitialized: true };
         if (_player != null) report.MpvApiVersion = _player.ApiVersionText;
         report.AddCheck("libmpv 初始化", ready, ready ? $"client API {report.MpvApiVersion}；{_tools.LibmpvPath}" : failureDetail);
         if (!ready) throw new InvalidOperationException("libmpv 初始化失败");
@@ -160,22 +160,22 @@ public sealed partial class MainWindow
         switch (key)
         {
             case VirtualKey.Space:
-                TogglePlayPause();
+                _playerController.TogglePlayPause();
                 break;
             case VirtualKey.Left:
-                HandleRelativeSeek(-5);
+                _playerController.HandleRelativeSeek(-5);
                 break;
             case VirtualKey.Right:
-                HandleRelativeSeek(5);
+                _playerController.HandleRelativeSeek(5);
                 break;
             case VirtualKey.M:
-                ToggleMute();
+                _playerController.ToggleMute();
                 break;
             case VirtualKey.Up:
-                StepVolume(5);
+                _playerController.StepVolume(5);
                 break;
             case VirtualKey.Down:
-                StepVolume(-5);
+                _playerController.StepVolume(-5);
                 break;
             case VirtualKey.I when editing:
                 _edit.SetStartFromPlayhead();
@@ -203,8 +203,8 @@ public sealed partial class MainWindow
 
     private void SimulateTimelineClick(double seconds)
     {
-        HandleTimelineScrubStarted(seconds);
-        HandleTimelineScrubCompleted(seconds);
+        _playerController.HandleScrubStarted(seconds);
+        _playerController.HandleScrubCompleted(seconds);
     }
 
     /// <summary>经真实的画质下拉控件选择档位（触发 SelectionChanged → OnQualitySelectionChanged）。</summary>
