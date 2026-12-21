@@ -26,4 +26,4 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 
 发布前把 `src/ClipVault.Win/ClipVault.Win.csproj` 的 `<Version>` 同步为本次 `X.Y.Z`；`scripts/pack-zip.cs` 强制校验 HEAD tag 为合法 `vX.Y.Z`、严格大于历史最新版本、等于 csproj `<Version>`、等于 `docs/releases/vX.Y.Z.md` 标题，任一不符拒绝打包。
 
-本地完成，不依赖 GitHub Release：gate `--full` 全绿 → 用 `scripts/release-note.cs` 创建发布说明 `docs/releases/vX.Y.Z.md`，填写后提交 → 打 tag → `pack` → `pack-zip` → push main/tag → `dist/` 只留最新 zip，保留 `.artifacts` 取证。
+本地完成，不依赖 GitHub Release：gate `--full` 全绿 → 按 `docs/development.md` 的模板新建发布说明 `docs/releases/vX.Y.Z.md`（标题必须是 `# vX.Y.Z`），填写后提交 → 打 tag → `pack` → `pack-zip` → push main/tag → `dist/` 只留最新 zip，保留 `.artifacts` 取证。

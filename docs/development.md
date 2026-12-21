@@ -73,10 +73,9 @@ dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selft
 ```powershell
 dotnet run scripts/pack.cs        # 生成绿色目录 dist/ClipVault（含 runtime、版本清单、许可文件）
 dotnet run scripts/pack-zip.cs    # 生成 dist/ClipVault-v<tag>.zip（要求 HEAD tag、csproj <Version>、发布说明标题三者一致）
-dotnet run scripts/release-note.cs # 创建发布会话用的发布说明骨架
 ```
 
-版本分级、打 tag 与推送备份的完整流程见 [AGENTS.md](../AGENTS.md) 的「本地版本发布」。发布说明存放在 `docs/releases/`。
+发布说明直接新建 `docs/releases/vX.Y.Z.md`（可复制上一版本文件做结构参考），标题必须是 `# vX.Y.Z`，正文写变更摘要与 gate 证据；`scripts/pack-zip.cs` 与规则检查会拒绝带 `PLACEHOLDER`/`TODO`/`TBD`/`FIXME` 的说明。版本分级、打 tag 与推送备份的完整流程见 [AGENTS.md](../AGENTS.md) 的「本地版本发布」。
 
 ## 脚本清单
 
@@ -88,6 +87,5 @@ dotnet run scripts/release-note.cs # 创建发布会话用的发布说明骨架
 | `scripts/check-repeated-mistakes.cs` | 防复发规则检查（pre-commit 钩子也调用它） |
 | `scripts/pack.cs` | 打包绿色目录 `dist/ClipVault` |
 | `scripts/pack-zip.cs` | 生成用户发布 zip |
-| `scripts/release-note.cs` | 生成/校验发布说明 |
 
 脚本参数用各脚本的 `--help`。仓库约定：辅助脚本一律 C# file-based app，不新增 `.py` / `.sh` / `.ps1`；提交消息用中文正文加 Conventional 前缀；直接在 `main` 开发，提交前 gate 全绿。

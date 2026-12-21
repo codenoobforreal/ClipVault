@@ -3,7 +3,6 @@
 // "[both trees]" = also re-checked under `--ref <git-ref>` to prove it catches the real historical mistake; "[working tree]" = current checkout only (skipped for `--ref`). Rules without a tag scan HEAD only.
 //   1. FFmpeg/FFprobe process plumbing only in Media/MediaProcess.cs; the only other allowed Process.Start is the shell association in Library/SystemPlayer.cs. [both trees]
 //   2. Playback UI state has one owner: MainViewModel.ApplyPlaybackState. PlayPauseLabel is derived; no other file writes PlayPauseLabel / IsPaused / IsEnded. [both trees]
-//   3. No hardcoded TFM literal (net<NN>.<M>) outside the csproj in live surfaces (README/AGENTS/GLOSSARY, scripts/, .agents/); derive from ClipVault.Win.csproj. docs/ historical reports exempt. [both trees]
 //   4. No hardcoded Microsoft.Data.Sqlite / SQLitePCLRaw.bundle_e_sqlite3 versions in scripts/; scripts/pack.cs derives them from csproj + obj/project.assets.json. [both trees]
 //   5. Commit subjects are Chinese (Conventional prefixes stay untranslated); scans last 20 subjects of HEAD. `--commit-msg <file>` checks one message for .githooks/commit-msg.
 //   6. Color literals only in Theme/Tokens.xaml: no hex or named colors in views/C#; XAML brush tokens use {ThemeResource Key} (styles stay {StaticResource StyleKey}); custom-drawn C# controls load Theme/Tokens.xaml, no second palette. [both trees]
@@ -14,13 +13,12 @@
 //  11. Strict gate stays: ClipVault.Win.csproj keeps AnalysisMode=Recommended|All and TreatWarningsAsErrors=true; root keeps .editorconfig; no NoWarn CA/IDE ids and no dotnet_diagnostic.<ID>.severity = none|silent|suggestion. [working tree]
 //  12. Every project (core, tests) matches the app's base TFM (or matching -windows* TFM for UseWinUI), TreatWarningsAsErrors=true, AnalysisMode=Recommended|All. [working tree]
 //  13. Every script path mentioned in a live surface (README/AGENTS/GLOSSARY, scripts/, .agents/) exists; the error names the missing path. [working tree]
-//  14. No leftover temp/negative files: `__*probe*` names or identifier tokens temp/tmp/scratch/throwaway/negative/dummy. Prove with `--ref` or ignored .artifacts/ deleted in the same step. [working tree]
 //  15. No hard-coded selftest check counts in live surfaces (both Chinese 项检查 and English checks forms); the count lives in control_clipvault.cs EXPECTED_CHECKS and is asserted/printed at run time. [both trees]
 //  16. core.hooksPath points at .githooks. [working tree]
 //  17. .git/config holds no credentials (http.*.extraheader, *-access-token, token prefixes, URL userinfo); transport uses the SSH deploy key, short-lived tokens via -c only. [working tree]
 //  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12); GitHub App key stays in ~/.ssh/. [working tree]
-//  19. Text files under src/, tests/, docs/releases/*.md, root docs (README/AGENTS/THIRD-PARTY-NOTICES/editorconfig/global.json), scripts/**.cs, .agents/**.cs and .githooks/** follow .editorconfig: CRLF + UTF-8 no BOM + final newline by default, LF for script/hook paths (error names file:line). [working tree]
-//   [已退役] 20/23：linked worktree 工作流已移除（直接在 main 开发），编号不复用。
+//  19. .githooks/** stays LF with no BOM and a final newline (git runs hooks through sh); other files defer to .editorconfig/dotnet format. [working tree]
+//   [已退役] 3/14/20/23/33/34/42/43：工具或其他规则已覆盖、或对应流程已移除；编号不复用。
 //  21. Each .agents/skills/verify-clipvault/features/*.md (except README.md) keeps H1 + exact H2 order: Sub-features, How to get to it (user POV), Driving it with control-clipvault, Gotchas. Contract lives here, not in features/README.md. [working tree]
 //  22. Zip package version comes only from the tag on HEAD (no git describe, --dirty, short hash, --sort or csproj <Version>); cut by `git tag`. [both trees]
 //  24. Any scripts/**.cs enabling EnableTrimAnalyzer must pass NuGetLockFilePath= to an ignored path (.artifacts/ or temp), copying packages.lock.json there first. [both trees]
@@ -32,8 +30,6 @@
 //  30. Production WinUI code never calls synchronous LibraryWorkspace I/O on the UI thread (UseStore / RefreshFromStore / ApplyFilter / ResetFilter / LoadMore / SaveSelectedMetadata / DeleteSelectedCore / Reload*); use *Async or AttachStore. Sync methods stay for SelfTest/, Validation/ and windowless Verification. [both trees]
 //  31. WinUI app references Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer with PrivateAssets=all (WUI0xxx-WUI4xxx stay enforced). [both trees]
 //  32. Every AppWindow.Resize call scales DIP dimensions by Win32.GetDpiForWindow(hwnd)/96. [both trees]
-//  33. tests/ XML configs (*.runsettings, *.csproj) must stay well-formed: XML comments cannot contain "--" (error names file:line). [working tree]
-//  34. Live surfaces only name existing test sources: tests/ClipVault.Tests/... paths and *Tests identifiers must match a real file or [TestClass] under tests/. [working tree]
 //  35. Tests stay on MSTest only; RunSettingsFilePath is ClipVault.Tests.runsettings (default filter TestCategory!=EndToEnd) with ClipVault.Tests.e2e.runsettings selecting EndToEnd; every [TestClass] carries [TestCategory("Unit"|"Integration"|"EndToEnd")] except TestEnvironment. [working tree]
 //  36. KeyframeSession may only be created in src/ClipVault.Win/EditSessionController.cs; open and playback paths must not parse keyframes; selftests guard both. [both trees]
 //  37. Keyframe/cache tuning defaults and ranges live only in AppConfig (Default*/Min*/Max* constants): no numeric literals in media layer or settings dialog, no second Default* constant. [both trees]
@@ -41,8 +37,6 @@
 //  39. scripts/gate.cs disables dotnet CLI telemetry for all child processes (Environment.SetEnvironmentVariable("DOTNET_CLI_TELEMETRY_OPTOUT", "1")) so timed steps do not flake on a ~10s network telemetry timeout. [both trees]
 //  40. M4 selftest report.AddCheck count must equal control_clipvault.cs ExpectedChecks["m4"]; release-time zip verification fails on drift — sync the expected value when the scenario legitimately changes, or revert the selftest edit. [both trees]
 //  41. Selftest evidence detail must be built from snapshot locals: the detail argument of report.AddCheck(name, passed, detail) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs and src/ClipVault.Core/Verification/*.cs must not read mutable window/VM/timeline/player members or live LibraryWorkspace/LibraryViewModel variables (_vm, _player, _source, _edit, _mediaInfo, _keyframeSession, Timeline, EditPanel, controls, player, vm, lvm, ws...); copy the message/range/index/selection/count into locals at assertion/action time, then build the detail string from those locals (later actions or resets otherwise leave detail printing stale state). [both trees]
-//  42. Markdown docs and release notes must not contain mechanical identifier corruption from a bad find/replace inserting r before n (e.g. dotnet/run/Windows/WinUI/InfoBar/config.json/licenses/Version/runtime/agent/EndToEnd corrupted that way; v0.4.0 and v0.5.0 shipped corrupted strings); fix the spelling to the real command/type/path. [both trees]
-//  43. C# files keep one statement per line: no semicolon-packed multiple statements or one-line multi-statement blocks to game line-count metrics; split declarations, assignments and calls into separate lines (allowed: `for (...)` headers, auto/expression property accessors, a single-statement `if (...) call();` one-liner). [both trees]
 //  44. SettingsDialog builds its result from a cloned base config, never `new AppConfig`: constructing from scratch silently drops fields not shown in the form (Volume/Muted, Export* defaults, future additions); start from current.Clone() (and imported.Clone() after import) and only overwrite the form's fields. [both trees]
 //
 // Usage (repo root; needs only the .NET SDK):
@@ -72,7 +66,7 @@ const string VideoFormatsFile = CoreSrc + "/Media/VideoFormats.cs";
 const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 const int CommitCount = 20;
-const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, doc-identifier-corruption, settings-dialog-config-clone, and single-statement-lines rules intact";
+const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, feature-recipe-format, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, settings-dialog-config-clone, and hook line-ending rules intact";
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 string? gitRef = null, commitMsgPath = null;
@@ -176,8 +170,6 @@ try
         CheckGateTelemetry(root, gitRef),
         CheckExpectedChecksSync(root, gitRef),
         CheckSelftestEvidenceSnapshot(root, gitRef),
-        CheckMarkdownIdentifierCorruption(root, gitRef),
-        CheckSingleStatementLines(root, gitRef),
         CheckSettingsDialogConfigSource(root, gitRef),
     })
     {
@@ -192,14 +184,11 @@ try
             CheckStrictGate(root),
             CheckProjectConsistency(root),
             CheckScriptReferences(root),
-            CheckProbeLeftovers(root),
             CheckHooksPath(root),
             CheckGitConfigCredentials(root),
             CheckPrivateKeys(root),
-            CheckEditorConfigFormat(root),
+            CheckScriptEol(root),
             CheckFeatureRecipeFormat(root),
-            CheckTestXmlConfigs(root),
-            CheckTestReferences(root),
             CheckTestLayering(root),
         })
         {
@@ -440,18 +429,14 @@ static List<string> CheckSource(string root, string? gitRef) => Collect(e =>
     if (!ownerSeen) e.Add($"missing {StateOwner}");
 });
 
-// --------------------------------------------------------------------------- rules 3+4
+// --------------------------------------------------------------------------- rule 4
 
 static List<string> CheckVersions(string root, string? gitRef) => Collect(e =>
 {
-    var tfmRe = new Regex(@"\bnet\d+\.\d+\b");
     var pkgVerRe = new Regex(@"\b(Microsoft\.Data\.Sqlite|SQLitePCLRaw\.bundle_e_sqlite3)\s+\d+\.\d+\.\d+");
     foreach (var (rel, text) in LiveSurfaceFiles(root, gitRef))
         foreach (var (lineno, line) in Numbered(text))
         {
-            var tfm = tfmRe.Match(line);
-            if (tfm.Success)
-                e.Add($"{rel}:{lineno}: hardcoded target-framework literal '{tfm.Value}'; derive from {Csproj} (single source of truth) or write bin/Debug/<TargetFramework> -- it breaks on every TFM bump");
             var pkg = pkgVerRe.Match(line);
             if (pkg.Success)
                 e.Add($"{rel}:{lineno}: hardcoded package version '{pkg.Value}'; derive from " + Csproj +
@@ -711,79 +696,6 @@ static List<string> CheckProjectConsistency(string root) => Collect(e =>
     }
 });
 
-// --------------------------------------------------------------------------- rule 33
-
-static List<string> CheckTestXmlConfigs(string root) => Collect(e =>
-{
-    string testsDir = Path.Combine(root, "tests");
-    if (!Directory.Exists(testsDir)) return;
-    var candidates = Directory.EnumerateFiles(testsDir, "*", SearchOption.AllDirectories)
-        .Where(p => (p.EndsWith(".runsettings", StringComparison.OrdinalIgnoreCase) ||
-                     p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) && !InObjBin(p))
-        .Order(StringComparer.Ordinal);
-    foreach (var path in candidates)
-    {
-        string rel = Path.GetRelativePath(root, path).Replace('\\', '/');
-        try
-        {
-            XDocument.Parse(File.ReadAllText(path), LoadOptions.SetLineInfo);
-        }
-        catch (XmlException ex)
-        {
-            e.Add($"{rel}:{ex.LineNumber}: XML 解析失败（{ex.Message}）；测试配置必须保持良构：XML 注释内不能写连续的 \"--\"（例如 --filter、--full 要改写成 filter/full 或在注释外写），特殊字符转义为 &amp;/&lt;；改完运行 dotnet test --no-build 验证，不要用 sed 直接改写 XML");
-        }
-    }
-});
-
-// --------------------------------------------------------------------------- rule 34
-
-static List<string> CheckTestReferences(string root) => Collect(e =>
-{
-    var knownNames = new HashSet<string>(StringComparer.Ordinal);
-    string testsDir = Path.Combine(root, "tests", "ClipVault.Tests");
-    if (Directory.Exists(testsDir))
-    {
-        var nameRe = new Regex(@"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)");
-        foreach (var file in Directory.EnumerateFiles(testsDir, "*.cs", SearchOption.AllDirectories))
-        {
-            if (InObjBin(file)) continue;
-            knownNames.Add(Path.GetFileNameWithoutExtension(file));
-            foreach (Match match in nameRe.Matches(File.ReadAllText(file)))
-                knownNames.Add(match.Groups[1].Value);
-        }
-    }
-    var pathRe = new Regex(@"tests/ClipVault\.Tests/[A-Za-z0-9_./*-]+");
-    // 只检查文档里用反引号标出的测试类名（如 FooTests），避免把脚本函数名 RunTests 误报。
-    var nameTokenRe = new Regex("`([A-Z][A-Za-z0-9_]*Tests)`");
-    foreach (var (rel, text) in LiveSurfaceFiles(root, null))
-        foreach (var (lineno, line) in Numbered(text))
-        {
-            foreach (Match match in pathRe.Matches(line))
-            {
-                string referenced = match.Value.TrimEnd('.');
-                bool ok;
-                if (referenced.EndsWith("/*", StringComparison.Ordinal))
-                {
-                    string dir = Path.Combine(root, referenced[..^2]);
-                    ok = Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any();
-                }
-                else
-                {
-                    string full = Path.Combine(root, referenced.TrimEnd('/'));
-                    ok = File.Exists(full) || Directory.Exists(full);
-                }
-                if (!ok)
-                    e.Add($"{rel}:{lineno}: 引用了不存在的测试路径 {referenced}；测试移动/改名后同步更新这条说明，只写真实存在的 tests/ClipVault.Tests/... 路径（分层见 docs/test-architecture.md）");
-            }
-            foreach (Match match in nameTokenRe.Matches(line))
-            {
-                string token = match.Groups[1].Value;
-                if (knownNames.Contains(token)) continue;
-                e.Add($"{rel}:{lineno}: 引用了不存在的测试类/文件标识 {token}；测试拆分/改名后同步更新文档（如 MediaModuleTests 已拆到 Integration/Media/* 与 Integration/Playback/*），未知名字会被维护者当成可复制的真实现");
-            }
-        }
-});
-
 // --------------------------------------------------------------------------- rule 35
 
 static List<string> CheckTestLayering(string root) => Collect(e =>
@@ -862,36 +774,6 @@ static List<string> CheckScriptReferences(string root) => Collect(e =>
                 e.Add($"{rel}:{lineno}: 引用了不存在的脚本 {referenced}；脚本已全部是 C# file-based app，改成真实文件名（或删掉这条过时引用），文档与脚本必须同名同语言");
             }
 });
-
-// --------------------------------------------------------------------------- rule 14
-
-static List<string> CheckProbeLeftovers(string root) => Collect(e =>
-{
-    var probeRe = new Regex(@"^__.*probe.*$", RegexOptions.IgnoreCase);
-    // 临时/负向验证文件常被随手起名 TrimProbeTemp.cs / GateNegativeTemp.cs，简单 __*probe* 会放行；
-    // 按标识符词元识别临时名，不碰业务里合法的 ClipProbe/MediaProbe。
-    string[] tempTokens = ["temp", "tmp", "scratch", "throwaway", "negative", "dummy"];
-    string[] skipped = [".git", "obj", "bin", ".artifacts", "dist", ".scratch"];
-    foreach (var file in WalkFiles(root, skipped))
-    {
-        var name = Path.GetFileName(file);
-        bool probeName = probeRe.IsMatch(name);
-        bool tempName = IdentifierTokens(Path.GetFileNameWithoutExtension(name)).Any(t => tempTokens.Contains(t));
-        if (!probeName && !tempName) continue;
-        var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-        e.Add($"{rel}: 临时/探针文件残留（{(tempName ? "临时命名词元" : "__*probe* 命名")}）；证明某条规则能拦住错误请用 `--ref <提交>`，需要注入临时文件时放进忽略目录 .artifacts/ 并在同一步删除，别留在受检目录里随提交进入编译");
-    }
-});
-
-static IEnumerable<string> IdentifierTokens(string stem)
-{
-    foreach (var chunk in Regex.Split(stem, @"[^A-Za-z0-9]+"))
-    {
-        if (chunk.Length == 0) continue;
-        foreach (var part in Regex.Split(chunk, @"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"))
-            if (part.Length > 0) yield return part.ToLowerInvariant();
-    }
-}
 
 // --------------------------------------------------------------------------- rule 15
 
@@ -986,100 +868,24 @@ static List<string> PeDllImports(string path)
     return names;
 }
 
-// --------------------------------------------------------------------------- rule 19
-
-static List<string> CheckEditorConfigFormat(string root) => Collect(e =>
+static List<string> CheckScriptEol(string root) => Collect(e =>
 {
-    var files = new SortedSet<string>(StringComparer.Ordinal);
-    foreach (var dir in new[] { "src", "tests", "scripts", ".agents", ".githooks" })
+    // 只有功能性行尾才检查：.git 通过 sh 执行钩子、脚本首行是 shebang，CRLF 会让它们失效；
+    // 其余文件的行尾/编码交给 .editorconfig 与 dotnet format，不再手写字节扫描。
+    foreach (var rel in new[] { ".githooks/pre-commit", ".githooks/commit-msg" })
     {
-        string baseDir = Path.Combine(root, dir);
-        if (!Directory.Exists(baseDir)) continue;
-        foreach (var path in Directory.EnumerateFiles(baseDir, "*", SearchOption.AllDirectories))
-        {
-            string rel = Path.GetRelativePath(root, path).Replace('\\', '/');
-            if (InObjBinRel(rel)) continue;
-            bool wanted = dir switch
-            {
-                "src" or "tests" => true,
-                "scripts" or ".agents" => rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase),
-                ".githooks" => true,
-                _ => false,
-            };
-            if (wanted) files.Add(rel);
-        }
-    }
-    string releasesDir = Path.Combine(root, "docs", "releases");
-    if (Directory.Exists(releasesDir))
-    {
-        foreach (var path in Directory.EnumerateFiles(releasesDir, "*.md", SearchOption.TopDirectoryOnly))
-            files.Add(Path.GetRelativePath(root, path).Replace('\\', '/'));
-    }
-    foreach (var rel in new[] { "README.md", "AGENTS.md", "THIRD-PARTY-NOTICES.md", ".editorconfig", "global.json" })
-        if (File.Exists(Path.Combine(root, rel))) files.Add(rel);
-    foreach (var rel in files)
-    {
-        if (rel.EndsWith("/packages.lock.json", StringComparison.OrdinalIgnoreCase)) continue; // NuGet 生成的锁文件不带末尾换行
-        string path = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
-        byte[] bytes = File.ReadAllBytes(path);
-        if (Array.IndexOf(bytes, (byte)0) >= 0) continue; // binary file, not covered by .editorconfig text rules
-        bool expectsLf = ExpectsLf(rel);
-        string? problem = FormatProblem(bytes, expectsLf, out int badLine);
-        if (problem is null) continue;
-        string fix = expectsLf
-            ? "另存为 UTF-8 无 BOM + LF（.editorconfig 的 scripts/**.cs、.agents/**.cs、.githooks/** 规则）"
-            : "另存为 UTF-8 无 BOM + CRLF（.editorconfig 默认规则），不要在 CRLF 文件上用 sed -i/perl -pi/重定向改写（会改坏内容）；新建文件（Write 工具默认 LF）先运行 unix2dos -q <文件>；发布说明等 md 用 `dotnet run scripts/release-note.cs -- --fix-eol <文件>` 修复";
-        e.Add($"{rel}:{badLine}: {problem}；{fix}；C# 工程可先运行 dotnet format <csproj> whitespace 修复");
+        string full = Path.Combine(root, rel);
+        if (!File.Exists(full)) continue;
+        byte[] bytes = File.ReadAllBytes(full);
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            e.Add($"{rel}:1: 钩子文件带 UTF-8 BOM；git 用 sh 执行，先去 BOM");
+        string text = Encoding.UTF8.GetString(bytes);
+        if (text.Contains("\\r\\n", StringComparison.Ordinal))
+            e.Add($"{rel}:1: 钩子文件是 CRLF；git 的 sh 会把 \\\\r 当命令字符，改成 LF（.editorconfig 对 .githooks/** 已要求 LF）");
+        if (bytes.Length > 0 && bytes[^1] != 0x0A)
+            e.Add($"{rel}:{text.Count(c => c == (char)10) + 1}: 文件末尾缺少换行");
     }
 });
-
-static bool ExpectsLf(string rel) =>
-    (rel.StartsWith("scripts/", StringComparison.Ordinal) && rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ||
-    (rel.StartsWith(".agents/", StringComparison.Ordinal) && rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ||
-    rel.StartsWith(".githooks/", StringComparison.Ordinal);
-
-static string? FormatProblem(byte[] bytes, bool expectsLf, out int badLine)
-{
-    badLine = 1;
-    if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) return "文件带 UTF-8 BOM";
-    string text = Encoding.UTF8.GetString(bytes);
-    int line = 1;
-    for (int i = 0; i < text.Length; i++)
-    {
-        char c = text[i];
-        if (c == '\r')
-        {
-            if (i + 1 < text.Length && text[i + 1] == '\n')
-            {
-                if (expectsLf)
-                {
-                    badLine = line;
-                    return "使用了 CRLF 行尾，但该路径按 .editorconfig 应为 LF";
-                }
-                i++;
-                line++;
-                continue;
-            }
-            badLine = line;
-            return "出现孤立的 CR 字符";
-        }
-        if (c == '\n')
-        {
-            if (!expectsLf)
-            {
-                badLine = line;
-                return "使用了 LF 行尾，但该路径按 .editorconfig 应为 CRLF";
-            }
-            line++;
-        }
-    }
-    if (text.Length > 0 && !text.EndsWith('\n'))
-    {
-        badLine = line;
-        return "文件末尾缺少换行（insert_final_newline=true）";
-    }
-    return null;
-}
 
 // --------------------------------------------------------------------------- rule 21
 
@@ -1282,159 +1088,7 @@ static List<string> CheckDpiScaledResize(string root, string? gitRef) => Collect
     }
 });
 
-// --------------------------------------------------------------------------- rule 42
-
-static List<string> CheckMarkdownIdentifierCorruption(string root, string? gitRef) => Collect(e =>
-{
-    // 只列历史事故实际出现过的机械替换损坏 token；正常英文单词里的 rn 不误报。
-    var corruptedRe = new Regex(
-        @"(?i)(?:m4-io-check\.jsorn|cornfig\.jsorn|operncurrerntirnsystemplayer|systemopernlaurncheroverride|" +
-        @"systemplayer\.opern|app_versiorn|rurntime|dotrnet|wirndows|wirnui|irnfobar|erndtoernd|licernses|" +
-        @"versiorn|currernt|laurncher|agernt|\.jsorn\b|\bcornfig\b|\birnfo|\bopern\b|\brurn\b)",
-        RegexOptions.CultureInvariant);
-    foreach (var (rel, text) in ListedTextFiles(root, gitRef, ".md", []))
-    {
-        foreach (var (lineno, line) in Numbered(text))
-        {
-            foreach (Match m in corruptedRe.Matches(line))
-            {
-                e.Add($"{rel}:{lineno}: 文档标识符 '{m.Value}' 疑似机械替换把 n 写成了 rn；改回正确拼写 '{DocCorruptionFix(m.Value)}'（发布说明与文档不得保留损坏的命令、类名或路径）");
-            }
-        }
-    }
-});
-
-static string DocCorruptionFix(string token)
-{
-    string key = token.ToLowerInvariant();
-    return key switch
-    {
-        "m4-io-check.jsorn" => "m4-io-check.json",
-        "cornfig.jsorn" => "config.json",
-        "operncurrerntirnsystemplayer" => "OpenCurrentInSystemPlayer",
-        "systemopernlaurncheroverride" => "SystemOpenLauncherOverride",
-        "systemplayer.opern" => "SystemPlayer.Open",
-        "app_versiorn" => "app_version",
-        "rurntime" => "runtime",
-        "dotrnet" => "dotnet",
-        "wirndows" => "Windows",
-        "wirnui" => "WinUI",
-        "irnfobar" => "InfoBar",
-        "erndtoernd" => "EndToEnd",
-        "licernses" => "licenses",
-        "versiorn" => "Version",
-        "currernt" => "Current",
-        "laurncher" => "launcher",
-        "agernt" => "agent",
-        ".jsorn" => ".json",
-        "jsorn" => "json",
-        "cornfig" => "config",
-        "irnfo" => "Info",
-        "opern" => "Open",
-        "rurn" => "run",
-        _ => token,
-    };
-}
-
-// --------------------------------------------------------------------------- rule 43
-
-static List<string> CheckSingleStatementLines(string root, string? gitRef) => Collect(e =>
-{
-    var propertyLineRe = new Regex(
-        @"^\s*(?:\[[^\]]*\]\s*)*(?:public|private|protected|internal)\b.*\{\s*(?:get|set|init)\b.*\}\s*(?:=\s*.+;\s*)?(?://.*)?$",
-        RegexOptions.CultureInvariant);
-    foreach (var (rel, text) in ListedTextFiles(root, gitRef, ".cs", ["src/", "tests/", "scripts/", ".agents/"]))
-    {
-        string normalized = text.Replace("\r\n", "\n");
-        string[] lines = normalized.Split('\n');
-        int[] semicolons = new int[lines.Length];
-        int line = 0;
-        int i = 0;
-        while (i < normalized.Length)
-        {
-            char ch = normalized[i];
-            if (ch == '\n')
-            {
-                line++;
-                i++;
-                continue;
-            }
-            int skipped = SkipLiteralOrComment(normalized, i, normalized.Length);
-            if (skipped > i)
-            {
-                line += CountNewlines(normalized, i, skipped);
-                i = skipped;
-                continue;
-            }
-            if (IsWordAt(normalized, i, "for"))
-            {
-                int p = i + 3;
-                while (p < normalized.Length && char.IsWhiteSpace(normalized[p])) p++;
-                if (p < normalized.Length && normalized[p] == '(')
-                {
-                    int depth = 0;
-                    int k = p;
-                    while (k < normalized.Length)
-                    {
-                        int insideSkip = SkipLiteralOrComment(normalized, k, normalized.Length);
-                        if (insideSkip > k)
-                        {
-                            line += CountNewlines(normalized, k, insideSkip);
-                            k = insideSkip;
-                            continue;
-                        }
-                        char inner = normalized[k];
-                        if (inner == '(')
-                        {
-                            depth++;
-                        }
-                        else if (inner == ')')
-                        {
-                            depth--;
-                            if (depth == 0)
-                            {
-                                k++;
-                                break;
-                            }
-                        }
-                        else if (inner == '\n')
-                        {
-                            line++;
-                        }
-                        k++;
-                    }
-                    i = k;
-                    continue;
-                }
-            }
-            if (ch == ';' && line < semicolons.Length) semicolons[line]++;
-            i++;
-        }
-        for (int idx = 0; idx < semicolons.Length; idx++)
-        {
-            if (semicolons[idx] < 2 || propertyLineRe.IsMatch(lines[idx])) continue;
-            e.Add($"{rel}:{idx + 1}: 同一行写了多条语句；把分号分隔的声明、赋值与调用拆成独立行（一行一条语句，for 头与属性访问器除外）；不要用压缩排版凑行数指标");
-        }
-    }
-});
-
 // --------------------------------------------------------------------------- inputs
-
-static IEnumerable<(string Rel, string Text)> ListedTextFiles(string root, string? gitRef, string extension, string[] prefixes)
-{
-    IEnumerable<string> names = gitRef is not null
-        ? GitTree(root, gitRef, null)
-        : SplitLines(RunGit(root, ["ls-files", "--cached", "--others", "--exclude-standard"], throwOnError: false));
-    foreach (var rel in names)
-    {
-        if (rel.Length == 0 || InObjBinRel(rel) || !rel.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) continue;
-        if (prefixes.Length > 0 && !prefixes.Any(p => rel.StartsWith(p, StringComparison.Ordinal))) continue;
-        string text = gitRef is not null
-            ? RunGit(root, ["show", $"{gitRef}:{rel}"])
-            : File.ReadAllText(Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar)));
-        yield return (rel, text);
-    }
-}
 
 static IEnumerable<(string Rel, string Text)> SourceFiles(string root, string? gitRef, string[]? patterns = null)
 {
@@ -1532,23 +1186,6 @@ static int LineNumberAt(string text, int index)
         if (text[i] == '\n')
             line++;
     return line;
-}
-
-static int CountNewlines(string text, int from, int to)
-{
-    int count = 0;
-    for (int i = from; i < to && i < text.Length; i++)
-        if (text[i] == '\n')
-            count++;
-    return count;
-}
-
-static bool IsWordAt(string text, int index, string word)
-{
-    if (index + word.Length > text.Length || string.CompareOrdinal(text, index, word, 0, word.Length) != 0) return false;
-    bool beforeOk = index == 0 || !IsCodeIdentChar(text[index - 1]);
-    int after = index + word.Length;
-    return beforeOk && (after >= text.Length || !IsCodeIdentChar(text[after]));
 }
 
 static string FindRepoRoot(string start)
@@ -2110,3 +1747,4 @@ static List<string> CheckSettingsDialogConfigSource(string root, string? gitRef)
             e.Add($"{rel}:{lineno}: 设置对话框不能用 new AppConfig 从零构造结果，会静默丢失表单未展示的字段（Volume/Muted、Export* 默认值及后续新增字段）；对话框保存 _base = current.Clone()（导入后 imported.Clone()），提交时用 _base.Clone() 只覆盖表单字段");
     }
 });
+

@@ -21,7 +21,7 @@ Windows 壳  src/ClipVault.Win   WinUI 3 窗口/视图/控制器、Win2D 时间�
 | `Playback/` | libmpv 封装与原片/代理切换 | `MpvNative`（P/Invoke）、`MpvPlayer`（adapter）、`PlaybackSourceMachine`（档位解析、代理任务生命周期、失败回退；mpv/代理经 `IPlaybackSourcePlayer`、UI 经 `IPlaybackSourceHost` 接缝） |
 | `Editing/` | 无损剪辑与时间轴几何 | `EditPlan`（关键帧吸附、裁剪点校验、片段列表、导出前置校验）、`EditService`（单段裁剪/多段合并，走 `IMediaProcess`）、`ExportOptions`/`ExportTarget`、`KeyframeIndex`、`TimelineLayout`/`TimelineViewport`（纯几何，可单测）、`TimelineVisualSession`（缩略图/声波渐进加载，`ITimelineVisualSource`/`ITimelineVisualHost`）、`SegmentPalette` |
 | `Backup/` | `.mblib` 备份包 | `BackupModels`（manifest/library.json/assets）、`BackupService`（导出、校验、导入）、`BackupModule`（空库重建/覆盖/合并与指纹重绑定编排） |
-| `Config/` | 设置与 JSON | `AppConfig`（全部字段、默认值与范围常量的唯一来源）、`SettingsModule`（`DiffImmediate` 即时生效分类表）、`AppJsonContext`（source-gen 序列化） |
+| `Config/` | 设置与 JSON | `AppConfig`（全部字段、默认值与范围常量的唯一来源，字段见 [settings.md](settings.md)）、`SettingsModule`（`DiffImmediate` 即时生效分类表）、`AppJsonContext`（source-gen 序列化） |
 | `ViewModels/` | 与 UI 无关的界面状态 | `MainViewModel`（播放 UI 状态唯一所有者：`ApplyPlaybackState` 派生文案/暂停/片尾）、`LibraryViewModel`/`LibraryNavigator`/`ShellNavigator`、`EditWorkspace`（`IEditWorkspaceUi`）、`EntryMetadataDraft`、`ManualEntryInput` |
 | `Verification/` | 无窗口端到端流程与假件 | `LibraryCoreVerification`、`SearchVerification`、`BackupVerification`、`ImportBenchmarkVerification`、`MediaVerification`；`FakeMediaProcess`、`FakeLibraryWorkspaceUi`、`SelfTestReport` |
 | 根文件 | 根目录解析、服务聚合、日志 | `AppPaths`（可写根 = 捆绑根或 `CLIPVAULT_ROOT`）、`AppServices`、`WorkspaceLayout`、`DiagLog` |
