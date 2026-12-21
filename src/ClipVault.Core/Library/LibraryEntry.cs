@@ -71,8 +71,12 @@ public sealed class LibraryEntry
     public List<string> PathHistory { get; set; } = new();
     /// <summary>所属同内容组；无组时为 null。</summary>
     public long? ContentGroupId { get; set; }
-    /// <summary>同内容组中除本条目外的成员编号。</summary>
+    /// <summary>同内容组中除本条目外的成员引用：编号优先，成员无编号时为 #&lt;条目 id&gt;。</summary>
     public List<string> ContentGroupCodes { get; set; } = new();
+    /// <summary>同内容组成员的条目 id；与 <see cref="ContentGroupCodes"/> 一一对应，供界面按条目跳转。</summary>
+    public List<long> ContentGroupMemberIds { get; set; } = new();
+    /// <summary>同内容组成员的标题；与 <see cref="ContentGroupCodes"/> 一一对应，供界面显示。</summary>
+    public List<string> ContentGroupMemberTitles { get; set; } = new();
     /// <summary>与本条目相关的有向片段映射。</summary>
     public List<EntrySegmentMatch> SegmentMatches { get; set; } = new();
     public long? SourceEntryId { get; set; }

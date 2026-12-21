@@ -208,18 +208,29 @@ public sealed partial class LibraryStore
 
     // ---------------------------------------------------------------- 条目关系
 
-    private static (long Id, string Code, string Title)? ResolveEntryByCode(SqliteConnection conn, SqliteTransaction tx, string code, long entryId)
+    /// <summary>
+    /// 解析关系引用：编号优先（排除自身），编号为空时按 #&lt;id&gt; 引用精确命中。
+    /// 引用无法解析时返回 null，由调用方给出面向用户的错误。
+    /// </summary>
+    private static (long Id, string Code, string Title)? ResolveEntryRef(SqliteConnection conn, SqliteTransaction tx, string reference, long entryId)
     {
-        if (code.Length == 0) return null;
-        using var cmd = Cmd(conn, tx, "SELECT id, code, title FROM entries WHERE code=$code AND id<>$id LIMIT 1", ("$code", code), ("$id", entryId));
+        string trimmed = (reference ?? "").Trim();
+        if (trimmed.Length == 0) return null;
+        if (EntryRelationRef.ParseIdRef(trimmed) is long refId)
+        {
+            using var byId = Cmd(conn, tx, "SELECT id, code, title FROM entries WHERE id=$id AND id<>$self LIMIT 1", ("$id", refId), ("$self", entryId));
+            using var idReader = byId.ExecuteReader();
+            return idReader.Read() ? (idReader.GetInt64(0), idReader.GetString(1), idReader.GetString(2)) : null;
+        }
+        using var cmd = Cmd(conn, tx, "SELECT id, code, title FROM entries WHERE code=$code AND id<>$id LIMIT 1", ("$code", trimmed), ("$id", entryId));
         using var r = cmd.ExecuteReader();
         return r.Read() ? (r.GetInt64(0), r.GetString(1), r.GetString(2)) : null;
     }
 
     private static void ApplyRelationMetadata(SqliteConnection conn, SqliteTransaction tx, long entryId, EntryMetadata meta)
     {
-        ReplaceContentGroup(conn, tx, entryId, NormalizeNames(meta.ContentGroupCodes));
-        var matches = EntrySegmentMatch.ParseText(meta.SegmentMatchText, code => ResolveEntryByCode(conn, tx, code, entryId));
+        ReplaceContentGroup(conn, tx, entryId, EntryRelationRef.NormalizeRefs(meta.ContentGroupCodes));
+        var matches = EntrySegmentMatch.ParseText(meta.SegmentMatchText, reference => ResolveEntryRef(conn, tx, reference, entryId));
         if (matches.Count > MaxEntryRelations)
             throw new InvalidOperationException($"每个条目最多 {MaxEntryRelations} 条片段映射");
         ExecTx(conn, tx, "DELETE FROM entry_segment_matches WHERE entry_id=$id", ("$id", entryId));
@@ -236,15 +247,15 @@ public sealed partial class LibraryStore
         }
     }
 
-    private static void ReplaceContentGroup(SqliteConnection conn, SqliteTransaction tx, long entryId, List<string> codes)
+    private static void ReplaceContentGroup(SqliteConnection conn, SqliteTransaction tx, long entryId, List<string> refs)
     {
-        if (codes.Count + 1 > MaxContentGroupMembers)
+        if (refs.Count + 1 > MaxContentGroupMembers)
             throw new InvalidOperationException($"同内容组最多 {MaxContentGroupMembers} 个成员");
         var memberIds = new List<long>();
-        foreach (string code in codes)
+        foreach (string reference in refs)
         {
-            var target = ResolveEntryByCode(conn, tx, code, entryId)
-                ?? throw new InvalidOperationException($"同内容组找不到编号：{code}");
+            var target = ResolveEntryRef(conn, tx, reference, entryId)
+                ?? throw new InvalidOperationException($"同内容组找不到条目：{reference}");
             memberIds.Add(target.Id);
         }
         long? groupId = null;

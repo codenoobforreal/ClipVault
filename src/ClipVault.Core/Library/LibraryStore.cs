@@ -1623,7 +1623,7 @@ public sealed partial class LibraryStore
             }
         }
         using (var cmd = Cmd(conn, null,
-            "SELECT gm.entry_id, gm.group_id, other.code FROM content_group_members gm " +
+            "SELECT gm.entry_id, gm.group_id, other.id, other.code, other.title FROM content_group_members gm " +
             "JOIN content_group_members om ON om.group_id = gm.group_id AND om.entry_id <> gm.entry_id " +
             "JOIN entries other ON other.id = om.entry_id ORDER BY gm.entry_id, om.position"))
         using (var r = cmd.ExecuteReader())
@@ -1632,7 +1632,9 @@ public sealed partial class LibraryStore
             {
                 if (!map.TryGetValue(r.GetInt64(0), out var e)) continue;
                 e.ContentGroupId = r.GetInt64(1);
-                e.ContentGroupCodes.Add(r.GetString(2));
+                e.ContentGroupCodes.Add(EntryRelationRef.Format(r.GetString(3), r.GetInt64(2)));
+                e.ContentGroupMemberIds.Add(r.GetInt64(2));
+                e.ContentGroupMemberTitles.Add(r.GetString(4));
             }
         }
         using (var cmd = Cmd(conn, null,

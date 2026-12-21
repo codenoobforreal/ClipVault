@@ -721,8 +721,24 @@ public sealed partial class LibraryView : UserControl
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             AddPlainText(row, "同内容组：");
-            foreach (string code in e.ContentGroupCodes)
-                AddScopeLink(row, code, BrowseScope.Code(code));
+            for (int i = 0; i < e.ContentGroupCodes.Count; i++)
+            {
+                string reference = e.ContentGroupCodes[i];
+                long memberId = i < e.ContentGroupMemberIds.Count ? e.ContentGroupMemberIds[i] : 0;
+                string title = i < e.ContentGroupMemberTitles.Count ? e.ContentGroupMemberTitles[i] : "";
+                string label = title.Length > 0 ? title : reference;
+                if (memberId > 0)
+                {
+                    var memberLink = new HyperlinkButton { Content = label, Padding = new Thickness(0, 0, 4, 0) };
+                    AutomationProperties.SetAutomationId(memberLink, "EntryRelationLinkButton");
+                    memberLink.Click += async (_, _) => await Navigator.GoAsync(LibraryNavTarget.Entry(memberId));
+                    row.Children.Add(memberLink);
+                }
+                else
+                {
+                    AddPlainText(row, label);
+                }
+            }
             EntryRelationsPanel.Children.Add(row);
         }
         foreach (var m in e.SegmentMatches)
@@ -736,7 +752,10 @@ public sealed partial class LibraryView : UserControl
             };
             AddPlainText(row, kind);
             long relatedId = m.RelatedEntryId;
-            var link = new HyperlinkButton { Content = m.RelatedCode, Padding = new Thickness(0, 0, 4, 0) };
+            string relatedLabel = m.RelatedTitle.Length > 0
+                ? m.RelatedTitle
+                : (m.RelatedCode.Length > 0 ? m.RelatedCode : EntryRelationRef.Format(m.RelatedCode, relatedId));
+            var link = new HyperlinkButton { Content = relatedLabel, Padding = new Thickness(0, 0, 4, 0) };
             AutomationProperties.SetAutomationId(link, "EntryRelationLinkButton");
             link.Click += async (_, _) => await Navigator.GoAsync(LibraryNavTarget.Entry(relatedId));
             row.Children.Add(link);

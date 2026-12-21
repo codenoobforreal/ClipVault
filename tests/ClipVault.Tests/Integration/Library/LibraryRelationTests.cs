@@ -1,3 +1,4 @@
+using System.Globalization;
 using ClipVault.Backup;
 using ClipVault.Library;
 
@@ -12,6 +13,55 @@ public sealed class LibraryRelationTests
     private static readonly string[] ExpectedGroupA = ["REL-A"];
     private static readonly string[] ExpectedCategory = ["剪辑"];
     private static readonly string[] ExpectedBackupGroup = ["BK-B"];
+
+    [TestMethod]
+    public void GroupMemberWithoutCodeSurvivesRoundTripAndIsNotSilentlyDropped()
+    {
+        var store = TestPaths.NewStore("relations-no-code");
+        var withCode = store.CreateManual("REL-A", "版本A", [], [], []);
+        var withoutCode = store.CreateManual("", "无编号版本B", [], [], []);
+
+        var meta = EntryMetadata.FromEntry(withCode);
+        meta.ContentGroupCodes = [$"#{withoutCode.Id.ToString(CultureInfo.InvariantCulture)}"];
+        store.UpdateMetadata(withCode.Id, meta);
+
+        var gotA = store.GetById(withCode.Id)!;
+        Assert.IsTrue(gotA.ContentGroupId > 0, "无编号成员也应进入同内容组");
+        Assert.AreEqual(1, gotA.ContentGroupCodes.Count);
+        string reference = gotA.ContentGroupCodes[0];
+        Assert.IsTrue(EntryRelationRef.IsIdRef(reference), "无编号成员的引用应退回条目 id：" + reference);
+
+        var gotB = store.GetById(withoutCode.Id)!;
+        Assert.AreEqual("REL-A", gotB.ContentGroupCodes.Single(), "另一端读回的是对端的引用");
+
+        var again = EntryMetadata.FromEntry(gotA);
+        store.UpdateMetadata(withCode.Id, again);
+        var afterRoundTrip = store.GetById(withCode.Id)!;
+        Assert.AreEqual(1, afterRoundTrip.ContentGroupCodes.Count, "往返保存后成员仍在，不能被静默移出");
+        Assert.IsTrue(store.GetById(withoutCode.Id)!.ContentGroupId > 0, "无编号成员仍留在同内容组");
+    }
+
+    [TestMethod]
+    public void SegmentMatchToEntryWithoutCodeCanBeSavedAndSurvivesRoundTrip()
+    {
+        var store = TestPaths.NewStore("relations-match-no-code");
+        var source = store.CreateManual("REL-A", "片段来源", [], [], []);
+        var target = store.CreateManual("", "无编号目标", [], [], []);
+
+        var meta = EntryMetadata.FromEntry(source);
+        meta.SegmentMatchText = EntryRelationRef.Format(target.Code, target.Id) + "|contains|10|20|0|10|A包含B";
+        store.UpdateMetadata(source.Id, meta);
+
+        var got = store.GetById(source.Id)!;
+        Assert.AreEqual(1, got.SegmentMatches.Count);
+        Assert.AreEqual(target.Id, got.SegmentMatches[0].RelatedEntryId);
+
+        var again = EntryMetadata.FromEntry(got);
+        store.UpdateMetadata(source.Id, again);
+        var afterRoundTrip = store.GetById(source.Id)!;
+        Assert.AreEqual(1, afterRoundTrip.SegmentMatches.Count, "指向无编号条目的映射往返后仍在");
+        Assert.AreEqual(target.Id, afterRoundTrip.SegmentMatches[0].RelatedEntryId);
+    }
 
     [TestMethod]
     public void ContentDescriptionGroupAndSegmentMatchesPersistAndSearch()

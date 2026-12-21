@@ -116,7 +116,7 @@ public static class MetadataModule
             Content = (raw.Content ?? "").Trim(),
             AudioLanguage = NormalizeLanguageList(raw.AudioLanguage),
             SubtitleLanguages = NormalizeLanguageList(raw.SubtitleLanguages),
-            ContentGroupCodes = NameListRules.Normalize(raw.ContentGroupCodes),
+            ContentGroupCodes = EntryRelationRef.NormalizeRefs(raw.ContentGroupCodes),
             SegmentMatchText = (raw.SegmentMatchText ?? "").Trim(),
             Actors = NameListRules.Normalize(raw.Actors),
             Directors = NameListRules.Normalize(raw.Directors),

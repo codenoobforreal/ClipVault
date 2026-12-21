@@ -132,7 +132,7 @@ public sealed class EntryMetadataDraft
             Content = _texts["Content"],
             AudioLanguage = _texts["AudioLanguage"],
             SubtitleLanguages = _texts["SubtitleLanguages"],
-            ContentGroupCodes = NameListRules.Parse(_texts["ContentGroupCodes"]),
+            ContentGroupCodes = EntryRelationRef.ParseRefs(_texts["ContentGroupCodes"]),
             SegmentMatchText = _texts["SegmentMatchText"],
             Actors = NameListRules.Parse(_texts["Actors"]),
             Directors = NameListRules.Parse(_texts["Directors"]),

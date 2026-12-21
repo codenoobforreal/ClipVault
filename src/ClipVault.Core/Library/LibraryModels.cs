@@ -314,13 +314,18 @@ public sealed class EntrySegmentMatch
     public double Confidence { get; set; } = 1;
     public string Note { get; set; } = "";
 
+    /// <summary>
+    /// 片段映射的文本往返：首列是关系另一端的引用（编号优先，编号缺失时退回 #&lt;id&gt;），
+    /// 其余依次是类型、起点、终点、目标起点、目标终点与备注；一行一条，时间用 - 表示整片。
+    /// </summary>
     public static string FormatText(IEnumerable<EntrySegmentMatch> matches)
         => string.Join("\n", matches.Select(m => string.Join('|',
-            m.RelatedCode, m.MatchKind, Time(m.FromStart), Time(m.FromEnd), Time(m.ToStart), Time(m.ToEnd), m.Note)));
+            EntryRelationRef.Format(m.RelatedCode, m.RelatedEntryId),
+            m.MatchKind, Time(m.FromStart), Time(m.FromEnd), Time(m.ToStart), Time(m.ToEnd), m.Note)));
 
     private static string Time(double? value) => value is double v ? v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "-";
 
-    /// <summary>每行：目标编号|类型|起点|终点|目标起点|目标终点|备注；时间用 - 表示整片。</summary>
+    /// <summary>每行：目标引用|类型|起点|终点|目标起点|目标终点|备注；时间用 - 表示整片。</summary>
     public static List<EntrySegmentMatch> ParseText(string? text, Func<string, (long Id, string Code, string Title)?> resolve)
     {
         var result = new List<EntrySegmentMatch>();
@@ -330,8 +335,8 @@ public sealed class EntrySegmentMatch
             lineNo++;
             var parts = raw.Split('|');
             if (parts.Length is < 2 or > 7)
-                throw new InvalidOperationException($"片段映射第 {lineNo} 行格式错误：应为 目标编号|类型|起点|终点|目标起点|目标终点|备注");
-            string code = parts[0].Trim();
+                throw new InvalidOperationException($"片段映射第 {lineNo} 行格式错误：应为 目标引用|类型|起点|终点|目标起点|目标终点|备注");
+            string reference = parts[0].Trim();
             string kind = parts[1].Trim().ToLowerInvariant() switch
             {
                 "contains" => "contains",
@@ -339,7 +344,9 @@ public sealed class EntrySegmentMatch
                 "overlap" => "overlap",
                 _ => throw new InvalidOperationException($"片段映射第 {lineNo} 行类型无效：{parts[1]}"),
             };
-            var target = resolve(code) ?? throw new InvalidOperationException($"片段映射第 {lineNo} 行找不到编号：{code}");
+            if (reference.Length == 0)
+                throw new InvalidOperationException($"片段映射第 {lineNo} 行缺少目标引用");
+            var target = resolve(reference) ?? throw new InvalidOperationException($"片段映射第 {lineNo} 行找不到条目：{reference}");
             var match = new EntrySegmentMatch
             {
                 RelatedEntryId = target.Id,
