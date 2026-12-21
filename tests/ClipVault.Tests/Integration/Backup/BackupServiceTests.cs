@@ -38,6 +38,33 @@ public sealed class BackupServiceTests
     }
 
     [TestMethod]
+    public void ImportDiscardsInvalidMetadataFieldsButReportsThemAsWarnings()
+    {
+        string archive = ArchivePath("invalid-metadata.mblib");
+        WriteZip(archive,
+            """{"format":"ClipVault.mblib","schemaVersion":4,"appVersion":"0.10.2","exportedAt":"2026-01-01T00:00:00Z","entryCount":1,"peopleCount":0,"categoryCount":0}""",
+            """{"schemaVersion":4,"entries":[{"code":"BAD-1","title":"脏数据条目","filePath":"","fileStatus":"missing","rating":11,"releaseDate":"2026-02-30"}],"people":[],"categories":[]}""");
+        var store = TestPaths.NewStore("backup-invalid-metadata");
+        var import = BackupService.Import(store, archive, store.Assets, ImportMode.Replace);
+        Assert.AreEqual(1, import.Created, "非法字段不阻断整次导入");
+        var restored = store.GetAll().Single();
+        Assert.IsNull(restored.Rating, "越界评分被丢弃");
+        Assert.AreEqual("", restored.ReleaseDate, "非法发行日期被丢弃");
+        Assert.AreEqual(2, import.Warnings.Count, "两处丢弃都要报告");
+        MetadataImportWarning ratingWarning = import.Warnings.Single(w => w.FieldKey == "Rating");
+        Assert.AreEqual("BAD-1", ratingWarning.EntryCode);
+        Assert.AreEqual("评分", ratingWarning.FieldLabel);
+        Assert.AreEqual("11", ratingWarning.RawValue);
+        Assert.AreEqual(MetadataModule.RatingError, ratingWarning.Reason);
+        MetadataImportWarning dateWarning = import.Warnings.Single(w => w.FieldKey == "ReleaseDate");
+        Assert.AreEqual("发行日期", dateWarning.FieldLabel);
+        Assert.AreEqual("2026-02-30", dateWarning.RawValue);
+        string described = BackupModule.DescribeImport(ImportMode.Replace, import);
+        Assert.IsTrue(described.Contains("2 处字段被丢弃"), described);
+        Assert.IsTrue(described.Contains("条目 BAD-1 的评分"), described);
+    }
+
+    [TestMethod]
     public void ApplyImportOldSignatureRemainsCallable()
     {
         var store = TestPaths.NewStore("backup-compat");

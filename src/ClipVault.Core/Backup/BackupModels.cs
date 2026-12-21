@@ -163,4 +163,6 @@ public sealed class BackupImportSummary
     public int MissingCount { get; init; }
     public List<long> MissingCreatedIds { get; init; } = new();
     public int ImportedAssets { get; init; }
+    /// <summary>导入期间被丢弃的字段级警告；外部备份包里的非法值不阻断导入，但要报告。</summary>
+    public List<MetadataImportWarning> Warnings { get; init; } = new();
 }

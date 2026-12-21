@@ -138,6 +138,64 @@ public static class MetadataModule
         return problems.Count == 0;
     }
 
+    /// <summary>
+    /// 导入路径的入口：从条目的元数据取一份可保存的元数据。
+    /// 与录入不同，导入的数据来自外部备份包：非法字段被丢弃并逐条报告，不阻断整次导入。
+    /// </summary>
+    public static EntryMetadata NormalizeForImport(LibraryEntry entry, out IReadOnlyList<MetadataImportWarning> warnings)
+    {
+        EntryMetadata raw = new()
+        {
+            Code = entry.Code,
+            Title = entry.Title,
+            TitleZh = entry.TitleZh,
+            Rating = entry.Rating,
+            Series = entry.SeriesName,
+            Publisher = entry.PublisherName,
+            ReleaseDate = entry.ReleaseDate,
+            Magnet = entry.Magnet,
+            SubtitleMode = entry.SubtitleMode,
+            Watched = entry.Watched,
+            Notes = entry.Notes,
+            Content = entry.Content,
+            AudioLanguage = entry.AudioLanguage,
+            SubtitleLanguages = entry.SubtitleLanguages,
+            ContentGroupCodes = entry.ContentGroupCodes,
+            SegmentMatchText = EntrySegmentMatch.FormatText(entry.SegmentMatches),
+            Actors = entry.Actors,
+            Directors = entry.Directors,
+            Categories = entry.Categories,
+        };
+        TryNormalize(raw, out EntryMetadata normalized, out IReadOnlyList<MetadataFieldError> errors);
+        var problems = new List<MetadataImportWarning>();
+        foreach (MetadataFieldError error in errors)
+        {
+            problems.Add(new MetadataImportWarning(
+                entry.Code,
+                error.FieldKey,
+                FieldLabel(error.FieldKey),
+                RawValue(raw, error.FieldKey),
+                error.Message));
+        }
+        warnings = problems;
+        return normalized;
+    }
+
+    /// <summary>元数据字段的中文名，供界面直接展示丢弃了哪个字段。</summary>
+    public static string FieldLabel(string fieldKey) => fieldKey switch
+    {
+        "Rating" => "评分",
+        "ReleaseDate" => "发行日期",
+        _ => fieldKey,
+    };
+
+    /// <summary>字段的原始值，用于在警告里说明丢的是什么。</summary>
+    private static string RawValue(EntryMetadata raw, string fieldKey) => fieldKey switch
+    {
+        "Rating" => raw.Rating?.ToString(CultureInfo.InvariantCulture) ?? "",
+        _ => raw.ReleaseDate ?? "",
+    };
+
     /// <summary>比较两份已规范化的元数据是否表示同一内容。</summary>
     public static bool ContentEquals(EntryMetadata left, EntryMetadata right)
         => left.Code == right.Code

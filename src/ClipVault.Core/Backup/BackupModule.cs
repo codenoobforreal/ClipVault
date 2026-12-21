@@ -29,9 +29,25 @@ public sealed class BackupModule
     {
         var msg = $"备份导入完成（{(mode == ImportMode.Replace ? "重建" : "合并")}）：" +
             $"备份 {summary.TotalInBackup} 条，新增 {summary.Created} 条，合并 {summary.Merged} 条";
-        return msg +
-            (mode == ImportMode.Replace ? $"，已清空 {summary.ReplacedCleared} 条旧条目" : "") +
+        msg += (mode == ImportMode.Replace ? $"，已清空 {summary.ReplacedCleared} 条旧条目" : "") +
             $"，当前缺失 {summary.MissingCount} 条";
+        if (summary.Warnings.Count > 0) msg += DescribeWarnings(summary.Warnings);
+        return msg;
+    }
+
+    /// <summary>导入丢弃了哪些字段：逐条列出条目、字段与原因，让用户知道丢了什么。</summary>
+    public static string DescribeWarnings(IReadOnlyList<MetadataImportWarning> warnings)
+    {
+        if (warnings.Count == 0) return "";
+        var msg = $"，{warnings.Count} 处字段被丢弃：";
+        for (int i = 0; i < warnings.Count; i++)
+        {
+            MetadataImportWarning warning = warnings[i];
+            string target = string.IsNullOrWhiteSpace(warning.EntryCode) ? "无编号条目" : $"条目 {warning.EntryCode}";
+            string value = string.IsNullOrWhiteSpace(warning.RawValue) ? "" : $"（原值「{warning.RawValue}」）";
+            msg += $"{(i == 0 ? "" : "；")}{target} 的{warning.FieldLabel}{value}：{warning.Reason}";
+        }
+        return msg;
     }
 
     public async Task<ImportOutcome> ImportRebuildAsync(

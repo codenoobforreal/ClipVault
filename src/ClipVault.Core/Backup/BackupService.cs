@@ -489,6 +489,7 @@ public static class BackupService
             MissingCount = apply.MissingCount,
             MissingCreatedIds = apply.MissingCreatedIds,
             ImportedAssets = importedAssets,
+            Warnings = apply.Warnings.ToList(),
         };
     }
 
@@ -497,7 +498,7 @@ public static class BackupService
         Code = b.Code ?? "",
         Title = b.Title ?? "",
         TitleZh = b.TitleZh ?? "",
-        Rating = b.Rating is int rating && rating >= 0 && rating <= 10 ? rating : null,
+        Rating = b.Rating,
         SeriesName = b.Series ?? "",
         PublisherName = b.Publisher ?? "",
         ReleaseDate = b.ReleaseDate ?? "",

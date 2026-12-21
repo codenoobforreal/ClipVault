@@ -1060,14 +1060,15 @@ public sealed partial class LibraryStore
             long? match = null;
             if (code.Length > 0 && byCode.TryGetValue(code, out var idByCode)) match = idByCode;
             else if (fp.Length > 0 && byFp.TryGetValue(fp, out var idByFp)) match = idByFp;
-            long? incomingSeries = EnsureNamedEntity(conn, tx, "series", (src.SeriesName ?? "").Trim());
-            long? incomingPublisher = EnsureNamedEntity(conn, tx, "publishers", (src.PublisherName ?? "").Trim());
-            int? incomingRating = src.Rating is int rr && rr >= 0 && rr <= 10 ? rr : null;
-            string incomingRelease = MetadataModule.TryNormalizeReleaseDate(src.ReleaseDate, out string normalizedRelease, out _)
-                ? normalizedRelease : "";
-            string incomingSubtitleMode = NormalizeSubtitleMode(src.SubtitleMode);
-            string incomingMagnet = NormalizeMagnet(src.Magnet);
-            string incomingNotes = (src.Notes ?? "").Trim();
+            EntryMetadata incomingMeta = MetadataModule.NormalizeForImport(src, out IReadOnlyList<MetadataImportWarning> importWarnings);
+            foreach (MetadataImportWarning warning in importWarnings) result.Warnings.Add(warning);
+            long? incomingSeries = EnsureNamedEntity(conn, tx, "series", incomingMeta.Series);
+            long? incomingPublisher = EnsureNamedEntity(conn, tx, "publishers", incomingMeta.Publisher);
+            int? incomingRating = incomingMeta.Rating;
+            string incomingRelease = incomingMeta.ReleaseDate;
+            string incomingSubtitleMode = incomingMeta.SubtitleMode;
+            string incomingMagnet = incomingMeta.Magnet;
+            string incomingNotes = incomingMeta.Notes;
             if (match is long eid)
             {
                 var meta = ReadMetaTx(conn, tx, eid);
@@ -1094,22 +1095,22 @@ public sealed partial class LibraryStore
                     "audio_language=CASE WHEN audio_language <> '' THEN audio_language ELSE $audioLang END, " +
                     "subtitle_languages=CASE WHEN subtitle_languages <> '' THEN subtitle_languages ELSE $subLangs END, " +
                     "updated_at=$now WHERE id=$id",
-                    ("$code", mergedCode), ("$title", mergedTitle), ("$titleZh", src.TitleZh ?? ""),
+                    ("$code", mergedCode), ("$title", mergedTitle), ("$titleZh", incomingMeta.TitleZh),
                     ("$rating", incomingRating is int r ? r : DBNull.Value),
                     ("$seriesId", incomingSeries is long sid ? sid : DBNull.Value),
                     ("$publisherId", incomingPublisher is long pid ? pid : DBNull.Value),
                     ("$releaseDate", incomingRelease), ("$magnet", incomingMagnet), ("$subtitleMode", incomingSubtitleMode),
-                    ("$subAuto", src.SubtitleAutoDetected ? 1 : 0), ("$watched", src.Watched ? 1 : 0),
+                    ("$subAuto", src.SubtitleAutoDetected ? 1 : 0), ("$watched", incomingMeta.Watched ? 1 : 0),
                     ("$lastWatchedAt", src.LastWatchedAt ?? ""), ("$watchCount", src.WatchCount),
-                    ("$notes", incomingNotes), ("$content", src.Content ?? ""),
+                    ("$notes", incomingNotes), ("$content", incomingMeta.Content),
                     ("$watchProgress", src.WatchProgressSeconds), ("$lastEditedAt", src.LastEditedAt ?? ""),
-                    ("$audioLang", MetadataModule.NormalizeLanguageList(src.AudioLanguage)),
-                    ("$subLangs", MetadataModule.NormalizeLanguageList(src.SubtitleLanguages)),
+                    ("$audioLang", incomingMeta.AudioLanguage),
+                    ("$subLangs", incomingMeta.SubtitleLanguages),
                     ("$now", now), ("$id", eid));
                 SyncAll(conn, tx, eid,
-                    meta.Actors.Concat(src.Actors ?? []),
-                    meta.Directors.Concat(src.Directors ?? []),
-                    meta.Categories.Concat(src.Categories ?? []));
+                    meta.Actors.Concat(incomingMeta.Actors),
+                    meta.Directors.Concat(incomingMeta.Directors),
+                    meta.Categories.Concat(incomingMeta.Categories));
                 AttachEntryImages(conn, tx, eid, src.Images);
                 if (mergedCode.Length > 0) byCode[mergedCode] = eid;
                 if (fp.Length > 0) byFp[fp] = eid;
@@ -1136,7 +1137,7 @@ public sealed partial class LibraryStore
             using var ins = Cmd(conn, tx, InsertEntrySql, [
                 ("$code", code),
                 ("$title", title),
-                ("$titleZh", src.TitleZh ?? ""),
+                ("$titleZh", incomingMeta.TitleZh),
                 ("$rating", incomingRating is int r2 ? r2 : DBNull.Value),
                 ("$seriesId", incomingSeries is long sid2 ? sid2 : DBNull.Value),
                 ("$publisherId", incomingPublisher is long pid2 ? pid2 : DBNull.Value),
@@ -1144,15 +1145,15 @@ public sealed partial class LibraryStore
                 ("$magnet", incomingMagnet),
                 ("$subtitleMode", incomingSubtitleMode),
                 ("$subAuto", src.SubtitleAutoDetected ? 1 : 0),
-                ("$watched", src.Watched ? 1 : 0),
+                ("$watched", incomingMeta.Watched ? 1 : 0),
                 ("$lastWatchedAt", src.LastWatchedAt ?? ""),
                 ("$watchCount", src.WatchCount),
                 ("$notes", incomingNotes),
-                ("$content", src.Content ?? ""),
+                ("$content", incomingMeta.Content),
                 ("$watchProgress", src.WatchProgressSeconds),
                 ("$lastEditedAt", src.LastEditedAt ?? ""),
-                ("$audioLang", MetadataModule.NormalizeLanguageList(src.AudioLanguage)),
-                ("$subLangs", MetadataModule.NormalizeLanguageList(src.SubtitleLanguages)),
+                ("$audioLang", incomingMeta.AudioLanguage),
+                ("$subLangs", incomingMeta.SubtitleLanguages),
                 ("$sourceEntryId", DBNull.Value),
                 ("$duration", src.DurationSeconds),
                 ("$width", src.Width),
@@ -1186,7 +1187,7 @@ public sealed partial class LibraryStore
                     "VALUES($id, $path, $now, $now, 0)",
                     ("$id", newId), ("$path", oldPath), ("$now", createdAt));
             }
-            SyncAll(conn, tx, newId, src.Actors, src.Directors, src.Categories);
+            SyncAll(conn, tx, newId, incomingMeta.Actors, incomingMeta.Directors, incomingMeta.Categories);
             AttachEntryImages(conn, tx, newId, src.Images);
             if (code.Length > 0) byCode[code] = newId;
             if (fp.Length > 0) byFp[fp] = newId;
@@ -1759,6 +1760,8 @@ public sealed class BackupApplyResult
     public List<long> MergedIds { get; } = new();
     public int MissingCount { get; set; }
     public List<long> MissingCreatedIds { get; set; } = new();
+    /// <summary>导入期间被丢弃的字段级警告（外部备份包里的非法值不阻断导入，但要报告）。</summary>
+    public List<MetadataImportWarning> Warnings { get; } = new();
 }
 
 public sealed class LibraryStats
