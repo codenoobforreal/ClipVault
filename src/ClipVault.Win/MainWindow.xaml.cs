@@ -665,26 +665,10 @@ public sealed partial class MainWindow : Window, IDisposable
             $"timecode={cfg.TimecodeDisplay} hwdec={cfg.HardwareDecode} scaling={cfg.VideoScaling}");
     }
 
-    /// <summary>设置 module 变更订阅点：按前后快照集中应用界面/播放器/缓存；仅音量或非即时字段变化时跳过。</summary>
+    /// <summary>设置 module 变更订阅点：按 DiffImmediate 清单集中套用界面/播放器/缓存；清单为空（仅下次启动生效字段或音量变化）时跳过。</summary>
     private void OnSettingsChanged(AppConfig previous, AppConfig current)
     {
-        bool appliedFieldChanged = previous.ThemeMode != current.ThemeMode
-            || previous.WaveformHeight != current.WaveformHeight
-            || previous.ShowKeyframeDensity != current.ShowKeyframeDensity
-            || previous.WheelSensitivity != current.WheelSensitivity
-            || previous.WheelInvert != current.WheelInvert
-            || previous.WheelZoomModifierKey != current.WheelZoomModifierKey
-            || previous.WheelFrameModifierKey != current.WheelFrameModifierKey
-            || previous.WheelKeyframeModifierKey != current.WheelKeyframeModifierKey
-            || previous.SegmentModifierKey != current.SegmentModifierKey
-            || previous.ShowThumbnails != current.ShowThumbnails
-            || previous.ShowWaveform != current.ShowWaveform
-            || previous.TimecodeDisplay != current.TimecodeDisplay
-            || previous.VideoScaling != current.VideoScaling
-            || previous.HardwareDecode != current.HardwareDecode
-            || previous.KeyframeCacheCapacity != current.KeyframeCacheCapacity
-            || previous.KeyframeCacheTtlDays != current.KeyframeCacheTtlDays;
-        if (!appliedFieldChanged) return;
+        if (SettingsModule.DiffImmediate(previous, current).IsEmpty) return;
         AppServices.Keyframes.ApplySettings(current.KeyframeCacheCapacity, current.KeyframeCacheTtlDays);
         ApplyThemeFromConfig();
         SyncTimelineInteractionSettings();
