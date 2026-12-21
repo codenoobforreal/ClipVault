@@ -182,7 +182,7 @@ public sealed partial class MainWindow
             // ---------- 8a. 真实外部播放器进程启动（系统默认播放器） ----------
             await LibraryView.Workspace.ReloadAsync(ingest.EntryId);
             LastSystemPlayerProcess = null;
-            OpenEntryWithSystemPlayer(afterReprobe);
+            _videoOpener.OpenEntryWithSystemPlayer(afterReprobe);
             var ext = LastSystemPlayerProcess;
             int extPid = 0;
             string extName = "", extExe = "", extTitle = "";
@@ -262,7 +262,7 @@ public sealed partial class MainWindow
 
             // ---------- 8b. 从媒体库打开条目进入应用内播放器 ----------
             long seqBeforePlayer = _source.FileLoadedSeq;
-            await OpenEntryInPlayerAsync(afterReprobe);
+            await _videoOpener.OpenEntryInPlayerAsync(afterReprobe);
             bool playerLoaded = await WaitForFileLoadedAsync(seqBeforePlayer, 10000, videoPath);
             bool playerViewOk = playerLoaded && PlayerRoot.Visibility == Visibility.Visible && LibraryRoot.Visibility != Visibility.Visible
                 && _player is { IsInitialized: true };
@@ -305,7 +305,7 @@ public sealed partial class MainWindow
                 $"FavoriteCheck存在={hasFavoriteCheck}，RatingBox存在={hasRatingBox}，RatingStars存在={hasRatingStars}");
 
             // ---------- 8b2. 媒体库为根：播放选中/返回媒体库/剪辑当前视频/编辑布局 ----------
-            await PlaySelectedEntryAsync(afterReprobe);
+            await _videoOpener.PlaySelectedEntryAsync(afterReprobe);
             await WaitUntilAsync(() => _nav.Page == ShellPage.Player && _player is { IsInitialized: true, IsPaused: false }, 5000, 30);
             ShellPage playSamePage = _nav.Page;
             Visibility playSameBack = BackToLibraryButton.Visibility, playSameEditBtn = EditCurrentVideoButton.Visibility;
@@ -339,7 +339,7 @@ public sealed partial class MainWindow
                 editFromLibraryOk && exitToLibraryOk,
                 $"进入剪辑：页面={editLibPage}，BackToLibrary={editLibBack}，QualityPanel={editLibQuality}，Timeline.Height={editLibHeight}；退出后页面={exitLibPage}");
 
-            await PlaySelectedEntryAsync(afterReprobe);
+            await _videoOpener.PlaySelectedEntryAsync(afterReprobe);
             OnEditCurrentVideoClick(this, new RoutedEventArgs());
             await WaitUntilAsync(() => _edit.IsEditing, 8000, 30);
             ShellPage editFromPlayerPage = _nav.Page, editOrigin = _nav.EditReturnPage;
@@ -373,7 +373,7 @@ public sealed partial class MainWindow
             ShowLibraryView();
             long seqBeforeDrop = _source.FileLoadedSeq;
             bool overCopy = Root.AllowDrop;
-            await HandleDroppedPathsAsync(new[] { videoPath });
+            await _videoOpener.HandleDroppedPathsAsync(new[] { videoPath });
             bool dropLoaded = await WaitForFileLoadedAsync(seqBeforeDrop, 10000, videoPath);
             bool dropOk = overCopy && dropLoaded && PlayerRoot.Visibility == Visibility.Visible && LibraryRoot.Visibility != Visibility.Visible;
             bool dropPlayerVisible = PlayerRoot.Visibility == Visibility.Visible;
@@ -389,7 +389,7 @@ public sealed partial class MainWindow
                 playerPickerCalled = true;
                 return Task.FromResult<string?>(videoPath);
             };
-            try { await PickAndOpenAsync(); }
+            try { await _videoOpener.PickAndOpenAsync(); }
             finally { PlayerFilePickerOverride = null; }
             bool pickLoaded = await WaitForFileLoadedAsync(seqBeforePick, 10000, videoPath);
             bool pickOk = playerPickerCalled && pickLoaded && PlayerRoot.Visibility == Visibility.Visible;
@@ -466,12 +466,12 @@ public sealed partial class MainWindow
             ShowLibraryView();
             await LibraryView.Workspace.ReloadAsync(entryB.EntryId);
             long seqB = _source.FileLoadedSeq;
-            await PlaySelectedEntryAsync(reopened.GetById(entryB.EntryId)!);
+            await _videoOpener.PlaySelectedEntryAsync(reopened.GetById(entryB.EntryId)!);
             bool loadedB = await WaitForFileLoadedAsync(seqB, 15000, hevcPath);
             OnBackToLibraryClick(this, new RoutedEventArgs());
             await LibraryView.Workspace.ReloadAsync(entryA.EntryId);
             long seqA = _source.FileLoadedSeq;
-            await PlaySelectedEntryAsync(reopened.GetById(entryA.EntryId)!);
+            await _videoOpener.PlaySelectedEntryAsync(reopened.GetById(entryA.EntryId)!);
             bool loadedA = await WaitForFileLoadedAsync(seqA, 15000, videoPath);
             string switchedSource = _source.OriginalPath ?? "";
             ShellPage switchedPage = _nav.Page;

@@ -38,7 +38,7 @@ public sealed partial class MainWindow
             double sourceDuration = 0;
             long seqBeforeOpen = _source.FileLoadedSeq;
             var swOpen = Stopwatch.StartNew();
-            await OpenFileAsync(videoPath);
+            await _videoOpener.OpenFileAsync(videoPath);
             bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000, videoPath);
             if (loaded)
             {
@@ -846,7 +846,7 @@ public sealed partial class MainWindow
                 EditPanel.Visibility == Visibility.Visible,
                 EditOpenVideoButton.Visibility == Visibility.Visible,
                 !_edit.IsEditing);
-            await HandleDroppedPathsAsync(new[] { videoPath });
+            await _videoOpener.HandleDroppedPathsAsync(new[] { videoPath });
             bool dropSession = await WaitUntilAsync(() => _edit.IsEditing && _vm.IsEditing && _vm.HasFile && !_editAwaitingVideo, 16000, 40);
             bool dropKf = dropSession && await WaitUntilAsync(() => _vm.KeyframesReady, 8000, 20);
             bool dropThumb = dropSession && await WaitUntilAsync(() => Timeline.HasThumbnailStrip, 15000, 50);

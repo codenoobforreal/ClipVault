@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private ProxyService _proxyService;
     private readonly PlaybackSourceMachine _source;
     private readonly PlayerController _playerController;
+    private readonly VideoOpener _videoOpener;
     private string? _startupFile;
     private bool _startEdit, _suppressQualityEvents, _closing, _allowClose, _confirmCloseShowing;
     private bool _isSelfTestRun;
@@ -67,8 +68,10 @@ public sealed partial class MainWindow : Window, IDisposable
     /// <summary>播放器只读转发：播放控制归 <see cref="_playerController"/>，窗口与自测经此读取当前播放器。</summary>
     private IPlaybackSourcePlayer? _player => _playerController.Player;
     private KeyframeSession? _keyframeSession;
-    private long? _currentEntryId;
-    private MediaInfo? _mediaInfo;
+    /// <summary>当前打开条目 id 只读转发：打开链路归 <see cref="_videoOpener"/>。</summary>
+    private long? _currentEntryId => _videoOpener.CurrentEntryId;
+    /// <summary>当前打开媒体信息只读转发：打开链路归 <see cref="_videoOpener"/>，窗口与自测经此读取。</summary>
+    private MediaInfo? _mediaInfo => _videoOpener.MediaInfo;
 
     public MainWindow()
     {
@@ -101,6 +104,26 @@ public sealed partial class MainWindow : Window, IDisposable
         _source = new PlaybackSourceMachine(_playerController.Host, () => _proxyService, _tools.FfmpegPath);
         _playerController.AttachSource(_source);
         _playerController.RequestKeyframeWindow = RequestKeyframeWindow;
+        _videoOpener = new VideoOpener(
+            _vm,
+            _source,
+            _playerController,
+            _intake,
+            _tools,
+            () => _mainHwnd,
+            () => PlayerFilePickerOverride,
+            () => _editAwaitingVideo,
+            TeardownEditSession,
+            () => EnterEditModeAsync(),
+            () => _closing,
+            ShowPlayerView,
+            FocusPlayerSurface,
+            SyncShellChrome,
+            () => _nav.OpenVideoInPlayer(),
+            message => LibraryView.Workspace.SetDetailMessage(message),
+            status => LibraryView.Workspace.SetStatus(status),
+            LibraryView.Workspace.RecordWatchAsync,
+            ConfirmOpenNewFileAsync);
         SegmentList.ItemsSource = _vm.Segments;
         Timeline.ScrubStarted += _playerController.HandleScrubStarted;
         Timeline.ScrubPreview += _playerController.HandleScrubPreview;
@@ -132,12 +155,12 @@ public sealed partial class MainWindow : Window, IDisposable
             // 只挂接存储；首次进入媒体库时异步加载，避免构造期在 UI 线程扫描文件状态
             LibraryView.Workspace.AttachStore(AppServices.Library);
         }
-        LibraryView.OpenVideoRequested += () => Observe(PickAndOpenAsync(), "open video");
-        LibraryView.OpenInPlayerRequested += entry => Observe(OpenEntryInPlayerAsync(entry), "open entry");
-        LibraryView.PlaySelectedRequested += entry => Observe(PlaySelectedEntryAsync(entry), "play selected");
+        LibraryView.OpenVideoRequested += () => Observe(_videoOpener.PickAndOpenAsync(), "open video");
+        LibraryView.OpenInPlayerRequested += entry => Observe(_videoOpener.OpenEntryInPlayerAsync(entry), "open entry");
+        LibraryView.PlaySelectedRequested += entry => Observe(_videoOpener.PlaySelectedEntryAsync(entry), "play selected");
         LibraryView.EditRequested += entry => Observe(OpenEntryInEditorAsync(entry), "open entry editor");
         LibraryView.EditSelectedRequested += entry => Observe(OpenEntryInEditorAsync(entry), "edit selected");
-        LibraryView.SystemOpenRequested += OpenEntryWithSystemPlayer;
+        LibraryView.SystemOpenRequested += _videoOpener.OpenEntryWithSystemPlayer;
         InitQualityOptions();
         SyncShellChrome();
         var problems = new List<string>(_tools.Problems);
@@ -146,7 +169,7 @@ public sealed partial class MainWindow : Window, IDisposable
         _vm.ReportBlockingNotice(string.Join("；", problems));
         _vm.ReportStatus("点击「打开视频」或将视频文件拖入窗口");
         ApplyVmState();
-        AddAccelerator(Windows.System.VirtualKey.O, Windows.System.VirtualKeyModifiers.Control, () => _ = PickAndOpenAsync());
+        AddAccelerator(Windows.System.VirtualKey.O, Windows.System.VirtualKeyModifiers.Control, () => _ = _videoOpener.PickAndOpenAsync());
         AddAccelerator(Windows.System.VirtualKey.L, Windows.System.VirtualKeyModifiers.Control, ShowLibraryView);
         AddAccelerator(Windows.System.VirtualKey.S, Windows.System.VirtualKeyModifiers.Control, OnCtrlS);
         AddAccelerator(Windows.System.VirtualKey.E,
@@ -266,7 +289,7 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             // 命令行带视频启动：打开即进播放页；--start-edit 再进剪辑台
             ShowPlayerView();
-            await OpenWhenReadyAsync(_startupFile);
+            await _videoOpener.OpenWhenReadyAsync(_startupFile);
             if (_startEdit)
             {
                 await WaitUntilAsync(
@@ -444,179 +467,9 @@ public sealed partial class MainWindow : Window, IDisposable
             Observe(EnterEditModeAsync(), "enter edit");
     }
 
-    private async Task PickAndOpenAsync()
-    {
-        try
-        {
-            string? path = PlayerFilePickerOverride is not null
-                ? await PlayerFilePickerOverride()
-                : (await CreatePicker().PickSingleFileAsync())?.Path;
-            if (!string.IsNullOrEmpty(path))
-                await OpenWhenReadyAsync(path!);
-        }
-        catch (Exception ex)
-        {
-            _vm.ReportStatus("打开文件失败：" + ex.Message);
-        }
-    }
+    private void OnDragOver(object sender, DragEventArgs e) => _videoOpener.HandleDragOver(e);
 
-    private Windows.Storage.Pickers.FileOpenPicker CreatePicker()
-    {
-        if (_mainHwnd == IntPtr.Zero)
-            throw new InvalidOperationException("主窗口句柄尚未就绪");
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, _mainHwnd);
-        foreach (string ext in VideoFormats.Extensions)
-            picker.FileTypeFilter.Add(ext);
-        return picker;
-    }
-
-    private void OnDragOver(object sender, DragEventArgs e)
-    {
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
-            return;
-        e.AcceptedOperation = DataPackageOperation.Copy;
-        e.DragUIOverride.Caption = "打开视频";
-    }
-
-    private async void OnDrop(object sender, DragEventArgs e)
-    {
-        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
-            return;
-        try
-        {
-            var paths = new List<string>();
-            foreach (var item in await e.DataView.GetStorageItemsAsync())
-            {
-                // 只收视频文件：非视频（.exe/.bat/.lnk 等）不得进入打开与系统播放器兜底链路
-                if (item is Windows.Storage.StorageFile file && file.Path.Length > 0 && IsVideoPath(file.Path))
-                    paths.Add(file.Path);
-            }
-            await HandleDroppedPathsAsync(paths);
-        }
-        catch (Exception ex)
-        {
-            _vm.ReportStatus("拖放处理失败：" + ex.Message);
-        }
-    }
-
-    private async Task HandleDroppedPathsAsync(IReadOnlyList<string> paths)
-    {
-        var videos = paths.Where(IsVideoPath).ToList();
-        if (videos.Count == 0)
-        {
-            _vm.ReportStatus("仅支持拖入视频文件（" + string.Join("、", VideoFormats.Extensions) + "）");
-            return;
-        }
-        if (paths.Count > videos.Count)
-            _vm.ReportStatus("已忽略非视频文件，仅打开首个视频：" + Path.GetFileName(videos[0]));
-        await OpenWhenReadyAsync(videos[0]);
-    }
-
-    private async Task OpenWhenReadyAsync(string path)
-    {
-        // 空剪辑态下拖入/打开视频：留在剪辑台等待加载完成；其它入口打开视频去播放页
-        bool enterEditAfterOpen = _editAwaitingVideo;
-        if (!enterEditAfterOpen)
-            ShowPlayerView();
-        long seqBefore = _source.FileLoadedSeq;
-        if (!await _playerController.EnsureReadyAsync())
-        {
-            _vm.ReportStatus("播放器尚未就绪，请稍后重试");
-            return;
-        }
-        await OpenFileAsync(path);
-        if (!enterEditAfterOpen || !_editAwaitingVideo)
-            return;
-        bool loaded = await WaitUntilAsync(
-            () => _source.FileLoadedSeq > seqBefore && _vm.HasFile && _player is not null
-                  && PathEquals(_player.CurrentPath, Path.GetFullPath(path)) && PathEquals(_source.LastLoadedPath, Path.GetFullPath(path)),
-            15000, 30);
-        if (loaded && _editAwaitingVideo)
-            await EnterEditModeAsync();
-        else if (_editAwaitingVideo)
-            _vm.ReportStatus("视频已打开但加载未完成，请稍后点击「剪辑」进入剪辑台");
-    }
-
-    private async Task OpenFileAsync(string path)
-    {
-        if (_closing)
-            return;
-        if (!IsVideoPath(path))
-        {
-            _vm.ReportStatus("不支持的文件类型：" + Path.GetFileName(path));
-            return;
-        }
-        if (!await ConfirmOpenNewFileAsync())
-            return;
-        if (_edit.IsEditing)
-            TeardownEditSession();
-        _playerController.ResetSystemFallback();
-        if (_player is not { IsInitialized: true })
-        {
-            _vm.ReportStatus(_tools.LibmpvPath.Length == 0
-                ? "未找到 libmpv-2.dll，无法播放（请检查 runtime/libmpv/win-x64 或 config.json）"
-                : "播放器尚未就绪，请稍后重试");
-            return;
-        }
-        if (!File.Exists(path))
-        {
-            _vm.ReportStatus("文件不存在：" + path);
-            return;
-        }
-        path = Path.GetFullPath(path);
-        int seq = _source.BeginOpen();
-        _vm.ReportStatus($"正在读取媒体信息：{Path.GetFileName(path)}");
-        MediaInfo? info = null;
-        string fp = "";
-        _playerController.SaveWatchProgressNow();
-        _currentEntryId = null;
-        try
-        {
-            var outcome = await _intake.IngestAsync(new[] { path });
-            if (outcome.Items is [var item, ..])
-            {
-                info = item.MediaInfo;
-                fp = item.Fingerprint;
-                if (item.Ingested)
-                {
-                    _currentEntryId = item.EntryId;
-                    DiagLog.Write($"shell open ingest {(item.Created ? "created" : "existing")}: id={item.EntryId} path={path}");
-                }
-                else
-                    DiagLog.Write("shell open ingest skipped: " + (item.Error.Length > 0 ? item.Error : path));
-            }
-        }
-        catch (Exception ex)
-        {
-            DiagLog.Write("shell open ingest failed: " + ex.Message);
-        }
-        if (string.IsNullOrEmpty(fp))
-        {
-            // 内容指纹计算失败仍允许播放：仅为代理命名提供兜底标识，本次不入库
-            try
-            {
-                fp = $"size{new FileInfo(path).Length:x}";
-            }
-            catch
-            {
-                fp = $"size{path.Length:x}";
-            }
-        }
-        if (!_source.IsCurrentOpen(seq) || _closing)
-            return;
-        _mediaInfo = info;
-        double duration = info?.Duration ?? 0;
-        _source.SetOpenedMedia(path, fp, duration, info?.Video?.Height ?? 0);
-        _vm.ResetForNewFile(duration);
-        _vm.TimecodeDisplay = AppServices.Settings.Current.TimecodeDisplay;
-        _vm.FrameRate = info?.Video?.Fps ?? 0;
-        _vm.MediaInfoText = MediaProbe.BuildSummary(info);
-        _vm.ReportStatus($"正在加载：{Path.GetFileName(path)}");
-        _playerController.UpdateBadge();
-        _source.LoadOriginal();
-        FocusPlayerSurface();
-    }
+    private async void OnDrop(object sender, DragEventArgs e) => await _videoOpener.HandleDropAsync(e);
 
     private void FocusPlayerSurface()
     {
@@ -851,68 +704,6 @@ public sealed partial class MainWindow : Window, IDisposable
 
     private void OnVolumeSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
         => _playerController.OnVolumeSliderChanged((int)Math.Round(e.NewValue));
-
-    private async Task OpenEntryInPlayerAsync(LibraryEntry entry)
-    {
-        ShowPlayerView();
-        if (await _playerController.EnsureReadyAsync())
-        {
-            await OpenFileAsync(entry.FilePath);
-            if (File.Exists(entry.FilePath))
-                await LibraryView.Workspace.RecordWatchAsync(entry.Id);
-        }
-        else
-            _vm.ReportStatus("播放器尚未就绪，请稍后重试");
-    }
-
-    /// <summary>媒体库「播放选中」：按当前选中条目播放；同一条目已加载则回到播放页继续播放，不同条目则加载新条目并播放。</summary>
-    private async Task PlaySelectedEntryAsync(LibraryEntry entry)
-    {
-        if (!entry.HasOriginalFile || !File.Exists(entry.FilePath))
-        {
-            LibraryView.Workspace.SetDetailMessage("原片处于丢失状态，无法在应用内播放：" + entry.FilePath);
-            return;
-        }
-        string fullPath;
-        try
-        {
-            fullPath = Path.GetFullPath(entry.FilePath);
-        }
-        catch
-        {
-            fullPath = entry.FilePath;
-        }
-        if (_player is { IsInitialized: true } && _vm.HasFile
-            && _source.OriginalPath is { Length: > 0 } loaded && PathEquals(loaded, fullPath))
-        {
-            if (_edit.IsEditing || _editAwaitingVideo)
-                TeardownEditSession();
-            _nav.OpenVideoInPlayer();
-            ShowPlayerSurface();
-            SyncShellChrome();
-            _playerController.ResumePlayback();
-            return;
-        }
-        await OpenEntryInPlayerAsync(entry);
-    }
-
-    private void OpenEntryWithSystemPlayer(LibraryEntry entry)
-    {
-        LastSystemPlayerProcess = null;
-        if (!IsVideoPath(entry.FilePath))
-        {
-            LibraryView.Workspace.SetDetailMessage("仅支持用系统播放器打开视频文件：" + entry.FilePath);
-            return;
-        }
-        string? err = SystemPlayer.Open(entry.FilePath, null, p => LastSystemPlayerProcess = p);
-        if (err is null)
-        {
-            LibraryView.Workspace.SetDetailMessage("");
-            LibraryView.Workspace.SetStatus($"已用系统默认播放器打开：{Path.GetFileName(entry.FilePath)}");
-        }
-        else
-            LibraryView.Workspace.SetDetailMessage("系统播放器打开失败：" + err);
-    }
 
     private async Task<IntPtr> EnsureMainHwndAsync()
     {

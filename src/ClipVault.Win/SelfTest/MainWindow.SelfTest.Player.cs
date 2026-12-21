@@ -48,7 +48,7 @@ public sealed partial class MainWindow
 
             long seqBeforeOpen = _source.FileLoadedSeq;
             var swOpen = Stopwatch.StartNew();
-            await OpenFileAsync(videoPath);
+            await _videoOpener.OpenFileAsync(videoPath);
             bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000);
             var (loadedDuration, loadedMediaSummary) = (_source.Duration, MediaProbe.BuildSummary(_mediaInfo));
             report.AddCheck(
@@ -448,7 +448,7 @@ public sealed partial class MainWindow
             SetMetrics(report, ("effective_proxy_height", eh), ("expected_proxy_path", expectedProxy));
             long seqBeforeOpen = _source.FileLoadedSeq;
             var swOpen = Stopwatch.StartNew();
-            await OpenFileAsync(videoPath);
+            await _videoOpener.OpenFileAsync(videoPath);
             bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000);
             var (loadedDuration, mediaSummary) = (_source.Duration, MediaProbe.BuildSummary(_mediaInfo));
             report.AddCheck(
@@ -539,7 +539,7 @@ public sealed partial class MainWindow
             var player = await InitSelfTestPlayerAsync(report, "初始化失败");
             long seqBeforeOpen = _source.FileLoadedSeq;
             var swOpen = Stopwatch.StartNew();
-            await OpenFileAsync(videoPath);
+            await _videoOpener.OpenFileAsync(videoPath);
             bool loaded = await WaitForFileLoadedAsync(seqBeforeOpen, 15000, videoPath);
             if (loaded) await WaitUntilAsync(() => player.HwdecCurrent.Length > 0 && player.VideoWidth > 0, 4000);
             var (loadedDuration, mediaSummary) = (_source.Duration, MediaProbe.BuildSummary(_mediaInfo));

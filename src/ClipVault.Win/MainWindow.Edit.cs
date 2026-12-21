@@ -84,7 +84,7 @@ public sealed partial class MainWindow
     private void OnEditExitClick(object sender, RoutedEventArgs e) => ExitEditMode();
     private void OnEditSetStartClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.SetStartForSelectedSegment());
     private void OnEditNewSegmentClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.StartNewSegmentFromPlayhead());
-    private void OnEditOpenVideoClick(object sender, RoutedEventArgs e) => _ = PickAndOpenAsync();
+    private void OnEditOpenVideoClick(object sender, RoutedEventArgs e) => _ = _videoOpener.PickAndOpenAsync();
     private void OnEditSetEndClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.SetEndFromPlayhead());
     private void OnEditClearSelectionClick(object sender, RoutedEventArgs e) => _edit.ClearSelection();
     private void OnEditRemoveSegmentClick(object sender, RoutedEventArgs e) => RunIfIdle(() => _edit.RemoveSelectedSegment());
@@ -749,7 +749,7 @@ public sealed partial class MainWindow
             ShowLibraryView();
             return;
         }
-        await OpenFileAsync(entry.FilePath);
+        await _videoOpener.OpenFileAsync(entry.FilePath);
         bool loaded = await WaitUntilAsync(
             () => _vm.HasFile && _player is not null && PathEquals(_player.CurrentPath, Path.GetFullPath(entry.FilePath)), 15000, 30);
         if (!loaded)

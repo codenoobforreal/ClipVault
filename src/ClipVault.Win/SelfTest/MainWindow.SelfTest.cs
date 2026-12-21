@@ -22,7 +22,12 @@ public sealed partial class MainWindow
     private Func<Task<string?>>? PlayerFilePickerOverride { get; set; }
     private Func<Task<string?>>? EditExportPathOverride { get; set; }
     private Action<string>? SystemOpenLauncherOverride { get; set; }
-    private Process? LastSystemPlayerProcess { get; set; }
+    /// <summary>系统播放器进程观察点：归属打开链路模块，窗口与自测经此读写。</summary>
+    private Process? LastSystemPlayerProcess
+    {
+        get => _videoOpener.LastSystemPlayerProcess;
+        set => _videoOpener.LastSystemPlayerProcess = value;
+    }
 
     private bool TryDispatchSelfTest()
     {
