@@ -35,6 +35,32 @@ public sealed class SettingsModule
     /// <summary>配置变更通知：参数为变更前快照与变更后快照。</summary>
     public event Action<AppConfig, AppConfig>? Changed;
 
+    /// <summary>比较前后快照，产出本次变更中需立即套用的部分（ADR-0009：分类由设置 module 独占，界面只按清单套用）；仅下次启动生效字段或音量/静音变化时返回空清单。</summary>
+    public static ImmediateSettingsPatch DiffImmediate(AppConfig previous, AppConfig current)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(current);
+        return new ImmediateSettingsPatch
+        {
+            ThemeMode = previous.ThemeMode != current.ThemeMode,
+            WaveformHeight = previous.WaveformHeight != current.WaveformHeight,
+            ShowKeyframeDensity = previous.ShowKeyframeDensity != current.ShowKeyframeDensity,
+            WheelSensitivity = previous.WheelSensitivity != current.WheelSensitivity,
+            WheelInvert = previous.WheelInvert != current.WheelInvert,
+            WheelZoomModifierKey = previous.WheelZoomModifierKey != current.WheelZoomModifierKey,
+            WheelFrameModifierKey = previous.WheelFrameModifierKey != current.WheelFrameModifierKey,
+            WheelKeyframeModifierKey = previous.WheelKeyframeModifierKey != current.WheelKeyframeModifierKey,
+            SegmentModifierKey = previous.SegmentModifierKey != current.SegmentModifierKey,
+            ShowThumbnails = previous.ShowThumbnails != current.ShowThumbnails,
+            ShowWaveform = previous.ShowWaveform != current.ShowWaveform,
+            TimecodeDisplay = previous.TimecodeDisplay != current.TimecodeDisplay,
+            VideoScaling = previous.VideoScaling != current.VideoScaling,
+            HardwareDecode = previous.HardwareDecode != current.HardwareDecode,
+            KeyframeCacheCapacity = previous.KeyframeCacheCapacity != current.KeyframeCacheCapacity,
+            KeyframeCacheTtlDays = previous.KeyframeCacheTtlDays != current.KeyframeCacheTtlDays,
+        };
+    }
+
     /// <summary>从最新当前值克隆一份设置草稿供设置对话框编辑。</summary>
     public AppConfig CreateDraft() => _current.Clone();
 
@@ -186,4 +212,32 @@ public sealed class SettingsModule
             return false;
         }
     }
+}
+
+/// <summary>本次配置变更中需立即套用的字段清单：由 <see cref="SettingsModule.DiffImmediate"/> 独占产出，界面按清单套用，不再各自比较字段。</summary>
+public sealed record ImmediateSettingsPatch
+{
+    public bool ThemeMode { get; init; }
+    public bool WaveformHeight { get; init; }
+    public bool ShowKeyframeDensity { get; init; }
+    public bool WheelSensitivity { get; init; }
+    public bool WheelInvert { get; init; }
+    public bool WheelZoomModifierKey { get; init; }
+    public bool WheelFrameModifierKey { get; init; }
+    public bool WheelKeyframeModifierKey { get; init; }
+    public bool SegmentModifierKey { get; init; }
+    public bool ShowThumbnails { get; init; }
+    public bool ShowWaveform { get; init; }
+    public bool TimecodeDisplay { get; init; }
+    public bool VideoScaling { get; init; }
+    public bool HardwareDecode { get; init; }
+    public bool KeyframeCacheCapacity { get; init; }
+    public bool KeyframeCacheTtlDays { get; init; }
+
+    /// <summary>16 项即时生效字段均未变化：界面无需套用。</summary>
+    public bool IsEmpty =>
+        !ThemeMode && !WaveformHeight && !ShowKeyframeDensity && !WheelSensitivity && !WheelInvert
+        && !WheelZoomModifierKey && !WheelFrameModifierKey && !WheelKeyframeModifierKey && !SegmentModifierKey
+        && !ShowThumbnails && !ShowWaveform && !TimecodeDisplay && !VideoScaling && !HardwareDecode
+        && !KeyframeCacheCapacity && !KeyframeCacheTtlDays;
 }
