@@ -556,31 +556,20 @@ public sealed partial class LibraryStore
     /// <summary>保存完整元数据（扩展字段 + 人员/类别/系列/出版商关联），同步 FTS 并记录编辑活动。</summary>
     public void UpdateMetadata(long id, EntryMetadata meta)
     {
-        string code = (meta.Code ?? "").Trim();
-        string title = (meta.Title ?? "").Trim();
-        string titleZh = (meta.TitleZh ?? "").Trim();
-        if (!EntryMetadataRules.TryValidateRating(meta.Rating, out string ratingError))
-            throw new InvalidOperationException(ratingError);
-        string releaseDate = EntryMetadataRules.TryNormalizeReleaseDate(meta.ReleaseDate, out string normalizedRelease, out _)
-            ? normalizedRelease : "";
-        if (!EntryMetadataRules.TryValidateReleaseDate(meta.ReleaseDate, out string releaseDateError))
-            throw new InvalidOperationException(releaseDateError);
-        string subtitleMode = NormalizeSubtitleMode(meta.SubtitleMode);
-        string series = (meta.Series ?? "").Trim();
-        string publisher = (meta.Publisher ?? "").Trim();
-        string magnet = NormalizeMagnet(meta.Magnet);
-        string notes = (meta.Notes ?? "").Trim();
-        string content = (meta.Content ?? "").Trim();
-        string audioLanguage = EntryMetadataRules.NormalizeLanguageList(meta.AudioLanguage);
-        string subtitleLanguages = EntryMetadataRules.NormalizeLanguageList(meta.SubtitleLanguages);
+        if (!MetadataModule.TryNormalize(meta, out EntryMetadata normalized, out IReadOnlyList<MetadataFieldError> errors))
+            throw new InvalidOperationException(errors.Count > 0 ? errors[0].Message : "元数据校验失败");
+        string code = normalized.Code;
+        string title = normalized.Title;
         var now = NowIso();
         using var conn = Open();
         using var tx = conn.BeginTransaction();
         if (ScalarLong(conn, tx, "SELECT COUNT(*) FROM entries WHERE id=$id", ("$id", id)) == 0)
             throw new InvalidOperationException("条目不存在或已被删除");
         ThrowIfCodeExists(conn, tx, code, id);
-        long? seriesId = EnsureNamedEntity(conn, tx, "series", series);
-        long? publisherId = EnsureNamedEntity(conn, tx, "publishers", publisher);
+        long? seriesId = EnsureNamedEntity(conn, tx, "series", normalized.Series);
+        long? publisherId = EnsureNamedEntity(conn, tx, "publishers", normalized.Publisher);
+        long placeholderNo = ScalarLong(conn, tx, "SELECT placeholder_no FROM entries WHERE id=$id", ("$id", id)) ?? 0;
+        bool titleIsPlaceholder = placeholderNo > 0 && title == PlaceholderTitle.Format(placeholderNo);
         try
         {
             ExecTx(conn, tx,
@@ -588,18 +577,19 @@ public sealed partial class LibraryStore
                 "series_id=$seriesId, publisher_id=$publisherId, release_date=$releaseDate, magnet=$magnet, " +
                 "subtitle_mode=$subtitleMode, watched=$watched, notes=$notes, content=$content, " +
                 "audio_language=$audioLang, subtitle_languages=$subLangs, " +
-                "title_is_placeholder=CASE WHEN placeholder_no > 0 AND $title = '未知视频' || printf('%03d', placeholder_no) THEN 1 ELSE 0 END, " +
+                "title_is_placeholder=$titleIsPlaceholder, " +
                 "updated_at=$now WHERE id=$id",
-                ("$code", code), ("$title", title), ("$titleZh", titleZh),
-                ("$rating", meta.Rating is int r ? r : DBNull.Value),
+                ("$code", code), ("$title", title), ("$titleZh", normalized.TitleZh),
+                ("$rating", normalized.Rating is int r ? r : DBNull.Value),
                 ("$seriesId", seriesId is long sid ? sid : DBNull.Value),
                 ("$publisherId", publisherId is long pid ? pid : DBNull.Value),
-                ("$releaseDate", releaseDate), ("$magnet", magnet), ("$subtitleMode", subtitleMode),
-                ("$watched", meta.Watched ? 1 : 0), ("$notes", notes), ("$content", content),
-                ("$audioLang", audioLanguage), ("$subLangs", subtitleLanguages),
+                ("$releaseDate", normalized.ReleaseDate), ("$magnet", normalized.Magnet), ("$subtitleMode", normalized.SubtitleMode),
+                ("$watched", normalized.Watched ? 1 : 0), ("$notes", normalized.Notes), ("$content", normalized.Content),
+                ("$audioLang", normalized.AudioLanguage), ("$subLangs", normalized.SubtitleLanguages),
+                ("$titleIsPlaceholder", titleIsPlaceholder ? 1 : 0),
                 ("$now", now), ("$id", id));
-            SyncAll(conn, tx, id, meta.Actors, meta.Directors, meta.Categories);
-            ApplyRelationMetadata(conn, tx, id, meta);
+            SyncAll(conn, tx, id, normalized.Actors, normalized.Directors, normalized.Categories);
+            ApplyRelationMetadata(conn, tx, id, normalized);
             CleanupOrphans(conn, tx);
             AddActivity(conn, tx, ActivityEdit, id, $"编辑元数据：{DisplayTitle(title, code)}");
             tx.Commit();
@@ -618,9 +608,9 @@ public sealed partial class LibraryStore
         }
     }
 
-    private static string NormalizeSubtitleMode(string? mode) => EntryMetadataRules.NormalizeSubtitleMode(mode);
+    private static string NormalizeSubtitleMode(string? mode) => MetadataModule.NormalizeSubtitleMode(mode);
 
-    private static string NormalizeMagnet(string? value) => EntryMetadataRules.NormalizeMagnet(value);
+    private static string NormalizeMagnet(string? value) => MetadataModule.NormalizeMagnet(value);
 
     private static string DisplayTitle(string? title, string? fallback)
         => !string.IsNullOrWhiteSpace(title) ? title!.Trim() : (fallback ?? "").Trim();
@@ -1073,7 +1063,7 @@ public sealed partial class LibraryStore
             long? incomingSeries = EnsureNamedEntity(conn, tx, "series", (src.SeriesName ?? "").Trim());
             long? incomingPublisher = EnsureNamedEntity(conn, tx, "publishers", (src.PublisherName ?? "").Trim());
             int? incomingRating = src.Rating is int rr && rr >= 0 && rr <= 10 ? rr : null;
-            string incomingRelease = EntryMetadataRules.TryNormalizeReleaseDate(src.ReleaseDate, out string normalizedRelease, out _)
+            string incomingRelease = MetadataModule.TryNormalizeReleaseDate(src.ReleaseDate, out string normalizedRelease, out _)
                 ? normalizedRelease : "";
             string incomingSubtitleMode = NormalizeSubtitleMode(src.SubtitleMode);
             string incomingMagnet = NormalizeMagnet(src.Magnet);
@@ -1113,8 +1103,8 @@ public sealed partial class LibraryStore
                     ("$lastWatchedAt", src.LastWatchedAt ?? ""), ("$watchCount", src.WatchCount),
                     ("$notes", incomingNotes), ("$content", src.Content ?? ""),
                     ("$watchProgress", src.WatchProgressSeconds), ("$lastEditedAt", src.LastEditedAt ?? ""),
-                    ("$audioLang", EntryMetadataRules.NormalizeLanguageList(src.AudioLanguage)),
-                    ("$subLangs", EntryMetadataRules.NormalizeLanguageList(src.SubtitleLanguages)),
+                    ("$audioLang", MetadataModule.NormalizeLanguageList(src.AudioLanguage)),
+                    ("$subLangs", MetadataModule.NormalizeLanguageList(src.SubtitleLanguages)),
                     ("$now", now), ("$id", eid));
                 SyncAll(conn, tx, eid,
                     meta.Actors.Concat(src.Actors ?? []),
@@ -1161,8 +1151,8 @@ public sealed partial class LibraryStore
                 ("$content", src.Content ?? ""),
                 ("$watchProgress", src.WatchProgressSeconds),
                 ("$lastEditedAt", src.LastEditedAt ?? ""),
-                ("$audioLang", EntryMetadataRules.NormalizeLanguageList(src.AudioLanguage)),
-                ("$subLangs", EntryMetadataRules.NormalizeLanguageList(src.SubtitleLanguages)),
+                ("$audioLang", MetadataModule.NormalizeLanguageList(src.AudioLanguage)),
+                ("$subLangs", MetadataModule.NormalizeLanguageList(src.SubtitleLanguages)),
                 ("$sourceEntryId", DBNull.Value),
                 ("$duration", src.DurationSeconds),
                 ("$width", src.Width),

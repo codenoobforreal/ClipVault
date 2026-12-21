@@ -10,7 +10,7 @@ namespace ClipVault.Win.Controls;
 
 /// <summary>
 /// 5 颗星评分控件：0–10 整数（每半星 = 1 分）；点击星左半区给半星、右半区给整星，
-/// 再点与当前分值相同的区域清空。点击换算规则在 EntryMetadataRules.RatingFromStarPointer。
+/// 再点与当前分值相同的区域清空。点击换算规则在 RatingStarRules.RatingFromStarPointer。
 /// </summary>
 public sealed partial class RatingStars : UserControl
 {
@@ -43,7 +43,7 @@ public sealed partial class RatingStars : UserControl
     /// <summary>指针按下时按控件内横向坐标更新评分（供真实输入与自测共用）。</summary>
     internal void ApplyPointerAt(double x)
     {
-        int? next = EntryMetadataRules.RatingFromStarPointer(x, StarPitch, _value);
+        int? next = RatingStarRules.RatingFromStarPointer(x, StarPitch, _value);
         if (next == _value) return;
         _value = next;
         _hoverValue = null;
@@ -62,7 +62,7 @@ public sealed partial class RatingStars : UserControl
     {
         double x = e.GetCurrentPoint(Host).Position.X;
         int? hover = x >= 0 && x < StarPitch * 5 - StarSpacing
-            ? EntryMetadataRules.RatingAtStarPointer(x, StarPitch)
+            ? RatingStarRules.RatingAtStarPointer(x, StarPitch)
             : _value;
         if (_hoverValue == hover) return;
         _hoverValue = hover;
@@ -85,7 +85,7 @@ public sealed partial class RatingStars : UserControl
         int? shown = _hoverValue ?? _value;
         for (int i = 0; i < _fills.Length; i++)
         {
-            double fill = EntryMetadataRules.StarFill(shown, i);
+            double fill = RatingStarRules.StarFill(shown, i);
             if (fill <= 0)
             {
                 _fills[i].Clip = new RectangleGeometry { Rect = new Rect(0, 0, 0, 0) };

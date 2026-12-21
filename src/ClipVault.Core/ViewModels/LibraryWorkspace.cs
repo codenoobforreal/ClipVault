@@ -56,7 +56,6 @@ public sealed class LibraryWorkspace
     public int PageSize { get; set; } = DefaultPageSize;
     public BrowseScope Scope => _scope;
     public LibraryViewModel ViewModel => _vm;
-    public LibraryStore? Store => _store;
     public AssetStore Assets => _assets;
     private LibraryIntake? Intake => _store == null
         ? null
@@ -272,6 +271,17 @@ public sealed class LibraryWorkspace
         if (!await ConfirmDiscardDraftAsync()) return;
         await ReloadCoreAsync(_vm.SelectedEntry?.Id);
     }
+
+    /// <summary>类别目录的搜索名（规范名称 + 别名），供界面输入自动补全；未挂接存储时返回空列表。</summary>
+    public Task<List<string>> GetCategoryNamesWithAliasesAsync()
+    {
+        if (_store == null) return Task.FromResult(new List<string>());
+        return Task.Run(() => _store.GetAllCategoryNamesWithAliases());
+    }
+
+    /// <summary>媒体库是否已挂接存储；界面据此判断可否刷新。</summary>
+    public bool HasStore => _store != null;
+
     public void SetStatus(string text) => _vm.StatusText = text;
     public void SetDetailMessage(string text) => _vm.DetailMessage = text;
 

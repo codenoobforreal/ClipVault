@@ -208,6 +208,27 @@ public sealed partial class LibraryStore
         _ => "实体",
     };
 
+    /// <summary>实体 slug：小写、空格与常见标点转连字符；空值留空由调用方生成。</summary>
+    internal static string EntitySlug(string? value)
+    {
+        var chars = new List<char>();
+        bool dash = false;
+        foreach (char c in (value ?? "").Trim().ToLowerInvariant())
+        {
+            if (char.IsLetterOrDigit(c) || c == '-')
+            {
+                chars.Add(c);
+                dash = false;
+            }
+            else if (!dash && chars.Count > 0)
+            {
+                chars.Add('-');
+                dash = true;
+            }
+        }
+        return new string(chars.ToArray()).Trim('-');
+    }
+
     public long? FindNamedEntityId(string kind, string name)
     {
         string table = EntityTable(kind);

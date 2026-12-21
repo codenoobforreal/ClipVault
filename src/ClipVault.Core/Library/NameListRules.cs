@@ -9,6 +9,9 @@ public static class NameListRules
     /// <summary>名称列表分隔符：逗号、中文逗号、顿号、分号、中文分号与换行。</summary>
     public static readonly char[] Separators = [',', '，', '、', ';', '；', '\n', '\r'];
 
+    /// <summary>名称列表的展示分隔符：顿号，用于把列表写回单行文本框。</summary>
+    public const char DisplaySeparator = '、';
+
     /// <summary>规范化名称集合：去首尾空白、丢弃空名、按首次出现顺序去重（忽略大小写）。</summary>
     public static List<string> Normalize(IEnumerable<string>? names)
     {
@@ -29,4 +32,20 @@ public static class NameListRules
         => string.IsNullOrWhiteSpace(text)
             ? new List<string>()
             : Normalize(text.Split(Separators, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>把名称列表写回单行文本：用展示分隔符连接。</summary>
+    public static string Format(IEnumerable<string>? names)
+        => string.Join(DisplaySeparator, Normalize(names));
+
+    /// <summary>往名称列表文本追加一个名称：已存在（忽略大小写）则保持原样，否则追加到末尾。</summary>
+    public static string Append(string? text, string? name)
+    {
+        string trimmed = (name ?? "").Trim();
+        List<string> names = Parse(text);
+        if (trimmed.Length > 0 && !names.Any(n => string.Equals(n, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            names.Add(trimmed);
+        }
+        return Format(names);
+    }
 }

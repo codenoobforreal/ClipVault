@@ -38,6 +38,16 @@ public sealed class PlaceholderEntryTests
     }
 
     [TestMethod]
+    public void PlaceholderTitleFormatLivesInOnePlaceAndSavingRealTitleClearsFlag()
+    {
+        var store = TestPaths.NewStore("placeholder");
+        var entry = store.CreateManual("", "", [], [], []);
+        Assert.IsTrue(entry.TitleIsPlaceholder);
+        store.UpdateMetadata(entry.Id, "", "真实标题", [], [], []);
+        Assert.IsFalse(store.GetById(entry.Id)!.TitleIsPlaceholder, "录入真实标题后不再标记为待补全");
+    }
+
+    [TestMethod]
     public void PlaceholderNumberExpandsBeyondThreeDigits()
     {
         var store = TestPaths.NewStore("placeholder");

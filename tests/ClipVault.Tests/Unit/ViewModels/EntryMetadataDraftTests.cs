@@ -107,6 +107,27 @@ public sealed class EntryMetadataDraftTests
     }
 
     [TestMethod]
+    public void DraftDelegatesNormalizationToModuleAndKeepsSingleErrorChannel()
+    {
+        var draft = new EntryMetadataDraft();
+        draft.Load(SampleEntry());
+        draft.SetText("Title", "  新标题  ");
+        draft.SetText("Actors", "演员甲,演员乙");
+        draft.SetText("Categories", "剧情、剧情");
+        Assert.IsTrue(draft.TryBuildMetadata(out EntryMetadata metadata, out MetadataFieldError? error));
+        Assert.IsNull(error);
+        Assert.AreEqual("新标题", metadata.Title, "去空白由 module 负责");
+        Assert.AreEqual(("演员甲", "演员乙"), (metadata.Actors[0], metadata.Actors[1]));
+        Assert.AreEqual(1, metadata.Categories.Count, "重复类别由 module 去重");
+        Assert.IsTrue(draft.IsDirty);
+
+        draft.SetText("Title", "原标题");
+        draft.SetText("Actors", "演员甲、演员乙");
+        draft.SetText("Categories", "剧情、测试");
+        Assert.IsFalse(draft.IsDirty, "等价输入经同一 module 规范化后不算脏");
+    }
+
+    [TestMethod]
     public void InvalidFieldsReportFieldKeyAndSharedMessage()
     {
         var draft = new EntryMetadataDraft();
@@ -114,14 +135,14 @@ public sealed class EntryMetadataDraftTests
         draft.SetText("Rating", "11");
         Assert.IsFalse(draft.TryBuildMetadata(out _, out MetadataFieldError? ratingError));
         Assert.AreEqual("Rating", ratingError?.FieldKey);
-        Assert.AreEqual(EntryMetadataRules.RatingError, ratingError?.Message);
+        Assert.AreEqual(MetadataModule.RatingError, ratingError?.Message);
         Assert.IsTrue(draft.IsDirty);
 
         draft.SetText("Rating", "8");
         draft.SetText("ReleaseDate", "2026-02-30");
         Assert.IsFalse(draft.TryBuildMetadata(out _, out MetadataFieldError? dateError));
         Assert.AreEqual("ReleaseDate", dateError?.FieldKey);
-        Assert.AreEqual(EntryMetadataRules.ReleaseDateError, dateError?.Message);
+        Assert.AreEqual(MetadataModule.ReleaseDateError, dateError?.Message);
 
         draft.SetText("ReleaseDate", "20261220");
         draft.SetText("SubtitleMode", "unknown-mode");
@@ -134,18 +155,18 @@ public sealed class EntryMetadataDraftTests
     [TestMethod]
     public void ReleaseDateNormalizationAcceptsCommonFormsAndRejectsInvalidDates()
     {
-        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate("20261219", out string compact, out _));
+        Assert.IsTrue(MetadataModule.TryNormalizeReleaseDate("20261219", out string compact, out _));
         Assert.AreEqual("2026-12-19", compact);
-        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate(" 2026/12/19 ", out string slash, out _));
+        Assert.IsTrue(MetadataModule.TryNormalizeReleaseDate(" 2026/12/19 ", out string slash, out _));
         Assert.AreEqual("2026-12-19", slash);
-        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate("2026.12.19", out string dot, out _));
+        Assert.IsTrue(MetadataModule.TryNormalizeReleaseDate("2026.12.19", out string dot, out _));
         Assert.AreEqual("2026-12-19", dot);
-        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate("", out string empty, out _));
+        Assert.IsTrue(MetadataModule.TryNormalizeReleaseDate("", out string empty, out _));
         Assert.AreEqual("", empty);
         foreach (string bad in new[] { "20261301", "2026-02-30", "2026-13-01", "202612", "abc", "2026/12/19x", "26-12-19" })
         {
-            Assert.IsFalse(EntryMetadataRules.TryNormalizeReleaseDate(bad, out _, out string err), bad);
-            Assert.AreEqual(EntryMetadataRules.ReleaseDateError, err);
+            Assert.IsFalse(MetadataModule.TryNormalizeReleaseDate(bad, out _, out string err), bad);
+            Assert.AreEqual(MetadataModule.ReleaseDateError, err);
         }
     }
 
@@ -153,16 +174,16 @@ public sealed class EntryMetadataDraftTests
     public void RatingStarsMapHalfStarsToZeroToTenAndClearOnSameStar()
     {
         const double pitch = 34;
-        Assert.AreEqual(1, EntryMetadataRules.RatingFromStarPointer(0, pitch, null), "第 1 颗左半 = 1");
-        Assert.AreEqual(2, EntryMetadataRules.RatingFromStarPointer(20, pitch, null), "第 1 颗右半 = 2");
-        Assert.AreEqual(5, EntryMetadataRules.RatingFromStarPointer(2 * pitch + 5, pitch, null), "第 3 颗左半 = 5");
-        Assert.AreEqual(8, EntryMetadataRules.RatingFromStarPointer(3 * pitch + 20, pitch, null), "第 4 颗右半 = 8");
-        Assert.AreEqual(10, EntryMetadataRules.RatingFromStarPointer(5 * pitch, pitch, null), "最右 = 10");
-        Assert.IsNull(EntryMetadataRules.RatingFromStarPointer(20, pitch, 2), "点中相同分值清空 → null");
-        Assert.AreEqual(1, EntryMetadataRules.RatingFromStarPointer(0, pitch, 5), "点不同分值改为新值");
-        Assert.IsTrue(EntryMetadataRules.RatingFromStarPointer(0, pitch, 1) is null);
-        Assert.AreEqual((1.0, 0.5, 0.0), (EntryMetadataRules.StarFill(9, 3), EntryMetadataRules.StarFill(9, 4), EntryMetadataRules.StarFill(1, 1)));
-        Assert.AreEqual((0.0, 1.0), (EntryMetadataRules.StarFill(null, 0), EntryMetadataRules.StarFill(10, 4)));
+        Assert.AreEqual(1, RatingStarRules.RatingFromStarPointer(0, pitch, null), "第 1 颗左半 = 1");
+        Assert.AreEqual(2, RatingStarRules.RatingFromStarPointer(20, pitch, null), "第 1 颗右半 = 2");
+        Assert.AreEqual(5, RatingStarRules.RatingFromStarPointer(2 * pitch + 5, pitch, null), "第 3 颗左半 = 5");
+        Assert.AreEqual(8, RatingStarRules.RatingFromStarPointer(3 * pitch + 20, pitch, null), "第 4 颗右半 = 8");
+        Assert.AreEqual(10, RatingStarRules.RatingFromStarPointer(5 * pitch, pitch, null), "最右 = 10");
+        Assert.IsNull(RatingStarRules.RatingFromStarPointer(20, pitch, 2), "点中相同分值清空 → null");
+        Assert.AreEqual(1, RatingStarRules.RatingFromStarPointer(0, pitch, 5), "点不同分值改为新值");
+        Assert.IsTrue(RatingStarRules.RatingFromStarPointer(0, pitch, 1) is null);
+        Assert.AreEqual((1.0, 0.5, 0.0), (RatingStarRules.StarFill(9, 3), RatingStarRules.StarFill(9, 4), RatingStarRules.StarFill(1, 1)));
+        Assert.AreEqual((0.0, 1.0), (RatingStarRules.StarFill(null, 0), RatingStarRules.StarFill(10, 4)));
     }
 
     [TestMethod]

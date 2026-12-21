@@ -148,7 +148,7 @@ public sealed partial class LibraryStore
 
     private static string UniqueCategorySlug(SqliteConnection conn, SqliteTransaction tx, string name, long? exceptId)
     {
-        string baseSlug = EntryMetadataRules.Slugify(name);
+        string baseSlug = EntitySlug(name);
         if (baseSlug.Length == 0) baseSlug = "category-" + Convert.ToInt64(Scalar(conn, tx, "SELECT COALESCE(MAX(id), 0) + 1 FROM categories"), CultureInfo.InvariantCulture);
         string slug = baseSlug;
         int suffix = 2;
@@ -388,7 +388,7 @@ public sealed partial class LibraryStore
 
     private static string EnsureSocialPlatformKey(SqliteConnection conn, SqliteTransaction? tx, string name)
     {
-        string key = EntryMetadataRules.Slugify(name);
+        string key = EntitySlug(name);
         if (key.Length == 0) key = "platform-" + Guid.NewGuid().ToString("N")[..8];
         int suffix = 2;
         string candidate = key;

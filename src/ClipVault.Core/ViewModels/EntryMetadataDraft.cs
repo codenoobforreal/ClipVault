@@ -57,7 +57,7 @@ public sealed class EntryMetadataDraft
         get
         {
             if (!TryBuildMetadata(out EntryMetadata metadata, out _)) return !RawEqualsSnapshot();
-            return !EntryMetadataRules.ContentEquals(metadata, _snapshot);
+            return !MetadataModule.ContentEquals(metadata, _snapshot);
         }
     }
 
@@ -66,7 +66,7 @@ public sealed class EntryMetadataDraft
     {
         EntryMetadata metadata = entry == null
             ? new EntryMetadata()
-            : EntryMetadataRules.Normalize(EntryMetadata.FromEntry(entry));
+            : Normalized(EntryMetadata.FromEntry(entry));
         _snapshot = metadata;
         _snapshotTexts = CanonicalTexts(metadata);
         _snapshotFlags = CanonicalFlags(metadata);
@@ -75,7 +75,6 @@ public sealed class EntryMetadataDraft
         foreach (var pair in _snapshotTexts) _texts[pair.Key] = pair.Value;
         foreach (var pair in _snapshotFlags) _flags[pair.Key] = pair.Value;
     }
-
     public string GetText(string key)
     {
         var field = RequireField(key);
@@ -112,40 +111,49 @@ public sealed class EntryMetadataDraft
     public bool TryBuildMetadata(out EntryMetadata metadata, out MetadataFieldError? error)
     {
         metadata = new EntryMetadata();
-        if (!EntryMetadataRules.TryParseRatingText(_texts["Rating"], out int? rating, out string ratingError))
+        if (!MetadataModule.TryParseRatingText(_texts["Rating"], out int? rating, out string ratingError))
         {
             error = new MetadataFieldError("Rating", ratingError);
             return false;
         }
-        if (!EntryMetadataRules.TryNormalizeReleaseDate(_texts["ReleaseDate"], out string releaseDate, out string dateError))
+        EntryMetadata raw = new()
         {
-            error = new MetadataFieldError("ReleaseDate", dateError);
+            Code = _texts["Code"],
+            Title = _texts["Title"],
+            TitleZh = _texts["TitleZh"],
+            Rating = rating,
+            Series = _texts["Series"],
+            Publisher = _texts["Publisher"],
+            ReleaseDate = _texts["ReleaseDate"],
+            Magnet = _texts["Magnet"],
+            SubtitleMode = _texts["SubtitleMode"],
+            Watched = _flags["Watched"],
+            Notes = _texts["Notes"],
+            Content = _texts["Content"],
+            AudioLanguage = _texts["AudioLanguage"],
+            SubtitleLanguages = _texts["SubtitleLanguages"],
+            ContentGroupCodes = NameListRules.Parse(_texts["ContentGroupCodes"]),
+            SegmentMatchText = _texts["SegmentMatchText"],
+            Actors = NameListRules.Parse(_texts["Actors"]),
+            Directors = NameListRules.Parse(_texts["Directors"]),
+            Categories = NameListRules.Parse(_texts["Categories"]),
+        };
+        if (!MetadataModule.TryNormalize(raw, out EntryMetadata normalized, out IReadOnlyList<MetadataFieldError> errors))
+        {
+            error = errors.Count > 0 ? errors[0] : new MetadataFieldError("", "元数据校验失败");
+            metadata = new EntryMetadata();
             return false;
         }
-        metadata = new EntryMetadata
-        {
-            Code = _texts["Code"].Trim(),
-            Title = _texts["Title"].Trim(),
-            TitleZh = _texts["TitleZh"].Trim(),
-            Rating = rating,
-            Series = _texts["Series"].Trim(),
-            Publisher = _texts["Publisher"].Trim(),
-            ReleaseDate = releaseDate,
-            Magnet = EntryMetadataRules.NormalizeMagnet(_texts["Magnet"]),
-            SubtitleMode = EntryMetadataRules.NormalizeSubtitleMode(_texts["SubtitleMode"]),
-            Watched = _flags["Watched"],
-            Notes = _texts["Notes"].Trim(),
-            Content = _texts["Content"].Trim(),
-            AudioLanguage = EntryMetadataRules.NormalizeLanguageList(_texts["AudioLanguage"]),
-            SubtitleLanguages = EntryMetadataRules.NormalizeLanguageList(_texts["SubtitleLanguages"]),
-            ContentGroupCodes = LibraryStore.ParseNameList(_texts["ContentGroupCodes"]),
-            SegmentMatchText = _texts["SegmentMatchText"].Trim(),
-            Actors = LibraryStore.ParseNameList(_texts["Actors"]),
-            Directors = LibraryStore.ParseNameList(_texts["Directors"]),
-            Categories = LibraryStore.ParseNameList(_texts["Categories"]),
-        };
+        metadata = normalized;
         error = null;
         return true;
+    }
+
+    /// <summary>按保存语义规范化元数据；装载快照时忽略字段级错误，只取规范化结果。</summary>
+    private static EntryMetadata Normalized(EntryMetadata raw)
+    {
+        MetadataModule.TryNormalize(raw, out EntryMetadata normalized, out _);
+        return normalized;
     }
 
     private bool RawEqualsSnapshot()

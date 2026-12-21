@@ -1348,11 +1348,11 @@ public sealed partial class LibraryView : UserControl
         }
     }
 
-    private void OnCategorySuggestTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    private async void OnCategorySuggestTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         if (_syncingVm || args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
         string query = (sender.Text ?? "").Trim();
-        var names = Workspace.Store?.GetAllCategoryNamesWithAliases() ?? new List<string>();
+        var names = await Workspace.GetCategoryNamesWithAliasesAsync();
         sender.ItemsSource = query.Length == 0
             ? names.Take(20).ToList()
             : names.Where(n => n.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(20).ToList();
@@ -1374,9 +1374,7 @@ public sealed partial class LibraryView : UserControl
     private void AppendCategory(string name)
     {
         if (_syncingVm || string.IsNullOrWhiteSpace(name)) return;
-        var current = LibraryStore.ParseNameList(CategoriesBox.Text);
-        if (!current.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase))) current.Add(name.Trim());
-        CategoriesBox.Text = string.Join("、", current);
+        CategoriesBox.Text = NameListRules.Append(CategoriesBox.Text, name);
         Vm.SetEditField("Categories", CategoriesBox.Text);
     }
 
@@ -1390,7 +1388,7 @@ public sealed partial class LibraryView : UserControl
         if (sender is not TextBox box || _syncingVm) return;
         string text = box.Text ?? "";
         if (text.Trim().Length == 0) return;
-        if (EntryMetadataRules.TryNormalizeReleaseDate(text, out string normalized, out _) && normalized != text)
+        if (MetadataModule.TryNormalizeReleaseDate(text, out string normalized, out _) && normalized != text)
             box.Text = normalized;
     }
 
@@ -1484,7 +1482,7 @@ public sealed partial class LibraryView : UserControl
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        if (Workspace.Store == null) return;
+        if (!Workspace.HasStore) return;
         await Workspace.RefreshFromStoreAsync();
         Workspace.SetStatus("已刷新媒体库与文件状态");
         await RefreshCurrentPageDataAsync();
