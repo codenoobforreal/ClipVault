@@ -7,6 +7,7 @@ public sealed class EditPlan
 {
     private const double SplitMarginSeconds = 0.001;
     private readonly List<ClipSegment> _segments = new();
+    private KeyframeIndex _keyframeIndex = KeyframeIndex.Empty;
     private int _generationHighWater;
     public string? OriginalPath { get; private set; }
     public double Duration { get; private set; }
@@ -20,10 +21,15 @@ public sealed class EditPlan
     public void Begin(string originalPath, double duration)
     {
         (OriginalPath, Duration, Keyframes) = (originalPath, duration > 0 ? duration : 0, Array.Empty<double>());
+        _keyframeIndex = KeyframeIndex.Empty;
         _segments.Clear();
         _generationHighWater = 0;
     }
-    public void SetKeyframes(IReadOnlyList<double> keyframes) => Keyframes = keyframes ?? Array.Empty<double>();
+    public void SetKeyframes(IReadOnlyList<double> keyframes)
+    {
+        Keyframes = keyframes ?? Array.Empty<double>();
+        _keyframeIndex = KeyframeIndex.Create(Keyframes);
+    }
     public void End() => _segments.Clear();
 
     /// <summary>分配生成序号：单调递增、空号不回收；达到 int.MaxValue 后拒绝，不回绕不复用。</summary>
@@ -38,24 +44,24 @@ public sealed class EditPlan
 
     public SnapResult? SnapStart(double playhead)
     {
-        if (Keyframes.Count == 0) return null;
+        if (_keyframeIndex.Count == 0) return null;
         double raw = double.IsNaN(playhead) || playhead < 0 ? 0 : playhead;
-        return KeyframeSnap.SnapNearest(raw, Keyframes, Duration, isEnd: false);
+        return _keyframeIndex.SnapNearest(raw, Duration, isEnd: false);
     }
     public SnapResult? SnapEnd(double playhead)
     {
-        if (Keyframes.Count == 0) return null;
+        if (_keyframeIndex.Count == 0) return null;
         double clamped = Math.Clamp(double.IsNaN(playhead) ? 0 : playhead, 0, Duration > 0 ? Duration : 1e9);
-        return KeyframeSnap.SnapNearest(clamped, Keyframes, Duration, isEnd: true);
+        return _keyframeIndex.SnapNearest(clamped, Duration, isEnd: true);
     }
-    public SegmentValidation Validate(double start, double end) => KeyframeSnap.Validate(start, end, Keyframes, Duration);
+    public SegmentValidation Validate(double start, double end) => _keyframeIndex.Validate(start, end, Duration);
 
     private bool TryValidateRange(double start, ref double end, out string error)
     {
         var validation = Validate(start, end);
         error = validation.Ok ? "" : validation.Error;
         if (!validation.Ok) return false;
-        if (Duration > 0 && Math.Abs(end - Duration) <= KeyframeSnap.EndToleranceSeconds) end = Duration;
+        if (Duration > 0 && Math.Abs(end - Duration) <= KeyframeIndex.EndToleranceSeconds) end = Duration;
         return true;
     }
     private static bool InvalidIndex(out string error)
@@ -103,7 +109,7 @@ public sealed class EditPlan
         }
         if (splitTime <= seg.StartSeconds + SplitMarginSeconds || splitTime >= seg.EndSeconds - SplitMarginSeconds)
         {
-            error = $"分割点 {KeyframeSnap.Format(splitTime)} 必须严格位于片段内部（不能与起点或终点重合）";
+            error = $"分割点 {KeyframeIndex.Format(splitTime)} 必须严格位于片段内部（不能与起点或终点重合）";
             return false;
         }
         var left = Validate(seg.StartSeconds, splitTime);
@@ -227,7 +233,7 @@ public sealed class EditPlan
         if (OriginalPath == null) throw new InvalidOperationException("请先进入剪辑台并添加片段");
         if (_segments.Count == 0) throw new InvalidOperationException("没有可导出的片段，请先添加至少一个片段");
         for (int i = 0; i < _segments.Count; i++)
-            if (KeyframeSnap.Validate(_segments[i].StartSeconds, _segments[i].EndSeconds, Keyframes, Duration) is { Ok: false } validation)
+            if (_keyframeIndex.Validate(_segments[i].StartSeconds, _segments[i].EndSeconds, Duration) is { Ok: false } validation)
                 throw new InvalidOperationException($"片段 {i + 1} 裁剪点非法：{validation.Error}");
     }
 

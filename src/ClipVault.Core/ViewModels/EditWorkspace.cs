@@ -140,7 +140,7 @@ public sealed class EditWorkspace
         if (!complete || _defaultTouched || _defaultSegment == null || keyframes.Count == 0) return;
         double first = keyframes[0];
         if (_plan.SegmentCount == 0 || !ReferenceEquals(_plan.Segments[0], _defaultSegment)) return;
-        if (first <= 0.001 || _defaultSegment.StartSeconds >= first - KeyframeSnap.AlignToleranceSeconds) return;
+        if (first <= 0.001 || _defaultSegment.StartSeconds >= first - KeyframeIndex.AlignToleranceSeconds) return;
         double repaired = Math.Min(first, _defaultSegment.EndSeconds - 0.001);
         if (repaired <= _defaultSegment.StartSeconds) return;
         _defaultSegment.StartSeconds = repaired;
