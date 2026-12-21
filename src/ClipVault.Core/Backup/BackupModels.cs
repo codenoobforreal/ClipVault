@@ -55,7 +55,6 @@ public sealed class BackupEntry
     public bool Watched { get; set; }
     public string LastWatchedAt { get; set; } = "";
     public int WatchCount { get; set; }
-    public bool Favorite { get; set; }
     public string Notes { get; set; } = "";
     /// <summary>视频内容描述；v3 起写入。</summary>
     public string Content { get; set; } = "";

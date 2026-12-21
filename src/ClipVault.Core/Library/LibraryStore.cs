@@ -381,7 +381,6 @@ public sealed partial class LibraryStore
         ("$watched", 0),
         ("$lastWatchedAt", ""),
         ("$watchCount", 0),
-        ("$favorite", 0),
         ("$notes", ""),
         ("$content", ""),
         ("$watchProgress", 0.0),
@@ -562,8 +561,9 @@ public sealed partial class LibraryStore
         string titleZh = (meta.TitleZh ?? "").Trim();
         if (!EntryMetadataRules.TryValidateRating(meta.Rating, out string ratingError))
             throw new InvalidOperationException(ratingError);
-        string releaseDate = (meta.ReleaseDate ?? "").Trim();
-        if (!EntryMetadataRules.TryValidateReleaseDate(releaseDate, out string releaseDateError))
+        string releaseDate = EntryMetadataRules.TryNormalizeReleaseDate(meta.ReleaseDate, out string normalizedRelease, out _)
+            ? normalizedRelease : "";
+        if (!EntryMetadataRules.TryValidateReleaseDate(meta.ReleaseDate, out string releaseDateError))
             throw new InvalidOperationException(releaseDateError);
         string subtitleMode = NormalizeSubtitleMode(meta.SubtitleMode);
         string series = (meta.Series ?? "").Trim();
@@ -586,7 +586,7 @@ public sealed partial class LibraryStore
             ExecTx(conn, tx,
                 "UPDATE entries SET code=$code, title=$title, title_zh=$titleZh, rating=$rating, " +
                 "series_id=$seriesId, publisher_id=$publisherId, release_date=$releaseDate, magnet=$magnet, " +
-                "subtitle_mode=$subtitleMode, watched=$watched, favorite=$favorite, notes=$notes, content=$content, " +
+                "subtitle_mode=$subtitleMode, watched=$watched, notes=$notes, content=$content, " +
                 "audio_language=$audioLang, subtitle_languages=$subLangs, " +
                 "title_is_placeholder=CASE WHEN placeholder_no > 0 AND $title = '未知视频' || printf('%03d', placeholder_no) THEN 1 ELSE 0 END, " +
                 "updated_at=$now WHERE id=$id",
@@ -595,7 +595,7 @@ public sealed partial class LibraryStore
                 ("$seriesId", seriesId is long sid ? sid : DBNull.Value),
                 ("$publisherId", publisherId is long pid ? pid : DBNull.Value),
                 ("$releaseDate", releaseDate), ("$magnet", magnet), ("$subtitleMode", subtitleMode),
-                ("$watched", meta.Watched ? 1 : 0), ("$favorite", meta.Favorite ? 1 : 0), ("$notes", notes), ("$content", content),
+                ("$watched", meta.Watched ? 1 : 0), ("$notes", notes), ("$content", content),
                 ("$audioLang", audioLanguage), ("$subLangs", subtitleLanguages),
                 ("$now", now), ("$id", id));
             SyncAll(conn, tx, id, meta.Actors, meta.Directors, meta.Categories);
@@ -854,7 +854,6 @@ public sealed partial class LibraryStore
         if (query.SeriesId is long seriesId) AddParam("$seriesId", seriesId, "e.series_id = $seriesId");
         if (query.PublisherId is long publisherId) AddParam("$publisherId", publisherId, "e.publisher_id = $publisherId");
         if (query.Watched is bool watched) AddParam("$watched", watched ? 1 : 0, "e.watched = $watched");
-        if (query.Favorite is bool favorite) AddParam("$favorite", favorite ? 1 : 0, "e.favorite = $favorite");
         if (query.Rating is int exactRating) AddParam("$rating", exactRating, "e.rating = $rating");
         if (query.HasRating == true) where.Add("e.rating IS NOT NULL");
         if (query.HasSubtitles is bool hasSubtitles)
@@ -1074,9 +1073,8 @@ public sealed partial class LibraryStore
             long? incomingSeries = EnsureNamedEntity(conn, tx, "series", (src.SeriesName ?? "").Trim());
             long? incomingPublisher = EnsureNamedEntity(conn, tx, "publishers", (src.PublisherName ?? "").Trim());
             int? incomingRating = src.Rating is int rr && rr >= 0 && rr <= 10 ? rr : null;
-            string incomingRelease = DateOnly.TryParseExact((src.ReleaseDate ?? "").Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
-                ? src.ReleaseDate!.Trim()
-                : "";
+            string incomingRelease = EntryMetadataRules.TryNormalizeReleaseDate(src.ReleaseDate, out string normalizedRelease, out _)
+                ? normalizedRelease : "";
             string incomingSubtitleMode = NormalizeSubtitleMode(src.SubtitleMode);
             string incomingMagnet = NormalizeMagnet(src.Magnet);
             string incomingNotes = (src.Notes ?? "").Trim();
@@ -1099,7 +1097,6 @@ public sealed partial class LibraryStore
                     "watched=CASE WHEN watched <> 0 OR $watched <> 0 THEN 1 ELSE 0 END, " +
                     "last_watched_at=CASE WHEN last_watched_at <> '' THEN last_watched_at ELSE $lastWatchedAt END, " +
                     "watch_count=MAX(watch_count, $watchCount), " +
-                    "favorite=CASE WHEN favorite <> 0 OR $favorite <> 0 THEN 1 ELSE 0 END, " +
                     "notes=CASE WHEN notes <> '' THEN notes ELSE $notes END, " +
                     "content=CASE WHEN content <> '' THEN content ELSE $content END, " +
                     "watch_progress=CASE WHEN watch_progress > 0 THEN watch_progress ELSE $watchProgress END, " +
@@ -1114,7 +1111,7 @@ public sealed partial class LibraryStore
                     ("$releaseDate", incomingRelease), ("$magnet", incomingMagnet), ("$subtitleMode", incomingSubtitleMode),
                     ("$subAuto", src.SubtitleAutoDetected ? 1 : 0), ("$watched", src.Watched ? 1 : 0),
                     ("$lastWatchedAt", src.LastWatchedAt ?? ""), ("$watchCount", src.WatchCount),
-                    ("$favorite", src.Favorite ? 1 : 0), ("$notes", incomingNotes), ("$content", src.Content ?? ""),
+                    ("$notes", incomingNotes), ("$content", src.Content ?? ""),
                     ("$watchProgress", src.WatchProgressSeconds), ("$lastEditedAt", src.LastEditedAt ?? ""),
                     ("$audioLang", EntryMetadataRules.NormalizeLanguageList(src.AudioLanguage)),
                     ("$subLangs", EntryMetadataRules.NormalizeLanguageList(src.SubtitleLanguages)),
@@ -1160,7 +1157,6 @@ public sealed partial class LibraryStore
                 ("$watched", src.Watched ? 1 : 0),
                 ("$lastWatchedAt", src.LastWatchedAt ?? ""),
                 ("$watchCount", src.WatchCount),
-                ("$favorite", src.Favorite ? 1 : 0),
                 ("$notes", incomingNotes),
                 ("$content", src.Content ?? ""),
                 ("$watchProgress", src.WatchProgressSeconds),
@@ -1530,7 +1526,6 @@ public sealed partial class LibraryStore
                 Watched = r.GetInt32(O("watched")) != 0,
                 LastWatchedAt = r.GetString(O("last_watched_at")),
                 WatchCount = r.GetInt32(O("watch_count")),
-                Favorite = r.GetInt32(O("favorite")) != 0,
                 Notes = r.GetString(O("notes")),
                 Content = r.GetString(O("content")),
                 WatchProgressSeconds = r.GetDouble(O("watch_progress")),
@@ -1750,7 +1745,7 @@ public sealed partial class LibraryStore
     private const string InsertEntrySql = """
         INSERT INTO entries (
             code, title, title_zh, rating, series_id, publisher_id, release_date, magnet,
-            subtitle_mode, subtitle_auto, watched, last_watched_at, watch_count, favorite, notes, content, source_entry_id,
+            subtitle_mode, subtitle_auto, watched, last_watched_at, watch_count, notes, content, source_entry_id,
             watch_progress, last_edited_at, audio_language, subtitle_languages,
             duration, width, height, fps,
             video_codec, video_profile, pixel_format, audio_codec, audio_sample_rate, audio_channels,
@@ -1758,7 +1753,7 @@ public sealed partial class LibraryStore
             file_mtime_utc, original_file_name, placeholder_no, title_is_placeholder, created_at, updated_at)
         VALUES (
             $code, $title, $titleZh, $rating, $seriesId, $publisherId, $releaseDate, $magnet,
-            $subtitleMode, $subAuto, $watched, $lastWatchedAt, $watchCount, $favorite, $notes, $content, $sourceEntryId,
+            $subtitleMode, $subAuto, $watched, $lastWatchedAt, $watchCount, $notes, $content, $sourceEntryId,
             $watchProgress, $lastEditedAt, $audioLang, $subLangs,
             $duration, $width, $height, $fps,
             $vc, $vp, $pf, $ac, $asr, $ach,

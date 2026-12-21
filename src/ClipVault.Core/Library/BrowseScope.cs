@@ -14,7 +14,6 @@ public enum BrowseScopeKind
     Rating,
     Rated,
     Watched,
-    Favorite,
     Subtitle,
     FileStatus,
     VideoCodec,
@@ -46,8 +45,6 @@ public sealed record BrowseScope(BrowseScopeKind Kind, long Id = 0, string Value
     public static BrowseScope Rated() => new(BrowseScopeKind.Rated, Label: "已评分");
 
     public static BrowseScope Watched() => new(BrowseScopeKind.Watched, Label: "已看");
-
-    public static BrowseScope Favorite() => new(BrowseScopeKind.Favorite, Label: "收藏");
 
     public static BrowseScope Subtitle(bool hasSubtitles)
         => new(BrowseScopeKind.Subtitle, Value: hasSubtitles ? "yes" : "no", Label: hasSubtitles ? "有字幕" : "无字幕");
@@ -112,9 +109,6 @@ public sealed record BrowseScope(BrowseScopeKind Kind, long Id = 0, string Value
                 break;
             case BrowseScopeKind.Watched:
                 query.Watched = true;
-                break;
-            case BrowseScopeKind.Favorite:
-                query.Favorite = true;
                 break;
             case BrowseScopeKind.Subtitle:
                 query.HasSubtitles = string.Equals(Value, "yes", StringComparison.OrdinalIgnoreCase);

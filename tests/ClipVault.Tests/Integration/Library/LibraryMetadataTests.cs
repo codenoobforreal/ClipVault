@@ -13,6 +13,45 @@ namespace ClipVault.Tests;
 public sealed class LibraryMetadataTests
 {
     [TestMethod]
+    public void LegacyFavoriteColumnIsIgnoredButOldLibraryStillOpensAndBacksUp()
+    {
+        string dir = TestPaths.NewDirectory("legacy-fav");
+        string db = Path.Combine(dir, "library.db");
+        var store = new LibraryStore(db, TestPaths.NewAssets());
+        store.Initialize();
+        var entry = store.CreateManual("OLD-FAV", "旧收藏条目", [], [], []);
+        using (var conn = new SqliteConnection($"Data Source={db}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE entries SET favorite=1 WHERE id=$id";
+            cmd.Parameters.AddWithValue("$id", entry.Id);
+            cmd.ExecuteNonQuery();
+        }
+        var got = store.GetById(entry.Id)!;
+        Assert.AreEqual(("OLD-FAV", "旧收藏条目"), (got.Code, got.Title));
+        Assert.AreEqual(1, store.Search(new EntryQuery { Keyword = "旧收藏条目" }).TotalCount, "旧库仍可搜索");
+        // 编辑保存不再读写 favorite 列，也不报错
+        var meta = EntryMetadata.FromEntry(got);
+        meta.Title = "改名后旧收藏";
+        store.UpdateMetadata(entry.Id, meta);
+        Assert.AreEqual("改名后旧收藏", store.GetById(entry.Id)!.Title);
+        string archive = Path.Combine(dir, "old.mblib");
+        var export = BackupService.Export(store, archive, store.Assets);
+        Assert.AreEqual(1, export.EntryCount);
+        using (var zip = ZipFile.OpenRead(archive))
+        {
+            using var reader = new StreamReader(zip.GetEntry("library.json")!.Open());
+            string json = reader.ReadToEnd();
+            Assert.IsFalse(json.Contains("favorite", StringComparison.OrdinalIgnoreCase), "备份导出不再携带收藏字段");
+        }
+        var restored = new LibraryStore(Path.Combine(dir, "restored.db"), TestPaths.NewAssets());
+        restored.Initialize();
+        BackupService.Import(restored, archive, restored.Assets, ImportMode.Replace);
+        Assert.AreEqual(("OLD-FAV", "改名后旧收藏"), (restored.GetAll().Single().Code, restored.GetAll().Single().Title));
+    }
+
+    [TestMethod]
     public void ExtendedMetadataSearchHomeActivityAndEntityPagesWork()
     {
         var store = TestPaths.NewStore("meta");
@@ -29,7 +68,6 @@ public sealed class LibraryMetadataTests
             Magnet = "magnet:?xt=urn:btih:aaa\r\nmagnet:?xt=urn:btih:bbb",
             SubtitleMode = LibraryStore.SubtitleModeYes,
             Watched = true,
-            Favorite = true,
             Notes = "备注：全文搜索关键字",
             Actors = ["演员甲", "演员乙"],
             Directors = ["导演甲"],
@@ -39,7 +77,7 @@ public sealed class LibraryMetadataTests
         var got = store.GetById(created.Id)!;
         Assert.AreEqual(("META-001", "中文译名标题", "系列甲", "出版商乙", "2026-12-19"),
             (got.Code, got.TitleZh, got.SeriesName, got.PublisherName, got.ReleaseDate));
-        Assert.AreEqual((8, "8/10", true, true), (got.Rating, got.RatingDisplay, got.Watched, got.Favorite));
+        Assert.AreEqual((8, "8/10", true), (got.Rating, got.RatingDisplay, got.Watched));
         Assert.AreEqual("magnet:?xt=urn:btih:aaa\nmagnet:?xt=urn:btih:bbb", got.Magnet);
         Assert.AreEqual((LibraryStore.SubtitleModeYes, true, "有字幕"), (got.SubtitleMode, got.HasSubtitles, got.SubtitleDisplay));
         Assert.AreEqual(("演员甲", "演员乙"), (got.Actors[0], got.Actors[1]));
@@ -63,22 +101,22 @@ public sealed class LibraryMetadataTests
         var watched = store.GetById(created.Id)!;
         Assert.IsTrue(watched.Watched && watched.WatchCount == 1 && watched.LastWatchedAt.Length > 0);
 
-        var home = store.GetHomeSummary(activityLimit: 30, recentLimit: 5);
+        var home = store.GetHomeSummary(recentLimit: 5);
         Assert.AreEqual((1L, 0, 0, 1), (home.TotalEntries, home.OnlineCount, home.MissingCount, home.PendingCount));
-        Assert.AreEqual((3, 2, 1, 2, 1, 1, 1, 1, 8.0), (home.PeopleCount, home.ActorCount, home.DirectorCount, home.CategoryCount,
-            home.SeriesCount, home.PublisherCount, home.WatchedCount, home.FavoriteCount, home.AverageRating!.Value));
+        Assert.AreEqual((3, 2, 1, 2, 1, 1, 1, 8.0), (home.PeopleCount, home.ActorCount, home.DirectorCount, home.CategoryCount,
+            home.SeriesCount, home.PublisherCount, home.WatchedCount, home.AverageRating!.Value));
         Assert.AreEqual(created.Id, home.RecentEntries.Single().Id);
-        Assert.AreEqual(LibraryStore.ActivityWatch, home.RecentActivities[0].Kind);
-        Assert.AreEqual(created.Id, home.RecentActivities[0].EntryId);
-        Assert.AreEqual("观看", home.RecentActivities[0].KindLabel);
-        Assert.IsTrue(home.RecentActivities.Any(a => a.Kind == LibraryStore.ActivityEdit));
 
         var invalidRating = EntryMetadata.FromEntry(got);
         invalidRating.Rating = 11;
         Assert.ThrowsExactly<InvalidOperationException>(() => store.UpdateMetadata(created.Id, invalidRating));
         var invalidDate = EntryMetadata.FromEntry(got);
-        invalidDate.ReleaseDate = "2026/12/19";
+        invalidDate.ReleaseDate = "2026-02-30";
         Assert.ThrowsExactly<InvalidOperationException>(() => store.UpdateMetadata(created.Id, invalidDate));
+        var compactDate = EntryMetadata.FromEntry(got);
+        compactDate.ReleaseDate = "20261219";
+        store.UpdateMetadata(created.Id, compactDate);
+        Assert.AreEqual("2026-12-19", store.GetById(created.Id)!.ReleaseDate);
 
         got = store.GetById(created.Id)!;
         meta.Series = "系列丙";
@@ -201,7 +239,6 @@ public sealed class LibraryMetadataTests
             Magnet = "magnet:?xt=urn:btih:ccc",
             SubtitleMode = LibraryStore.SubtitleModeNo,
             Watched = true,
-            Favorite = true,
             Notes = "备份备注",
             Actors = ["备份演员"],
             Directors = ["备份导演"],
@@ -264,7 +301,7 @@ public sealed class LibraryMetadataTests
         var restored = target.GetAll().Single();
         Assert.AreEqual(("BK-001", "源标题", "备份中文名", 9, "备份系列", "备份出版商", "2026-01-02", "magnet:?xt=urn:btih:ccc"),
             (restored.Code, restored.Title, restored.TitleZh, restored.Rating, restored.SeriesName, restored.PublisherName, restored.ReleaseDate, restored.Magnet));
-        Assert.AreEqual((LibraryStore.SubtitleModeNo, true, true, "备份备注"), (restored.SubtitleMode, restored.Watched, restored.Favorite, restored.Notes));
+        Assert.AreEqual((LibraryStore.SubtitleModeNo, true, "备份备注"), (restored.SubtitleMode, restored.Watched, restored.Notes));
         Assert.AreEqual(entryAsset, restored.Images.Single());
         Assert.IsTrue(File.Exists(target.Assets.PathOf(entryAsset)));
         Assert.IsTrue(File.Exists(target.Assets.PathOf(avatarAsset)));
@@ -364,7 +401,6 @@ public sealed class LibraryMetadataTests
             Magnet = "magnet:?xt=urn:btih:src",
             SubtitleMode = LibraryStore.SubtitleModeYes,
             Watched = true,
-            Favorite = true,
             Notes = "来源备注",
             Actors = ["来源演员"],
             Directors = ["来源导演"],
@@ -388,7 +424,7 @@ public sealed class LibraryMetadataTests
         Assert.AreEqual(("来源系列", "来源出版商", "来源备注"), (created.SeriesName, created.PublisherName, created.Notes));
         Assert.AreEqual(("来源演员", "来源导演", "来源类别"), (created.Actors.Single(), created.Directors.Single(), created.Categories.Single()));
         Assert.AreEqual(source.Id, created.SourceEntryId);
-        Assert.AreEqual((null, false, false, "", "", "0"), (created.Rating, created.Watched, created.Favorite, created.TitleZh, created.Magnet, created.WatchCount.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.AreEqual((null, false, "", "", "0"), (created.Rating, created.Watched, created.TitleZh, created.Magnet, created.WatchCount.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         Assert.AreEqual(0, created.Images.Count);
         Assert.IsTrue(created.IsOnline && created.DurationSeconds == 4.0);
 

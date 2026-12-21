@@ -35,7 +35,6 @@ public sealed partial class MainWindow : Window, IDisposable
         [nameof(MainViewModel.TimeText)] = w => SetText(w.TimeTextBlock, w._vm.TimeText),
         [nameof(MainViewModel.PlaybackBadge)] = w => SetText(w.PlaybackBadgeTextBlock, w._vm.PlaybackBadge),
         [nameof(MainViewModel.MediaInfoText)] = w => SetText(w.MediaInfoTextBlock, w._vm.MediaInfoText),
-        [nameof(MainViewModel.EditButtonLabel)] = w => SetContent(w.EditToggleButton, w._vm.EditButtonLabel),
         [nameof(MainViewModel.DurationSeconds)] = w =>
         {
             if (w.Timeline is not null)
@@ -54,6 +53,7 @@ public sealed partial class MainWindow : Window, IDisposable
     };
 
     private readonly MainViewModel _vm = new();
+    private readonly ShellNavigator _nav = new();
     private readonly MediaTools _tools;
     private readonly LibraryIntake _intake;
     private readonly DispatcherQueue _dispatcher;
@@ -115,11 +115,11 @@ public sealed partial class MainWindow : Window, IDisposable
             // 只挂接存储；首次进入媒体库时异步加载，避免构造期在 UI 线程扫描文件状态
             LibraryView.Workspace.AttachStore(AppServices.Library);
         }
-        LibraryView.BackToPlayerRequested += ShowPlayerView;
         LibraryView.OpenInPlayerRequested += entry => Observe(OpenEntryInPlayerAsync(entry), "open entry");
         LibraryView.EditRequested += entry => Observe(OpenEntryInEditorAsync(entry), "open entry editor");
         LibraryView.SystemOpenRequested += OpenEntryWithSystemPlayer;
         InitQualityOptions();
+        SyncShellChrome();
         var problems = new List<string>(_tools.Problems);
         if (AppServices.LibraryError.Length > 0)
             problems.Add(AppServices.LibraryError);
@@ -127,7 +127,8 @@ public sealed partial class MainWindow : Window, IDisposable
         _vm.ReportStatus("点击「打开视频」或将视频文件拖入窗口");
         ApplyVmState();
         AddAccelerator(Windows.System.VirtualKey.O, Windows.System.VirtualKeyModifiers.Control, () => _ = PickAndOpenAsync());
-        AddAccelerator(Windows.System.VirtualKey.L, Windows.System.VirtualKeyModifiers.Control, ToggleLibraryView);
+        AddAccelerator(Windows.System.VirtualKey.L, Windows.System.VirtualKeyModifiers.Control, ShowLibraryView);
+        AddAccelerator(Windows.System.VirtualKey.P, Windows.System.VirtualKeyModifiers.Control, OnCtrlP);
         AddAccelerator(Windows.System.VirtualKey.S, Windows.System.VirtualKeyModifiers.Control, OnCtrlS);
         AddAccelerator(Windows.System.VirtualKey.E,
             Windows.System.VirtualKeyModifiers.Control | Windows.System.VirtualKeyModifiers.Shift, OnCtrlShiftE);
@@ -244,6 +245,7 @@ public sealed partial class MainWindow : Window, IDisposable
             return;
         if (_startupFile is not null)
         {
+            // 命令行带视频启动：打开即进播放页；--start-edit 再进剪辑台
             ShowPlayerView();
             await OpenWhenReadyAsync(_startupFile);
             if (_startEdit)
@@ -353,19 +355,32 @@ public sealed partial class MainWindow : Window, IDisposable
             Observe(LibraryView.Workspace.SaveSelectedMetadataAsync(), "save metadata");
     }
 
+    // ---------------------------------------------------------------- 壳层导航（媒体库 / 播放页 / 剪辑台）
+
+    /// <summary>去播放页：加载视频或从媒体库打开条目播放入口调用；先退出剪辑态，再显示播放页（不进入剪辑台）。</summary>
     private void ShowPlayerView()
     {
-        LibraryRoot.Visibility = Visibility.Collapsed;
-        PlayerRoot.Visibility = Visibility.Visible;
-        if (_mpvHwnd != IntPtr.Zero)
-            _ = Win32.ShowWindow(_mpvHwnd, 5);
-        RepositionChild();
+        if (_edit.IsEditing || _editAwaitingVideo)
+            TeardownEditSession();
+        _nav.OpenVideoInPlayer();
+        ShowPlayerSurface();
+        SyncShellChrome();
     }
 
+    /// <summary>去媒体库：退出剪辑态、暂停并保存播放进度，显示媒体库并刷新；绝不反向跳回播放页。</summary>
     private void ShowLibraryView()
     {
-        if (_edit.IsEditing)
-            ExitEditMode();
+        if (_edit.IsEditing || _editAwaitingVideo)
+            TeardownEditSession();
+        _nav.GoLibrary();
+        PauseAndSaveForPlayerHidden();
+        ShowLibrarySurface();
+        SyncShellChrome();
+        Observe(RefreshLibraryAsync(), "library refresh");
+    }
+
+    private void PauseAndSaveForPlayerHidden()
+    {
         if (_player is { IsInitialized: true } && !string.IsNullOrEmpty(_player.CurrentPath))
         {
             try
@@ -379,11 +394,51 @@ public sealed partial class MainWindow : Window, IDisposable
             }
             SaveWatchProgressNow();
         }
+    }
+
+    private void ShowPlayerSurface()
+    {
+        LibraryRoot.Visibility = Visibility.Collapsed;
+        PlayerRoot.Visibility = Visibility.Visible;
+        if (_mpvHwnd != IntPtr.Zero)
+            _ = Win32.ShowWindow(_mpvHwnd, 5);
+        RepositionChild();
+    }
+
+    private void ShowLibrarySurface()
+    {
         if (_mpvHwnd != IntPtr.Zero)
             _ = Win32.ShowWindow(_mpvHwnd, 0);
         PlayerRoot.Visibility = Visibility.Collapsed;
         LibraryRoot.Visibility = Visibility.Visible;
-        Observe(RefreshLibraryAsync(), "library refresh");
+    }
+
+    /// <summary>渲染顶栏导航高亮与画质档位可见性：画质档位只在播放页/剪辑台出现。</summary>
+    private void SyncShellChrome()
+    {
+        if (LibraryButton is null || QualityPanel is null)
+            return;
+        ApplyNavHighlight(LibraryButton, _nav.Page == ShellPage.Library);
+        ApplyNavHighlight(PlayerNavButton, _nav.Page == ShellPage.Player);
+        ApplyNavHighlight(EditToggleButton, _nav.Page == ShellPage.Edit);
+        QualityPanel.Visibility = Vis(_nav.ShowQualityPicker);
+        ToolTipService.SetToolTip(PlayerNavButton, _nav.HasVideo ? "去播放页（Ctrl+P）" : "去播放页（需先从媒体库播放视频）");
+    }
+
+    private static void ApplyNavHighlight(Button button, bool active)
+    {
+        if (active)
+        {
+            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? style) && style is Style s)
+                button.Style = s;
+            else
+                button.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        }
+        else
+        {
+            button.ClearValue(FrameworkElement.StyleProperty);
+            button.ClearValue(Control.FontWeightProperty);
+        }
     }
 
     private async Task RefreshLibraryAsync()
@@ -393,16 +448,41 @@ public sealed partial class MainWindow : Window, IDisposable
         DiagLog.Write($"library ready: entries={LibraryView.Workspace.ViewModel.Entries.Count}; root={AppServices.Layout.Root}");
     }
 
-    private void ToggleLibraryView()
+    private void OnShowLibraryClick(object sender, RoutedEventArgs e) => ShowLibraryView();
+
+    private void OnPlayerNavClick(object sender, RoutedEventArgs e) => GoPlayerFromNav();
+
+    private void GoPlayerFromNav()
     {
-        if (LibraryRoot.Visibility == Visibility.Visible)
-            ShowPlayerView();
-        else
-            ShowLibraryView();
+        if (_nav.Page == ShellPage.Player)
+            return;
+        if (!_nav.RequestPlayer())
+        {
+            _vm.ReportStatus("请先从媒体库选择视频并在应用内播放");
+            if (_nav.Page != ShellPage.Library)
+                ShowLibraryView();
+            else
+                SyncShellChrome();
+            return;
+        }
+        if (_edit.IsEditing || _editAwaitingVideo)
+            TeardownEditSession();
+        ShowPlayerSurface();
+        SyncShellChrome();
     }
 
-    private void OnShowLibraryClick(object sender, RoutedEventArgs e) => ToggleLibraryView();
-    private void OnEditToggleClick(object sender, RoutedEventArgs e) => ToggleEditMode();
+    private void OnEditNavClick(object sender, RoutedEventArgs e)
+    {
+        if (_nav.Page == ShellPage.Edit)
+            return;
+        Observe(EnterEditModeAsync(), "enter edit");
+    }
+
+    private void OnCtrlP()
+    {
+        if (!IsTextInputFocused())
+            GoPlayerFromNav();
+    }
 
     private async void OnOpenClick(object sender, RoutedEventArgs e) => await PickAndOpenAsync();
 
@@ -477,9 +557,10 @@ public sealed partial class MainWindow : Window, IDisposable
 
     private async Task OpenWhenReadyAsync(string path)
     {
-        ShowPlayerView();
-        // 空剪辑态下拖入/打开视频：HasFile 在 mpv 文件加载完成后才置位，必须等加载完成再自动进入剪辑会话
+        // 空剪辑态下拖入/打开视频：留在剪辑台等待加载完成；其它入口打开视频去播放页
         bool enterEditAfterOpen = _editAwaitingVideo;
+        if (!enterEditAfterOpen)
+            ShowPlayerView();
         long seqBefore = _source.FileLoadedSeq;
         if (!await EnsureMpvAsync())
         {
@@ -511,7 +592,7 @@ public sealed partial class MainWindow : Window, IDisposable
         if (!await ConfirmOpenNewFileAsync())
             return;
         if (_edit.IsEditing)
-            ExitEditMode();
+            TeardownEditSession();
         _systemFallbackAttempted = false;
         if (_player is not { IsInitialized: true })
         {
@@ -1320,7 +1401,8 @@ public sealed partial class MainWindow : Window, IDisposable
         StopKeyframeSession();
         try
         {
-            ExitEditMode();
+            // 关闭阶段只清理剪辑会话，不触发页面导航与媒体库刷新
+            TeardownEditSession();
         }
         catch
         {

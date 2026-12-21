@@ -22,7 +22,6 @@ public sealed class EntryMetadataDraftTests
         Magnet = "magnet:?xt=urn:btih:aaa\r\nmagnet:?xt=urn:btih:bbb",
         SubtitleMode = LibraryStore.SubtitleModeYes,
         Watched = true,
-        Favorite = true,
         Notes = "备注",
         Content = "视频内容描述",
         ContentGroupCodes = ["DRAFT-002"],
@@ -35,7 +34,7 @@ public sealed class EntryMetadataDraftTests
     [TestMethod]
     public void FieldTableKeysMatchEntryMetadataPropertiesAndControlNames()
     {
-        Assert.AreEqual(20, EntryMetadataDraft.Fields.Count);
+        Assert.AreEqual(19, EntryMetadataDraft.Fields.Count);
         var properties = typeof(EntryMetadata).GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var field in EntryMetadataDraft.Fields)
@@ -44,10 +43,10 @@ public sealed class EntryMetadataDraftTests
             Assert.IsFalse(string.IsNullOrWhiteSpace(field.Label));
         }
         Assert.AreEqual(MetadataFieldKind.Flag, EntryMetadataDraft.Fields.Single(f => f.Key == "Watched").Kind);
-        Assert.AreEqual(MetadataFieldKind.Flag, EntryMetadataDraft.Fields.Single(f => f.Key == "Favorite").Kind);
         Assert.AreEqual(MetadataFieldKind.Choice, EntryMetadataDraft.Fields.Single(f => f.Key == "SubtitleMode").Kind);
         Assert.AreEqual(MetadataFieldKind.Number, EntryMetadataDraft.Fields.Single(f => f.Key == "Rating").Kind);
         Assert.AreEqual(18, EntryMetadataDraft.Fields.Count(f => f.Kind != MetadataFieldKind.Flag));
+        Assert.IsFalse(EntryMetadataDraft.Fields.Any(f => f.Key == "Favorite"), "收藏字段已移除（入库即收藏）");
     }
 
     [TestMethod]
@@ -66,7 +65,6 @@ public sealed class EntryMetadataDraftTests
         Assert.AreEqual("视频内容描述", draft.GetText("Content"));
         Assert.AreEqual("DRAFT-002", draft.GetText("ContentGroupCodes"));
         Assert.IsTrue(draft.GetFlag("Watched"));
-        Assert.IsTrue(draft.GetFlag("Favorite"));
 
         Assert.IsTrue(draft.TryBuildMetadata(out EntryMetadata metadata, out MetadataFieldError? error));
         Assert.IsNull(error);
@@ -74,7 +72,7 @@ public sealed class EntryMetadataDraftTests
         Assert.AreEqual(("系列甲", "出版商乙", "2026-12-19", LibraryStore.SubtitleModeYes),
             (metadata.Series, metadata.Publisher, metadata.ReleaseDate, metadata.SubtitleMode));
         Assert.AreEqual("magnet:?xt=urn:btih:aaa\nmagnet:?xt=urn:btih:bbb", metadata.Magnet);
-        Assert.IsTrue(metadata.Watched && metadata.Favorite);
+        Assert.IsTrue(metadata.Watched);
         Assert.AreEqual(("演员甲", "演员乙"), (metadata.Actors[0], metadata.Actors[1]));
         Assert.AreEqual(("导演甲", "剧情", "测试"), (metadata.Directors[0], metadata.Categories[0], metadata.Categories[1]));
     }
@@ -95,9 +93,11 @@ public sealed class EntryMetadataDraftTests
         draft.SetText("Rating", "8");
         Assert.IsFalse(draft.IsDirty);
 
-        draft.SetFlag("Favorite", false);
+        draft.SetText("ReleaseDate", "20261219");
+        Assert.IsFalse(draft.IsDirty, "yyyyMMdd 与 yyyy-MM-dd 等价输入不算脏");
+        draft.SetText("ReleaseDate", "2026-12-20");
         Assert.IsTrue(draft.IsDirty);
-        draft.SetFlag("Favorite", true);
+        draft.SetText("ReleaseDate", "2026-12-19");
         Assert.IsFalse(draft.IsDirty);
 
         draft.SetText("Rating", "not-a-number");
@@ -118,17 +118,51 @@ public sealed class EntryMetadataDraftTests
         Assert.IsTrue(draft.IsDirty);
 
         draft.SetText("Rating", "8");
-        draft.SetText("ReleaseDate", "2026/12/19");
+        draft.SetText("ReleaseDate", "2026-02-30");
         Assert.IsFalse(draft.TryBuildMetadata(out _, out MetadataFieldError? dateError));
         Assert.AreEqual("ReleaseDate", dateError?.FieldKey);
         Assert.AreEqual(EntryMetadataRules.ReleaseDateError, dateError?.Message);
 
-        draft.SetText("ReleaseDate", "2026-12-20");
+        draft.SetText("ReleaseDate", "20261220");
         draft.SetText("SubtitleMode", "unknown-mode");
         Assert.IsTrue(draft.TryBuildMetadata(out EntryMetadata metadata, out MetadataFieldError? error));
         Assert.IsNull(error);
         Assert.AreEqual(LibraryStore.SubtitleModeAuto, metadata.SubtitleMode);
         Assert.AreEqual("2026-12-20", metadata.ReleaseDate);
+    }
+
+    [TestMethod]
+    public void ReleaseDateNormalizationAcceptsCommonFormsAndRejectsInvalidDates()
+    {
+        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate("20261219", out string compact, out _));
+        Assert.AreEqual("2026-12-19", compact);
+        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate(" 2026/12/19 ", out string slash, out _));
+        Assert.AreEqual("2026-12-19", slash);
+        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate("2026.12.19", out string dot, out _));
+        Assert.AreEqual("2026-12-19", dot);
+        Assert.IsTrue(EntryMetadataRules.TryNormalizeReleaseDate("", out string empty, out _));
+        Assert.AreEqual("", empty);
+        foreach (string bad in new[] { "20261301", "2026-02-30", "2026-13-01", "202612", "abc", "2026/12/19x", "26-12-19" })
+        {
+            Assert.IsFalse(EntryMetadataRules.TryNormalizeReleaseDate(bad, out _, out string err), bad);
+            Assert.AreEqual(EntryMetadataRules.ReleaseDateError, err);
+        }
+    }
+
+    [TestMethod]
+    public void RatingStarsMapHalfStarsToZeroToTenAndClearOnSameStar()
+    {
+        const double pitch = 34;
+        Assert.AreEqual(1, EntryMetadataRules.RatingFromStarPointer(0, pitch, null), "第 1 颗左半 = 1");
+        Assert.AreEqual(2, EntryMetadataRules.RatingFromStarPointer(20, pitch, null), "第 1 颗右半 = 2");
+        Assert.AreEqual(5, EntryMetadataRules.RatingFromStarPointer(2 * pitch + 5, pitch, null), "第 3 颗左半 = 5");
+        Assert.AreEqual(8, EntryMetadataRules.RatingFromStarPointer(3 * pitch + 20, pitch, null), "第 4 颗右半 = 8");
+        Assert.AreEqual(10, EntryMetadataRules.RatingFromStarPointer(5 * pitch, pitch, null), "最右 = 10");
+        Assert.IsNull(EntryMetadataRules.RatingFromStarPointer(20, pitch, 2), "点中相同分值清空 → null");
+        Assert.AreEqual(1, EntryMetadataRules.RatingFromStarPointer(0, pitch, 5), "点不同分值改为新值");
+        Assert.IsTrue(EntryMetadataRules.RatingFromStarPointer(0, pitch, 1) is null);
+        Assert.AreEqual((1.0, 0.5, 0.0), (EntryMetadataRules.StarFill(9, 3), EntryMetadataRules.StarFill(9, 4), EntryMetadataRules.StarFill(1, 1)));
+        Assert.AreEqual((0.0, 1.0), (EntryMetadataRules.StarFill(null, 0), EntryMetadataRules.StarFill(10, 4)));
     }
 
     [TestMethod]
@@ -142,7 +176,6 @@ public sealed class EntryMetadataDraftTests
         Assert.AreEqual("", draft.GetText("Rating"));
         Assert.AreEqual(LibraryStore.SubtitleModeAuto, draft.GetText("SubtitleMode"));
         Assert.IsFalse(draft.GetFlag("Watched"));
-        Assert.IsFalse(draft.GetFlag("Favorite"));
         Assert.IsTrue(draft.TryBuildMetadata(out EntryMetadata metadata, out _));
         Assert.AreEqual(LibraryStore.SubtitleModeAuto, metadata.SubtitleMode);
         Assert.AreEqual(0, metadata.Actors.Count);

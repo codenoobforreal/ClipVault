@@ -33,7 +33,6 @@ public sealed class EntryMetadataDraft
         new("Magnet", "磁力链接", MetadataFieldKind.Multiline),
         new("SubtitleMode", "字幕策略", MetadataFieldKind.Choice),
         new("Watched", "已看过", MetadataFieldKind.Flag),
-        new("Favorite", "收藏", MetadataFieldKind.Flag),
         new("Notes", "备注", MetadataFieldKind.Multiline),
         new("Content", "内容描述", MetadataFieldKind.Multiline),
         new("AudioLanguage", "语言", MetadataFieldKind.Text),
@@ -121,7 +120,7 @@ public sealed class EntryMetadataDraft
             error = new MetadataFieldError("Rating", ratingError);
             return false;
         }
-        if (!EntryMetadataRules.TryValidateReleaseDate(_texts["ReleaseDate"], out string dateError))
+        if (!EntryMetadataRules.TryNormalizeReleaseDate(_texts["ReleaseDate"], out string releaseDate, out string dateError))
         {
             error = new MetadataFieldError("ReleaseDate", dateError);
             return false;
@@ -134,11 +133,10 @@ public sealed class EntryMetadataDraft
             Rating = rating,
             Series = _texts["Series"].Trim(),
             Publisher = _texts["Publisher"].Trim(),
-            ReleaseDate = _texts["ReleaseDate"].Trim(),
+            ReleaseDate = releaseDate,
             Magnet = EntryMetadataRules.NormalizeMagnet(_texts["Magnet"]),
             SubtitleMode = EntryMetadataRules.NormalizeSubtitleMode(_texts["SubtitleMode"]),
             Watched = _flags["Watched"],
-            Favorite = _flags["Favorite"],
             Notes = _texts["Notes"].Trim(),
             Content = _texts["Content"].Trim(),
             AudioLanguage = EntryMetadataRules.NormalizeLanguageList(_texts["AudioLanguage"]),
@@ -200,6 +198,5 @@ public sealed class EntryMetadataDraft
     private static Dictionary<string, bool> CanonicalFlags(EntryMetadata metadata) => new(StringComparer.Ordinal)
     {
         ["Watched"] = metadata.Watched,
-        ["Favorite"] = metadata.Favorite,
     };
 }

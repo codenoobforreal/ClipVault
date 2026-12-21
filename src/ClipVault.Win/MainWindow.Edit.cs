@@ -44,18 +44,10 @@ public sealed partial class MainWindow
 
     public bool IsEditing => _edit.IsEditing;
 
-    private void ToggleEditMode()
-    {
-        if (_edit.IsEditing || _editAwaitingVideo)
-            ExitEditMode();
-        else
-            Observe(EnterEditModeAsync(), "enter edit");
-    }
-
     private void OnCtrlE()
     {
-        if (!IsTextInputFocused() && PlayerRoot.Visibility == Visibility.Visible)
-            ToggleEditMode();
+        if (!IsTextInputFocused())
+            OnEditNavClick(this, new RoutedEventArgs());
     }
 
     private void OnCtrlShiftE()
@@ -487,16 +479,16 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>响应式三档：紧凑 &lt;1100（收起次要说明，面板收窄）、标准 1100–1599、宽屏 ≥1600（展开说明与更多片段高度）。</summary>
+    /// <summary>响应式三档：紧凑 &lt;1080（收起说明、收窄剪辑面板与工具栏）、标准 1080–1439、宽屏 ≥1440（展开说明/宽面板/更多片段高度）。</summary>
     private void ApplyResponsiveLayout()
     {
         if (Root is null || EditPanel is null)
             return;
         double width = Root.ActualWidth > 0 ? Root.ActualWidth : 1200;
-        bool compact = width < 1100, wide = width >= 1600;
-        EditPanel.Width = compact ? 296 : wide ? 384 : 336;
+        bool compact = width < 1080, wide = width >= 1440;
+        EditPanel.Width = compact ? 288 : wide ? 400 : 344;
         if (SegmentList is not null)
-            SegmentList.MaxHeight = compact ? 180 : wide ? 380 : 280;
+            SegmentList.MaxHeight = compact ? 180 : wide ? 400 : 280;
         if (EditShortcutHintTextBlock is not null)
             EditShortcutHintTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
         if (EditHeaderSubtitleTextBlock is not null)
@@ -505,6 +497,18 @@ public sealed partial class MainWindow
             EditSourceTextBlock.MaxLines = compact ? 1 : 2;
         if (ToolbarQualityLabel is not null)
             ToolbarQualityLabel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (QualityBox is not null)
+            QualityBox.Width = compact ? 150 : wide ? 210 : 180;
+        if (ProxyStatusTextBlock is not null)
+            ProxyStatusTextBlock.MaxWidth = compact ? 110 : wide ? 340 : 220;
+        if (NoticeTextBlock is not null)
+            NoticeTextBlock.MaxWidth = compact ? 180 : wide ? 480 : 360;
+        if (Toolbar is not null)
+            Toolbar.Padding = compact ? new Thickness(12, 8, 12, 8) : new Thickness(16, 12, 16, 12);
+        if (PlaybackBar is not null)
+            PlaybackBar.Padding = compact ? new Thickness(12, 4, 12, 10) : new Thickness(16, 4, 16, 12);
+        if (TimelineZoomSlider is not null)
+            TimelineZoomSlider.Width = compact ? 96 : 140;
         if (TimelineGestureHintTextBlock is not null)
             TimelineGestureHintTextBlock.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
         if (MediaInfoTextBlock is not null)
@@ -534,13 +538,15 @@ public sealed partial class MainWindow
     {
         if (_closing)
             return Task.FromResult(false);
+        _nav.RequestEdit();
         SyncDisplayFlagsFromConfig();
         SyncTimelineInteractionSettings();
         ApplyResponsiveLayout();
         if (_player is not { IsInitialized: true } || _source.OriginalPath == null || !_vm.HasFile)
         {
             // 无视频也可进入剪辑台：显示空剪辑壳，视频从剪辑台内打开后再启动会话
-            ShowPlayerView();
+            ShowPlayerSurface();
+            SyncShellChrome();
             (EditPanel.Visibility, TimelineZoomBar.Visibility) = (Visibility.Visible, Visibility.Visible);
             _editAwaitingVideo = true;
             UpdateEditTimelineHeight();
@@ -557,7 +563,8 @@ public sealed partial class MainWindow
             return Task.FromResult(true);
         }
         _editAwaitingVideo = false;
-        ShowPlayerView();
+        ShowPlayerSurface();
+        SyncShellChrome();
         Timeline.ShowKeyframes = true;
         _editGeneration++;
         int gen = _editGeneration;
@@ -660,7 +667,35 @@ public sealed partial class MainWindow
         _vm.EditKeyframeText = kfPart + thumbPart + wavePart;
     }
 
+    /// <summary>退出剪辑台按钮/Esc：清理剪辑会话并回到进入前的来源页（媒体库或播放页）。</summary>
     public void ExitEditMode()
+    {
+        if (!_edit.IsEditing && !_editAwaitingVideo)
+            return;
+        bool wasEditPage = _nav.Page == ShellPage.Edit;
+        TeardownEditSession();
+        if (!wasEditPage)
+        {
+            RepositionChild();
+            return;
+        }
+        _nav.ExitEdit();
+        if (_nav.Page == ShellPage.Player)
+        {
+            ShowPlayerSurface();
+            RepositionChild();
+        }
+        else
+        {
+            PauseAndSaveForPlayerHidden();
+            ShowLibrarySurface();
+            Observe(RefreshLibraryAsync(), "library refresh");
+        }
+        SyncShellChrome();
+    }
+
+    /// <summary>只清理剪辑会话与剪辑台控件（不改变页面、不导航）；供导航、换文件与打开播放页前调用。</summary>
+    private void TeardownEditSession()
     {
         if (!_edit.IsEditing && !_editAwaitingVideo)
             return;
@@ -689,10 +724,16 @@ public sealed partial class MainWindow
             LibraryView.Workspace.SetDetailMessage("原片处于丢失状态，无法进入剪辑台：" + entry.FilePath);
             return;
         }
-        ShowPlayerView();
+        if (_edit.IsEditing || _editAwaitingVideo)
+            TeardownEditSession();
+        _nav.OpenEntryInEdit();
+        ShowPlayerSurface();
+        SyncShellChrome();
         if (!await EnsureMpvAsync())
         {
             _vm.ReportStatus("播放器尚未就绪，无法进入剪辑台");
+            _nav.GoLibrary();
+            ShowLibraryView();
             return;
         }
         await OpenFileAsync(entry.FilePath);

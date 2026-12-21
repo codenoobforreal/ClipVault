@@ -6,23 +6,25 @@
         <!-- 工具栏 -->
         <Border x:Name="Toolbar" Grid.Row="0" Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="0,0,0,1"
                 Padding="16,12">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto">
+            <Grid x:Name="ToolbarGrid" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
                 <Button x:Name="OpenButton" AutomationProperties.AutomationId="OpenButton" Grid.Column="0" Content="打开视频" Padding="20,8"
                         AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+O 打开视频" Click="OnOpenClick" />
                 <Button x:Name="LibraryButton" AutomationProperties.AutomationId="LibraryButton" Grid.Column="1" Content="媒体库" Padding="16,8"
-                        Margin="12,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+L 切换媒体库 / 播放器" Click="OnShowLibraryClick" />
-                <Button x:Name="EditToggleButton" AutomationProperties.AutomationId="EditToggleButton" Grid.Column="2" Content="剪辑" Padding="16,8"
-                        Margin="12,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Ctrl+E 剪辑" Click="OnEditToggleClick" />
-                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="20,0,0,0" VerticalAlignment="Center">
+                        Margin="12,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="去媒体库（Ctrl+L）" Click="OnShowLibraryClick" />
+                <Button x:Name="PlayerNavButton" AutomationProperties.AutomationId="PlayerButton" Grid.Column="2" Content="播放" Padding="16,8"
+                        Margin="8,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="去播放页" Click="OnPlayerNavClick" />
+                <Button x:Name="EditToggleButton" AutomationProperties.AutomationId="EditToggleButton" Grid.Column="3" Content="剪辑台" Padding="16,8"
+                        Margin="8,0,0,0" AllowFocusOnInteraction="False" ToolTipService.ToolTip="去剪辑台（Ctrl+E）" Click="OnEditNavClick" />
+                <StackPanel x:Name="QualityPanel" Grid.Column="4" Orientation="Horizontal" Spacing="8" Margin="20,0,0,0" VerticalAlignment="Center">
                     <TextBlock x:Name="ToolbarQualityLabel" Text="画质档位" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
                     <ComboBox x:Name="QualityBox" AutomationProperties.AutomationId="QualityBox" Width="190" SelectionChanged="OnQualitySelectionChanged" />
                     <TextBlock x:Name="ProxyStatusTextBlock" Foreground="{ThemeResource Status.Warning}" VerticalAlignment="Center" Margin="8,0,0,0"
                                MaxWidth="280" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <Button x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Grid.Column="4" Content="设置" Padding="16,8"
+                <Button x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Grid.Column="6" Content="设置" Padding="16,8"
                         HorizontalAlignment="Right" VerticalAlignment="Center" AllowFocusOnInteraction="False"
                         ToolTipService.ToolTip="应用设置（关键帧解析、缓存、快进、工具路径）" Click="OnSettingsClick" />
-                <TextBlock x:Name="NoticeTextBlock" Grid.Column="5" Foreground="{ThemeResource Status.Danger}" VerticalAlignment="Center" TextWrapping="Wrap"
+                <TextBlock x:Name="NoticeTextBlock" Grid.Column="7" Foreground="{ThemeResource Status.Danger}" VerticalAlignment="Center" TextWrapping="Wrap"
                            MaxWidth="430" TextAlignment="Right" Visibility="Collapsed" />
             </Grid>
         </Border>

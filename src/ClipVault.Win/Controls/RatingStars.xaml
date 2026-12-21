@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl x:Class="ClipVault.Win.Controls.RatingStars"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             MinWidth="168" Height="34" Background="{ThemeResource Bg.Transparent}" IsTabStop="True"
+             AutomationProperties.Name="评分（5 颗星）">
+    <Grid x:Name="Host" Background="{ThemeResource Bg.Transparent}" Height="34" Width="168"
+          PointerPressed="OnPointerPressed" PointerMoved="OnPointerMoved" PointerReleased="OnPointerReleased"
+          PointerExited="OnPointerExited" SizeChanged="OnHostSizeChanged">
+        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Left">
+            <Grid Width="32" Height="34">
+                <TextBlock x:Name="Outline0" Text="&#xE734;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock x:Name="Fill0" Text="&#xE735;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Accent.Light}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <Grid Width="32" Height="34">
+                <TextBlock x:Name="Outline1" Text="&#xE734;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock x:Name="Fill1" Text="&#xE735;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Accent.Light}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <Grid Width="32" Height="34">
+                <TextBlock x:Name="Outline2" Text="&#xE734;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock x:Name="Fill2" Text="&#xE735;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Accent.Light}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <Grid Width="32" Height="34">
+                <TextBlock x:Name="Outline3" Text="&#xE734;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock x:Name="Fill3" Text="&#xE735;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Accent.Light}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+            <Grid Width="32" Height="34">
+                <TextBlock x:Name="Outline4" Text="&#xE734;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock x:Name="Fill4" Text="&#xE735;" FontFamily="Segoe MDL2 Assets" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Accent.Light}"
+                           HorizontalAlignment="Stretch" TextAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+        </StackPanel>
+    </Grid>
+</UserControl>

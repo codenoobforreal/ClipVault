@@ -269,8 +269,77 @@ public sealed partial class MainWindow
             bool playerEntryPlayerVisible = PlayerRoot.Visibility == Visibility.Visible;
             bool playerEntryLibraryVisible = LibraryRoot.Visibility == Visibility.Visible;
             bool? playerEntryMpvInitialized = _player?.IsInitialized;
+            ShellPage playerPage = _nav.Page;
+            Visibility playerPageEditPanelVisibility = EditPanel.Visibility, playerPageQualityVisibility = QualityPanel.Visibility;
+            bool playerPageOk = playerPage == ShellPage.Player && playerPageEditPanelVisibility != Visibility.Visible
+                && playerPageQualityVisibility == Visibility.Visible;
             report.AddCheck("从媒体库打开条目进入应用内播放器", playerViewOk,
                 $"加载完成={playerLoaded}，PlayerRoot.Visible={playerEntryPlayerVisible}，LibraryView.Visible={playerEntryLibraryVisible}，mpv 初始化={playerEntryMpvInitialized}");
+            report.AddCheck("应用内播放落到播放页（非剪辑台），画质档位在播放页可见", playerPageOk,
+                $"页面={playerPage}，EditPanel.Visible={playerPageEditPanelVisibility}，QualityPanel.Visible={playerPageQualityVisibility}");
+
+            // ---------- 8b2. 导航矩阵：媒体库/播放页/剪辑台显式跳转与来源页返回 ----------
+            ShowLibraryView();
+            ShellPage libraryPage = _nav.Page;
+            Visibility libraryQualityVisibility = QualityPanel.Visibility;
+            bool libQualityHidden = libraryQualityVisibility != Visibility.Visible;
+            bool libraryClean = libraryPage == ShellPage.Library && libQualityHidden
+                && PlayerRoot.Visibility != Visibility.Visible && LibraryRoot.Visibility == Visibility.Visible;
+            LibraryView.Workspace.ViewModel.SetEditField("Rating", "4");
+            string oldRatingText = LibraryView.Workspace.ViewModel.EditDraft.GetText("Rating");
+            LibraryView.SimulateRatingClickForSelfTest(3 * 34 + 20); // 第 4 颗星右半 → 8 分
+            string starRatingText = LibraryView.Workspace.ViewModel.EditDraft.GetText("Rating");
+            LibraryView.SimulateRatingClickForSelfTest(3 * 34 + 20); // 再点同一位置清空
+            string clearedRatingText = LibraryView.Workspace.ViewModel.EditDraft.GetText("Rating");
+            bool starsOk = oldRatingText == "4" && starRatingText == "8" && clearedRatingText == "";
+            LibraryView.Workspace.ViewModel.SetEditField("Rating", "");
+            bool hasActivityList = LibraryView.HasNamedControl("ActivityList"), hasRecentEntries = LibraryView.HasNamedControl("RecentEntriesList");
+            bool hasFavoriteCheck = LibraryView.HasNamedControl("FavoriteCheck"), hasRatingBox = LibraryView.HasNamedControl("RatingBox");
+            bool hasRatingStars = LibraryView.HasNamedControl("RatingStars");
+            bool homeClean = !hasActivityList && hasRecentEntries;
+            bool favoriteRemovedInUi = !hasFavoriteCheck && !hasRatingBox && hasRatingStars;
+            report.AddCheck("媒体库页面：画质档位隐藏、主页无最近活动、收藏移除、评分星星可点可清空",
+                libQualityHidden && libraryClean && starsOk && homeClean && favoriteRemovedInUi,
+                $"QualityPanel.Visible={libraryQualityVisibility}，页面={libraryPage}，评分旧值=「{oldRatingText}」点星后=「{starRatingText}」再点清空=「{clearedRatingText}」，" +
+                $"ActivityList存在={hasActivityList}，RecentEntries存在={hasRecentEntries}，" +
+                $"FavoriteCheck存在={hasFavoriteCheck}，RatingBox存在={hasRatingBox}，RatingStars存在={hasRatingStars}");
+
+            // 从媒体库进入剪辑台 → 点顶栏「剪辑台」不退出、仍编辑中 → 点顶栏「媒体库」回媒体库 → 点顶栏「播放」去播放页而不是剪辑台
+            await OpenEntryInEditorAsync(afterReprobe);
+            await WaitUntilAsync(() => _edit.IsEditing, 8000, 30);
+            ShellPage editEntryPage = _nav.Page;
+            bool editStarted = _edit.IsEditing && editEntryPage == ShellPage.Edit && QualityPanel.Visibility == Visibility.Visible;
+            OnEditNavClick(this, new RoutedEventArgs());
+            ShellPage editStayPage = _nav.Page;
+            Visibility editStayPanel = EditPanel.Visibility;
+            bool editStay = _edit.IsEditing && editStayPage == ShellPage.Edit && editStayPanel == Visibility.Visible;
+            ShowLibraryView();
+            ShellPage backLibraryPage = _nav.Page;
+            Visibility backLibraryQuality = QualityPanel.Visibility;
+            bool backToLibrary = backLibraryPage == ShellPage.Library && LibraryRoot.Visibility == Visibility.Visible
+                && PlayerRoot.Visibility != Visibility.Visible && !_edit.IsEditing && backLibraryQuality != Visibility.Visible;
+            GoPlayerFromNav();
+            ShellPage navPlayerPage = _nav.Page;
+            Visibility navPlayerEditPanel = EditPanel.Visibility, navPlayerQuality = QualityPanel.Visibility;
+            bool playerNotEdit = navPlayerPage == ShellPage.Player && PlayerRoot.Visibility == Visibility.Visible
+                && navPlayerEditPanel != Visibility.Visible && navPlayerQuality == Visibility.Visible
+                && LibraryRoot.Visibility != Visibility.Visible && !_edit.IsEditing;
+            report.AddCheck("导航：剪辑中点剪辑台保持不动，点媒体库回媒体库，再点播放进播放页而非剪辑台",
+                editStarted && editStay && backToLibrary && playerNotEdit,
+                $"进入剪辑={editStarted}，再点剪辑台保持={editStay}，点媒体库回媒体库={backToLibrary}，点播放进播放页={playerNotEdit}（页面={navPlayerPage}，EditPanel={navPlayerEditPanel}，QualityPanel={navPlayerQuality}）");
+
+            // 从播放页进剪辑台 → 退出回播放页（来源页返回）
+            _ = await EnterEditModeAsync();
+            ShellPage editOriginPage = _nav.EditReturnPage;
+            bool fromPlayerToEdit = _edit.IsEditing && _nav.Page == ShellPage.Edit && editOriginPage == ShellPage.Player;
+            ExitEditMode();
+            ShellPage exitPage = _nav.Page;
+            Visibility exitEditPanel = EditPanel.Visibility;
+            bool exitToPlayer = !_edit.IsEditing && exitPage == ShellPage.Player && PlayerRoot.Visibility == Visibility.Visible
+                && exitEditPanel != Visibility.Visible;
+            report.AddCheck("导航：播放页进剪辑台，退出回播放页", fromPlayerToEdit && exitToPlayer,
+                $"进入剪辑={fromPlayerToEdit}（来源页={editOriginPage}），退出后页面={exitPage}，EditPanel={exitEditPanel}");
+            ShowLibraryView();
 
             // ---------- 8c. 窗口拖放：AllowDrop + 落点处理器 ----------
             ShowLibraryView();

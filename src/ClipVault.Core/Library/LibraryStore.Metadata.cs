@@ -396,13 +396,12 @@ public sealed partial class LibraryStore
 
     // ---------------------------------------------------------------- 主页
 
-    public HomeSummary GetHomeSummary(int activityLimit = 20, int recentLimit = 8)
+    public HomeSummary GetHomeSummary(int recentLimit = 8)
     {
-        if (activityLimit < 0) activityLimit = 0;
         if (recentLimit < 0) recentLimit = 0;
         using var conn = Open();
         long total = 0;
-        int online = 0, missing = 0, pending = 0, watched = 0, favorite = 0, rated = 0;
+        int online = 0, missing = 0, pending = 0, watched = 0, rated = 0;
         double totalDuration = 0;
         long totalSize = 0;
         double? avgRating = null;
@@ -413,7 +412,6 @@ public sealed partial class LibraryStore
             "COALESCE(SUM(CASE WHEN file_status='pending' THEN 1 ELSE 0 END),0), " +
             "COALESCE(SUM(duration),0), COALESCE(SUM(file_size),0), " +
             "COALESCE(SUM(CASE WHEN watched<>0 THEN 1 ELSE 0 END),0), " +
-            "COALESCE(SUM(CASE WHEN favorite<>0 THEN 1 ELSE 0 END),0), " +
             "COALESCE(SUM(CASE WHEN rating IS NOT NULL THEN 1 ELSE 0 END),0), AVG(rating) FROM entries"))
         using (var r = cmd.ExecuteReader())
         {
@@ -426,33 +424,14 @@ public sealed partial class LibraryStore
                 totalDuration = r.GetDouble(4);
                 totalSize = r.GetInt64(5);
                 watched = r.GetInt32(6);
-                favorite = r.GetInt32(7);
-                rated = r.GetInt32(8);
-                if (!r.IsDBNull(9)) avgRating = r.GetDouble(9);
+                rated = r.GetInt32(7);
+                if (!r.IsDBNull(8)) avgRating = r.GetDouble(8);
             }
         }
         int Count(string sql)
         {
             object? v = Scalar(conn, null, sql);
             return v is null or DBNull ? 0 : Convert.ToInt32(v, CultureInfo.InvariantCulture);
-        }
-        var activities = new List<ActivityItem>();
-        if (activityLimit > 0)
-        {
-            using var cmd = Cmd(conn, null,
-                "SELECT id, kind, entry_id, summary, created_at FROM activities ORDER BY id DESC LIMIT $limit", ("$limit", activityLimit));
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                activities.Add(new ActivityItem
-                {
-                    Id = r.GetInt64(0),
-                    Kind = r.GetString(1),
-                    EntryId = r.IsDBNull(2) ? null : r.GetInt64(2),
-                    Summary = r.GetString(3),
-                    CreatedAt = r.GetString(4),
-                });
-            }
         }
         var recentEntries = new List<LibraryEntry>();
         if (recentLimit > 0)
@@ -476,10 +455,8 @@ public sealed partial class LibraryStore
             SeriesCount = Count("SELECT COUNT(*) FROM series"),
             PublisherCount = Count("SELECT COUNT(*) FROM publishers"),
             WatchedCount = watched,
-            FavoriteCount = favorite,
             RatedCount = rated,
             AverageRating = avgRating,
-            RecentActivities = activities,
             RecentEntries = recentEntries,
         };
     }

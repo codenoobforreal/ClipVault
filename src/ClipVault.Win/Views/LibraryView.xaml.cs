@@ -20,7 +20,6 @@ public sealed partial class LibraryView : UserControl
 {
     private const string UnlinkedHint = "该条目尚未关联原片，请先点击「关联本地文件…」";
 
-    public event Action? BackToPlayerRequested;
     public event Action<LibraryEntry>? OpenInPlayerRequested;
     public event Action<LibraryEntry>? EditRequested;
     public event Action<LibraryEntry>? SystemOpenRequested;
@@ -34,7 +33,6 @@ public sealed partial class LibraryView : UserControl
     /// <summary>宿主窗口句柄：WinUI 3 选择器与对话框需经 InitializeWithWindow 挂到顶层窗口。</summary>
     public nint OwnerHwnd { get; set; }
 
-    private readonly ObservableCollection<ActivityItem> _activities = new();
     private readonly ObservableCollection<LibraryEntry> _recentEntries = new();
     private readonly ObservableCollection<LibraryEntry> _personActorEntries = new();
     private readonly ObservableCollection<LibraryEntry> _personDirectorEntries = new();
@@ -54,11 +52,11 @@ public sealed partial class LibraryView : UserControl
         Navigator = new LibraryNavigator(Workspace);
         InitializeComponent();
         InitEditFieldControls();
+        SizeChanged += (_, _) => ApplyResponsiveLayout();
         InitFilterComboItems();
         InitPageSizeOptions();
         NavBreadcrumb.ItemsSource = _breadcrumbs;
         EntryList.ItemsSource = Vm.Entries;
-        ActivityList.ItemsSource = _activities;
         RecentEntriesList.ItemsSource = _recentEntries;
         PersonActorList.ItemsSource = _personActorEntries;
         PersonDirectorList.ItemsSource = _personDirectorEntries;
@@ -235,6 +233,77 @@ public sealed partial class LibraryView : UserControl
         UpdateBrowseEmptyHint();
     }
 
+    // ---------------------------------------------------------------- 自测接缝
+
+    internal bool HasNamedControl(string name) => FindName(name) is not null;
+
+    internal void SimulateRatingClickForSelfTest(double x) => RatingStars.ApplyPointerAt(x);
+
+    // ---------------------------------------------------------------- 响应式布局（紧凑 <1080 / 标准 / 宽屏 ≥1440）
+
+    private bool _compactHomeStats;
+
+    private void ApplyResponsiveLayout()
+    {
+        if (ActionBarGrid is null) return;
+        double width = ActualWidth > 0 ? ActualWidth : 1200;
+        bool compact = width < 1080, wide = width >= 1440;
+
+        // 操作栏：窄窗口把次要备份/重定位操作收进「更多」菜单，避免横向溢出
+        (RelocateHistoryButton.Visibility, RelocateDirectoryButton.Visibility, ExportBackupButton.Visibility,
+            ImportBackupButton.Visibility, OverflowActionsButton.Visibility) = compact
+            ? (Visibility.Collapsed, Visibility.Collapsed, Visibility.Collapsed, Visibility.Collapsed, Visibility.Visible)
+            : (Visibility.Visible, Visibility.Visible, Visibility.Visible, Visibility.Visible, Visibility.Collapsed);
+        if (CountTextBlock is not null)
+            CountTextBlock.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+
+        double margin = compact ? 12 : 20;
+        HomeContentPanel.Margin = new Thickness(margin, 12, margin, 16);
+        HomeContentPanel.MaxWidth = wide ? 1600 : 1180;
+        HomeContentPanel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        double detailMax = wide ? 1400 : 1080;
+        foreach (var panel in new[] { EntryDetailContentPanel, PersonContentPanel, EntityContentPanel })
+        {
+            panel.Margin = new Thickness(margin, 12, margin, 16);
+            panel.MaxWidth = detailMax;
+            panel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        }
+
+        ApplyHomeStatsLayout(compact);
+        RecentEntriesList.MaxHeight = compact ? 240 : wide ? 480 : 330;
+        HomeSearchBox.Width = compact ? Math.Max(240, width - 330) : wide ? 640 : 520;
+        EntryCoverBorder.Width = compact ? 180 : 240;
+        EntryCoverBorder.Height = compact ? 105 : 140;
+        PersonActorList.MaxHeight = compact ? 220 : wide ? 420 : 280;
+        PersonDirectorList.MaxHeight = compact ? 220 : wide ? 420 : 280;
+        EntityWorksList.MaxHeight = compact ? 320 : wide ? 600 : 460;
+    }
+
+    private void ApplyHomeStatsLayout(bool compact)
+    {
+        if (HomeStatsGrid is null || _compactHomeStats == compact) return;
+        _compactHomeStats = compact;
+        if (compact)
+        {
+            while (HomeStatsGrid.RowDefinitions.Count < 3)
+                HomeStatsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            while (HomeStatsGrid.ColumnDefinitions.Count < 4)
+                HomeStatsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        }
+        PlaceStat(StatTotalCard, 0, 0, 1);
+        PlaceStat(StatDurationCard, 0, 1, 1);
+        PlaceStat(StatPeopleCard, compact ? 1 : 0, compact ? 0 : 2, 1);
+        PlaceStat(StatTaxonomyCard, compact ? 1 : 0, compact ? 1 : 3, 1);
+        PlaceStat(StatRatingCard, compact ? 2 : 1, 0, compact ? 2 : 4);
+    }
+
+    private static void PlaceStat(FrameworkElement card, int row, int column, int columnSpan)
+    {
+        Grid.SetRow(card, row);
+        Grid.SetColumn(card, column);
+        Grid.SetColumnSpan(card, columnSpan);
+    }
+
     private async Task RefreshCurrentPageDataAsync() => await Navigator.RefreshCurrentAsync();
 
     // ---------------------------------------------------------------- 主页
@@ -249,14 +318,11 @@ public sealed partial class LibraryView : UserControl
         StatPeopleText.Text = summary.PeopleCount.ToString("N0", CultureInfo.InvariantCulture);
         StatPeopleSubText.Text = $"演员 {summary.ActorCount} · 导演 {summary.DirectorCount}";
         StatTaxonomyText.Text = $"类别 {summary.CategoryCount} · 系列 {summary.SeriesCount} · 出版商 {summary.PublisherCount}";
-        StatWatchText.Text = $"已看 {summary.WatchedCount} · 收藏 {summary.FavoriteCount}";
+        StatWatchText.Text = $"已看 {summary.WatchedCount}";
         StatRatingText.Text = summary.AverageRating is double avg
             ? $"平均 {avg:0.0} / 10（{summary.RatedCount} 条已评分）"
             : "暂无评分";
         StatExtraText.Text = $"预览图/人员图片随备份导出 · 视频不导出";
-        _activities.Clear();
-        foreach (var item in summary.RecentActivities)
-            _activities.Add(item);
         _recentEntries.Clear();
         foreach (var entry in summary.RecentEntries)
             _recentEntries.Add(entry);
@@ -271,7 +337,6 @@ public sealed partial class LibraryView : UserControl
         AddHomeScopeLink($"丢失 {summary.MissingCount}", BrowseScope.FileStatus(LibraryStore.StatusMissing));
         AddHomeScopeLink($"待关联 {summary.PendingCount}", BrowseScope.FileStatus(LibraryStore.StatusPending));
         AddHomeScopeLink($"已看 {summary.WatchedCount}", BrowseScope.Watched());
-        AddHomeScopeLink($"收藏 {summary.FavoriteCount}", BrowseScope.Favorite());
         AddHomeScopeLink($"已评分 {summary.RatedCount}", BrowseScope.Rated());
     }
 
@@ -307,12 +372,6 @@ public sealed partial class LibraryView : UserControl
         if (e.Key != VirtualKey.Enter) return;
         e.Handled = true;
         await DoHomeSearchAsync();
-    }
-
-    private async void OnActivityItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is ActivityItem { EntryId: long id })
-            await Navigator.GoAsync(LibraryNavTarget.Entry(id));
     }
 
     private async void OnRecentEntryClick(object sender, ItemClickEventArgs e)
@@ -492,8 +551,6 @@ public sealed partial class LibraryView : UserControl
             AddScopeLink(EntryMetaLinksPanel, "已看", BrowseScope.Watched());
         else
             AddPlainText(EntryMetaLinksPanel, "未看");
-        if (e.Favorite)
-            AddScopeLink(EntryMetaLinksPanel, "收藏", BrowseScope.Favorite());
         AddScopeLink(EntryMetaLinksPanel, e.SubtitleDisplay, BrowseScope.Subtitle(e.HasSubtitles));
         AddScopeLink(EntryMetaLinksPanel, "状态：" + e.StatusText, BrowseScope.FileStatus(e.FileStatus));
     }
@@ -1046,6 +1103,10 @@ public sealed partial class LibraryView : UserControl
                     box.Text = value;
             }
             var draft = Vm.EditDraft;
+            int? draftRating = int.TryParse(draft.GetText("Rating"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedRating)
+                ? parsedRating : null;
+            if (RatingStars.Value != draftRating)
+                RatingStars.Value = draftRating;
             foreach (var field in EntryMetadataDraft.Fields)
             {
                 if (field.Kind == MetadataFieldKind.Flag)
@@ -1096,6 +1157,12 @@ public sealed partial class LibraryView : UserControl
 
     private void InitEditFieldControls()
     {
+        RatingStars.ValueChanged += (_, _) =>
+        {
+            if (_syncingVm) return;
+            int? rating = RatingStars.Value;
+            Vm.SetEditField("Rating", rating is int v ? v.ToString(CultureInfo.InvariantCulture) : "");
+        };
         foreach (var field in EntryMetadataDraft.Fields)
         {
             if (field.Kind == MetadataFieldKind.Flag)
@@ -1154,6 +1221,15 @@ public sealed partial class LibraryView : UserControl
         => controlName.EndsWith(suffix, StringComparison.Ordinal) ? controlName[..^suffix.Length] : "";
 
     private void OnFilterBoxTextChanged(object sender, TextChangedEventArgs e) => OnInputTextChanged((TextBox)sender);
+
+    private void OnReleaseDateLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not TextBox box || _syncingVm) return;
+        string text = box.Text ?? "";
+        if (text.Trim().Length == 0) return;
+        if (EntryMetadataRules.TryNormalizeReleaseDate(text, out string normalized, out _) && normalized != text)
+            box.Text = normalized;
+    }
 
     private void OnEditBoxTextChanged(object sender, TextChangedEventArgs e)
     {
@@ -1274,7 +1350,6 @@ public sealed partial class LibraryView : UserControl
         await Workspace.ImportBackupAsync(ImportMode.Replace);
         await RefreshCurrentPageDataAsync();
     }
-    private void OnBackToPlayerClick(object sender, RoutedEventArgs e) => BackToPlayerRequested?.Invoke();
     private async void OnSearchClick(object sender, RoutedEventArgs e)
     {
         await Workspace.ApplyFilterAsync();

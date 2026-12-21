@@ -565,7 +565,7 @@ public sealed class LibraryWorkspace
         var store = _store;
         return store == null
             ? Task.FromResult<HomeSummary?>(null)
-            : Task.Run<HomeSummary?>(() => store.GetHomeSummary(activityLimit, recentLimit));
+            : Task.Run<HomeSummary?>(() => store.GetHomeSummary(recentLimit));
     }
 
     public Task<LibraryEntry?> LoadEntryAsync(long id)

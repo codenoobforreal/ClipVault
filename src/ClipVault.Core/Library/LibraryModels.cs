@@ -15,7 +15,6 @@ public sealed class EntryMetadata
     public string Magnet { get; set; } = "";
     public string SubtitleMode { get; set; } = LibraryStore.SubtitleModeAuto;
     public bool Watched { get; set; }
-    public bool Favorite { get; set; }
     public string Notes { get; set; } = "";
     /// <summary>视频内容描述；与录入备注分开保存和检索。</summary>
     public string Content { get; set; } = "";
@@ -43,7 +42,6 @@ public sealed class EntryMetadata
         Magnet = e.Magnet,
         SubtitleMode = e.SubtitleMode,
         Watched = e.Watched,
-        Favorite = e.Favorite,
         Notes = e.Notes,
         Content = e.Content,
         AudioLanguage = e.AudioLanguage,
@@ -143,7 +141,7 @@ public sealed class ActivityItem
     }
 }
 
-/// <summary>媒体库主页总览：库存统计、最近活动与最近更新条目。</summary>
+/// <summary>媒体库主页总览：库存统计与最近更新条目。</summary>
 public sealed class HomeSummary
 {
     public long TotalEntries { get; init; }
@@ -159,10 +157,8 @@ public sealed class HomeSummary
     public int SeriesCount { get; init; }
     public int PublisherCount { get; init; }
     public int WatchedCount { get; init; }
-    public int FavoriteCount { get; init; }
     public int RatedCount { get; init; }
     public double? AverageRating { get; init; }
-    public List<ActivityItem> RecentActivities { get; init; } = new();
     public List<LibraryEntry> RecentEntries { get; init; } = new();
 }
 

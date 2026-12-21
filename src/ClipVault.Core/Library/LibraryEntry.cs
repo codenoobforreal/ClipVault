@@ -56,7 +56,6 @@ public sealed class LibraryEntry
     public bool Watched { get; set; }
     public string LastWatchedAt { get; set; } = "";
     public int WatchCount { get; set; }
-    public bool Favorite { get; set; }
     public string Notes { get; set; } = "";
     /// <summary>视频内容描述；与备注分开保存和检索。</summary>
     public string Content { get; set; } = "";
@@ -95,7 +94,6 @@ public sealed class LibraryEntry
     public string SubtitleDisplay => HasSubtitles ? "有字幕" : "无字幕";
     public string RatingDisplay => Rating is int rating ? $"{rating}/10" : "未评分";
     public string WatchedDisplay => Watched ? "已看" : "未看";
-    public string FavoriteDisplay => Favorite ? "已收藏" : "";
     public string ExtendedSummary => string.Join(" · ", new[]
     {
         string.IsNullOrWhiteSpace(TitleZh) ? "" : TitleZh,
@@ -103,7 +101,6 @@ public sealed class LibraryEntry
         Rating is int r ? $"评分 {r}/10" : "",
         string.IsNullOrWhiteSpace(SeriesName) ? "" : "系列 " + SeriesName,
         string.IsNullOrWhiteSpace(PublisherName) ? "" : PublisherName,
-        Favorite ? "已收藏" : "",
         Watched ? "已看" : "",
         SubtitleDisplay,
     }.Where(x => x.Length > 0));
@@ -131,7 +128,7 @@ public sealed class LibraryEntry
     public string LastEditedDisplay
         => LastEditedAt.Length > 0 ? "最近剪辑：" + ActivityItem.FormatLocal(LastEditedAt) : "最近剪辑：尚未剪辑";
 
-    /// <summary>列表行可点击字段（评分/已看/收藏/字幕/演员/导演/类别/系列/出版商）。</summary>
+    /// <summary>列表行可点击字段（评分/已看/字幕/演员/导演/类别/系列/出版商）。</summary>
     public List<EntryLink> QuickLinks
     {
         get
@@ -139,7 +136,6 @@ public sealed class LibraryEntry
             var links = new List<EntryLink>();
             if (Rating is int rating) links.Add(new EntryLink($"评分 {rating}/10", BrowseScope.Rating(rating)));
             if (Watched) links.Add(new EntryLink("已看", BrowseScope.Watched()));
-            if (Favorite) links.Add(new EntryLink("收藏", BrowseScope.Favorite()));
             links.Add(new EntryLink(HasSubtitles ? "有字幕" : "无字幕", BrowseScope.Subtitle(HasSubtitles)));
             for (int i = 0; i < Actors.Count && i < ActorIds.Count; i++)
                 links.Add(new EntryLink("演员：" + Actors[i], BrowseScope.Person(ActorIds[i], Actors[i], LibraryStore.RoleActor)));

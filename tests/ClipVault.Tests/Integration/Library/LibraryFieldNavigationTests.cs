@@ -90,7 +90,6 @@ public sealed class LibraryFieldNavigationTests
             (BrowseScope.Rating(9), 1),
             (BrowseScope.Rated(), 2),
             (BrowseScope.Watched(), 1),
-            (BrowseScope.Favorite(), 0),
             (BrowseScope.Subtitle(true), 1),
             (BrowseScope.Subtitle(false), 1),
             (BrowseScope.FileStatus(LibraryStore.StatusPending), 2),
