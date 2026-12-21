@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="..\..\build\ClipVault.Strict.props" />
+
   <PropertyGroup>
-    <!-- 应用基础 TFM 与公共严格档来自根目录 Directory.Build.props；测试工程只配运行设置 -->
-    <TargetFramework>$(ClipVaultBaseTfm)</TargetFramework>
+    <!-- 应用基础 TFM 与公共严格档来自 build/ClipVault.Strict.props；测试工程只配运行设置 -->
+    <TargetFramework>net11.0</TargetFramework>
     <!-- 默认只跑快速套件（Unit + Integration）；真实媒体工具集用 filter 参数显式运行 -->
     <RunSettingsFilePath>$(MSBuildThisFileDirectory)ClipVault.Tests.runsettings</RunSettingsFilePath>
   </PropertyGroup>

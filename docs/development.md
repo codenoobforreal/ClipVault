@@ -9,6 +9,8 @@ src/ClipVault.Core/   核心层：媒体库(SQLite/FTS5)、备份、剪辑规划
 src/ClipVault.Win/    Windows 壳：WinUI 3 窗口与视图、播放/剪辑控制器、真实窗口自测
 tests/ClipVault.Tests/ MSTest 测试（Unit / Integration / EndToEnd 三层）
 scripts/              工具脚本，全部是 C# file-based app（dotnet run <脚本>.cs -- …）
+tools/ClipVault.Analyzers/  仓库级 Roslyn 分析器（CLV0001–CLV0010，编译期强制代码语义规则；不随应用分发)
+build/ClipVault.Strict.props  三个 .NET 工程的公共属性（TFM、严格档、审计、锁文件）；显式 Import，避免被 file-based app 脚本继承
 .agents/skills/       项目技能：verify-clipvault（验证与取证）、correct（防复发规则维护）
 docs/                 需求与架构、开发文档、ADR、发布说明、agent 约定；索引见 docs/README.md
 runtime/              本地放置的 FFmpeg 与 libmpv 二进制（不入库，见 runtime/libmpv/README.md）
@@ -85,6 +87,8 @@ dotnet run scripts/pack-zip.cs    # 生成 dist/ClipVault-v<tag>.zip（要求 HE
 | `scripts/make-testdata.cs` | 生成两个 4K 测试片到 `testdata/` |
 | `scripts/gate.cs` | 静态门禁（`--fast` / `--full` / `--fresh`） |
 | `scripts/check-repeated-mistakes.cs` | 防复发规则检查（pre-commit 钩子也调用它） |
+
+代码语义类防复发规则不在这里扫描，而是由 `tools/ClipVault.Analyzers` 在编译期以 `CLV0001`–`CLV0010` 报错（`src/` 两个工程以 `OutputItemType="Analyzer"` 引用）。新增此类规则时改分析器 + 在 `docs/development.md`/`AGENTS.md` 记一行；只有编译器看不见的东西（XAML、文档、二进制、git 配置）才写进上面的脚本。
 | `scripts/pack.cs` | 打包绿色目录 `dist/ClipVault` |
 | `scripts/pack-zip.cs` | 生成用户发布 zip |
 

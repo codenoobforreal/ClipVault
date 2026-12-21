@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <Import Project="..\..\build\ClipVault.Strict.props" />
+
   <PropertyGroup>
-    <TargetFramework>$(ClipVaultBaseTfm)</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <AssemblyName>ClipVault.Core</AssemblyName>
     <RootNamespace>ClipVault</RootNamespace>
     <!-- 仅 LibraryImport 生成的 UTF-8 封送代码需要 unsafe；应用代码本身不写 unsafe 块 -->
@@ -17,6 +19,12 @@
     <!-- WinUI 壳（AssemblyName=ClipVault）的视图自测直接构造 Verification 模块；测试工程访问 internal 纯逻辑 -->
     <InternalsVisibleTo Include="ClipVault" />
     <InternalsVisibleTo Include="ClipVault.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 仓库级代码语义规则（进程边界/UI 线程 I/O/视频扩展名等）以分析器形式在编译期强制 -->
+    <ProjectReference Include="..\..\tools\ClipVault.Analyzers\ClipVault.Analyzers.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

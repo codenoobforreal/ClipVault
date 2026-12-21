@@ -6,7 +6,7 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 
 - 用户安装与使用：`README.md`；开发、构建、测试/门禁、验证、打包与发布命令：`docs/development.md`；模块职责与接缝：`docs/architecture.md`；需求与选型：`docs/project-summary.md`；测试分层：`docs/test-architecture.md`；全量文档索引：`docs/README.md`。
 - Agent 任务文档（按需）：`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`、`docs/agents/domain.md`。
-- 防复发规则清单、强制方式与 `--ref` 验证：见 `scripts/check-repeated-mistakes.cs` 头部注释（pre-commit 自动运行）；本文件不重复。
+- 防复发规则分两层：**代码语义规则**（进程边界、UI 线程 I/O、视频扩展名、关键帧会话/默认值、自测 shell 边界与证据快照、设置对话框 clone、禁用 pragma）由 `tools/ClipVault.Analyzers` 的 CLV0001–CLV0010 在编译期强制，改坏即编译失败；**非 C# 面规则**（XAML 无障碍/字号、颜色 token、FFmpeg 成套、严格档、脚本引用、凭据与私钥、特性图契约、提交信息）在 `scripts/check-repeated-mistakes.cs` 头部注释里列全，pre-commit 自动运行。两处清单都是唯一来源，本文件不重复。
 
 ## 协作约定
 

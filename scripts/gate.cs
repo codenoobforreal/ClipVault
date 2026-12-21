@@ -87,7 +87,7 @@ string[] formatProjects = [winProj, coreProj, testProj];
 string[] formatRel = ["src/ClipVault.Win/ClipVault.Win.csproj", "src/ClipVault.Core/ClipVault.Core.csproj", "tests/ClipVault.Tests/ClipVault.Tests.csproj"];
 
 // 步骤输入集合：只声明影响该步结论的文件/目录；拿不准归属的新输入就加进对应步骤（宁可多失效，不可漏失效）。
-string[] rootConfigFiles = ["global.json", "ClipVault.slnx", ".editorconfig", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
+string[] rootConfigFiles = ["global.json", "ClipVault.slnx", ".editorconfig", "build/ClipVault.Strict.props", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
 string[] codeDirs = ["src", "tests"];
 string[] winDirs = ["src"];
 string[] runtimeDirs = ["runtime/ffmpeg"];

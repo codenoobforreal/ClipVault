@@ -30,7 +30,7 @@ Then fix the most frequent classes now, one commit each. Prove each new check fa
 
 ## Keep rules enforced
 
-The rule list lives only in the header of `scripts/check-repeated-mistakes.cs`; do not duplicate it in `AGENTS.md`. When the operator corrects you, fix the mistake and add or extend the check; if the rule was already there and nothing enforces it, fix it at the highest level in the same change. Drop a rule once its mistake can't happen. **Reply:** each class with its evidence, the level you picked, and why a higher level didn't work.
+The rule list lives in two places, each the single source for its layer: C# semantic rules are `CLV0001`–`CLV0010` in `tools/ClipVault.Analyzers` (compile-time errors, proven against real mistakes), everything the compiler cannot see (XAML, docs, binaries, git config, commit messages) is numbered in the header of `scripts/check-repeated-mistakes.cs`. Do not duplicate either list in `AGENTS.md`. When the operator corrects you, fix the mistake and add or extend the check at the highest level that works — a Roslyn diagnostic for anything expressible in the syntax/semantic model, a script rule only for non-C# surfaces; if the rule was already there and nothing enforces it, fix it at the highest level in the same change. Drop a rule once its mistake can't happen. **Reply:** each class with its evidence, the level you picked, and why a higher level didn't work.
 
 ## 本仓库专有规则（ClipVault）
 

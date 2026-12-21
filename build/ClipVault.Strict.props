@@ -1,11 +1,10 @@
 <Project>
 
-  <!-- 工程公共属性的唯一来源：TFM、严格档、审计与锁文件策略。
-       src/ 与 tests/ 下的工程自动继承；新的工具工程放在别的目录树时，用该目录自己的
-       Directory.Build.props 阻断继承（MSBuild 只取最近的这一个文件）。 -->
+  <!-- 三个 .NET 工程（Core / Win / Tests）公共属性的唯一来源：严格档、审计与锁文件策略（TFM 仍写在各自 csproj 的字面量里：gate/pack/pack-zip/control_clipvault 直接解析 XML，不展开 MSBuild 属性）。
+       故意放在 build/ 并显式 Import，而不是根目录 Directory.Build.props：根 props 会被
+       scripts/ 与 .agents/ 下的 C# file-based app 继承，把严格档（TreatWarningsAsErrors + AnalysisMode）
+       和锁文件写进辅助脚本，导致脚本运行被 CA/IDE 诊断拦住、仓库里冒出 packages.lock.json。 -->
   <PropertyGroup>
-    <ClipVaultBaseTfm>net11.0</ClipVaultBaseTfm>
-    <ClipVaultWinTfm>$(ClipVaultBaseTfm)-windows10.0.19041.0</ClipVaultWinTfm>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
