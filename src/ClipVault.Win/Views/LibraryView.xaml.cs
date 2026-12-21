@@ -68,6 +68,7 @@ public sealed partial class LibraryView : UserControl
         Navigator.Changed += OnNavigationChanged;
         SyncVmState();
         RenderNavigation(Navigator.Snapshot);
+        ApplyResponsiveLayout();
     }
 
     // ---------------------------------------------------------------- 页面导航
@@ -249,9 +250,50 @@ public sealed partial class LibraryView : UserControl
 
     internal void SimulateRatingClickForSelfTest(double x) => RatingStars.ApplyPointerAt(x);
 
+    internal double ViewportWidth => ActualWidth;
+
+    internal double HomeFillRatio => ActualWidth > 0 ? HomeContentPanel.ActualWidth / ActualWidth : 0;
+
+    internal double DetailFillRatio => ActualWidth > 0 ? EntryDetailContentPanel.ActualWidth / ActualWidth : 0;
+
+    internal double PersonFillRatio => ActualWidth > 0 ? PersonContentPanel.ActualWidth / ActualWidth : 0;
+
+    internal double EntityFillRatio => ActualWidth > 0 ? EntityContentPanel.ActualWidth / ActualWidth : 0;
+
+    internal double HomeContentLeftMargin => HomeContentPanel.TransformToVisual(this).TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+
+    internal double HomeContentWidth => HomeContentPanel.ActualWidth;
+
+    internal double DetailContentWidth => EntryDetailContentPanel.ActualWidth;
+
+    internal double PersonContentWidth => PersonContentPanel.ActualWidth;
+
+    internal double EntityContentWidth => EntityContentPanel.ActualWidth;
+
+    internal int FilterFieldColumns => _filterFieldColumns;
+
+    internal int HomeStatColumns => _homeStatsColumns;
+
+    internal int EntryViewCardColumns => _entryViewCardColumns;
+
+    internal bool PageHorizontalScrollDisabled =>
+        HomePanel.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled
+        && EntryDetailScroll.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled
+        && PersonPagePanel.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled
+        && EntityPagePanel.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled;
+
     // ---------------------------------------------------------------- 响应式布局（紧凑 <1080 / 标准 / 宽屏 ≥1440）
 
-    private bool _compactHomeStats;
+    private int _homeStatsColumns;
+    private int _filterFieldColumns;
+    private int _entryViewCardColumns;
+    private int _personWorksColumns;
+
+    private static readonly string[] FilterFieldNames =
+    [
+        "FilterCodeField", "FilterActorField", "FilterDirectorField", "FilterCategoryField", "FilterDurationField",
+        "FilterResolutionField", "FilterVideoCodecField", "FilterAudioCodecField", "FilterFileStatusField", "FilterEntryFlagField",
+    ];
 
     private void ApplyResponsiveLayout()
     {
@@ -267,52 +309,124 @@ public sealed partial class LibraryView : UserControl
         if (CountTextBlock is not null)
             CountTextBlock.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
-        double margin = compact ? 12 : wide ? 24 : 20;
-        HomeContentPanel.Margin = new Thickness(margin, 12, margin, 16);
-        HomeContentPanel.MaxWidth = wide ? 1600 : 1180;
-        HomeContentPanel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        double detailMax = compact ? 1080 : wide ? 1680 : 1280;
+        // 所有页面强制铺满可用宽度：只留统一外边距，不做 MaxWidth 居中/左对齐
+        double leftRight = compact ? 12 : wide ? 24 : 20;
+        double top = compact ? 12 : wide ? 20 : 16;
+        double bottom = compact ? 16 : wide ? 24 : 20;
+        HomeContentPanel.Margin = new Thickness(leftRight, top, leftRight, bottom);
+        HomeContentPanel.MaxWidth = double.PositiveInfinity;
+        HomeContentPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
         foreach (var panel in new[] { EntryDetailContentPanel, PersonContentPanel, EntityContentPanel })
         {
-            panel.Margin = new Thickness(margin, 12, margin, 24);
-            panel.MaxWidth = detailMax;
-            panel.HorizontalAlignment = HorizontalAlignment.Left;
+            panel.Margin = new Thickness(leftRight, top, leftRight, bottom);
+            panel.MaxWidth = double.PositiveInfinity;
+            panel.HorizontalAlignment = HorizontalAlignment.Stretch;
         }
-        EntryEditHeaderBar.Padding = new Thickness(margin, 10, margin, 10);
+        EntryEditHeaderBar.Padding = new Thickness(leftRight, 10, leftRight, 10);
 
-        ApplyHomeStatsLayout(compact);
-        RecentEntriesList.MaxHeight = compact ? 240 : wide ? 480 : 330;
-        HomeSearchBox.Width = compact ? Math.Max(240, width - 330) : wide ? 640 : 520;
+        ArrangeHomeStats(compact);
+        ArrangeFilterFields(compact ? 2 : 5);
+        ArrangeEntryViewCards(compact ? 1 : wide ? 3 : 2);
+        ArrangePersonWorks(wide ? 2 : 1);
+
+        RecentEntriesList.MaxHeight = compact ? 280 : wide ? 480 : 360;
         EntryCoverBorder.Width = compact ? 180 : 240;
         EntryCoverBorder.Height = compact ? 105 : 140;
-        PersonActorList.MaxHeight = compact ? 220 : wide ? 420 : 280;
-        PersonDirectorList.MaxHeight = compact ? 220 : wide ? 420 : 280;
-        EntityWorksList.MaxHeight = compact ? 320 : wide ? 600 : 460;
+        EntryCoverBorder.Margin = default;
+        PersonActorList.MaxHeight = compact ? 240 : wide ? 420 : 320;
+        PersonDirectorList.MaxHeight = compact ? 240 : wide ? 420 : 320;
+        EntityWorksList.MaxHeight = compact ? 340 : wide ? 600 : 460;
     }
 
-    private void ApplyHomeStatsLayout(bool compact)
+    private void ArrangeHomeStats(bool compact)
     {
-        if (HomeStatsGrid is null || _compactHomeStats == compact) return;
-        _compactHomeStats = compact;
+        int cols = compact ? 2 : 5;
+        if (HomeStatsGrid is null || _homeStatsColumns == cols) return;
+        _homeStatsColumns = cols;
+        int rows = compact ? 3 : 1;
+        RebuildGrid(HomeStatsGrid, cols, rows);
         if (compact)
         {
-            while (HomeStatsGrid.RowDefinitions.Count < 3)
-                HomeStatsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            while (HomeStatsGrid.ColumnDefinitions.Count < 4)
-                HomeStatsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Place(StatTotalCard, 0, 0, 1);
+            Place(StatDurationCard, 0, 1, 1);
+            Place(StatPeopleCard, 1, 0, 1);
+            Place(StatTaxonomyCard, 1, 1, 1);
+            Place(StatRatingCard, 2, 0, 2);
         }
-        PlaceStat(StatTotalCard, 0, 0, 1);
-        PlaceStat(StatDurationCard, 0, 1, 1);
-        PlaceStat(StatPeopleCard, compact ? 1 : 0, compact ? 0 : 2, 1);
-        PlaceStat(StatTaxonomyCard, compact ? 1 : 0, compact ? 1 : 3, 1);
-        PlaceStat(StatRatingCard, compact ? 2 : 1, 0, compact ? 2 : 4);
+        else
+        {
+            Place(StatTotalCard, 0, 0, 1);
+            Place(StatDurationCard, 0, 1, 1);
+            Place(StatPeopleCard, 0, 2, 1);
+            Place(StatTaxonomyCard, 0, 3, 1);
+            Place(StatRatingCard, 0, 4, 1);
+        }
     }
 
-    private static void PlaceStat(FrameworkElement card, int row, int column, int columnSpan)
+    private void ArrangeFilterFields(int cols)
     {
-        Grid.SetRow(card, row);
-        Grid.SetColumn(card, column);
-        Grid.SetColumnSpan(card, columnSpan);
+        if (FilterFieldsGrid is null || _filterFieldColumns == cols) return;
+        _filterFieldColumns = cols;
+        int rows = (FilterFieldNames.Length + cols - 1) / cols;
+        RebuildGrid(FilterFieldsGrid, cols, rows);
+        for (int i = 0; i < FilterFieldNames.Length; i++)
+        {
+            if (FindName(FilterFieldNames[i]) is FrameworkElement field)
+                Place(field, i / cols, i % cols, 1);
+        }
+    }
+
+    private void ArrangeEntryViewCards(int cols)
+    {
+        if (EntryViewCardsGrid is null || _entryViewCardColumns == cols) return;
+        _entryViewCardColumns = cols;
+        int rows = cols switch { 1 => 3, 2 => 2, _ => 1 };
+        RebuildGrid(EntryViewCardsGrid, cols, rows);
+        if (cols == 1)
+        {
+            Place(EntryInfoCard, 0, 0, 1);
+            Place(EntryMediaCard, 1, 0, 1);
+            Place(EntryTechCard, 2, 0, 1);
+        }
+        else if (cols == 2)
+        {
+            Place(EntryInfoCard, 0, 0, 1);
+            Place(EntryMediaCard, 0, 1, 1);
+            Place(EntryTechCard, 1, 0, 2);
+        }
+        else
+        {
+            Place(EntryInfoCard, 0, 0, 1);
+            Place(EntryMediaCard, 0, 1, 1);
+            Place(EntryTechCard, 0, 2, 1);
+        }
+    }
+
+    private void ArrangePersonWorks(int cols)
+    {
+        if (PersonWorksGrid is null || _personWorksColumns == cols) return;
+        _personWorksColumns = cols;
+        int rows = cols == 1 ? 2 : 1;
+        RebuildGrid(PersonWorksGrid, cols, rows);
+        Place(PersonActorWorksPanel, 0, 0, 1);
+        Place(PersonDirectorWorksPanel, cols == 1 ? 1 : 0, cols == 1 ? 0 : 1, 1);
+    }
+
+    private static void RebuildGrid(Grid grid, int columns, int rows)
+    {
+        grid.ColumnDefinitions.Clear();
+        for (int i = 0; i < columns; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Clear();
+        for (int i = 0; i < rows; i++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+    }
+
+    private static void Place(FrameworkElement element, int row, int column, int columnSpan)
+    {
+        Grid.SetRow(element, row);
+        Grid.SetColumn(element, column);
+        Grid.SetColumnSpan(element, columnSpan);
     }
 
     private async Task RefreshCurrentPageDataAsync() => await Navigator.RefreshCurrentAsync();
@@ -654,7 +768,7 @@ public sealed partial class LibraryView : UserControl
     private static void AddPlainText(Panel panel, string text) =>
         panel.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), Opacity = 0.8 });
 
-    private static void FillEntryLinks(StackPanel panel, List<string> names, List<long> ids, Action<long, string> navigate)
+    private static void FillEntryLinks(Panel panel, List<string> names, List<long> ids, Action<long, string> navigate)
     {
         panel.Children.Clear();
         if (names.Count == 0)

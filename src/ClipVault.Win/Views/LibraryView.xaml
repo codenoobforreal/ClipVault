@@ -71,22 +71,22 @@
         </Border>
         <!-- 页面内容 -->
         <Grid Grid.Row="2">
-            <!-- 主页：总览统计 + 全局搜索 + 最近活动 + 最近更新 -->
-            <ScrollViewer x:Name="HomePanel" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="HomeContentPanel" Spacing="16" Margin="20,16,20,20" MaxWidth="1180" HorizontalAlignment="Left">
+            <!-- 主页：总览统计 + 全局搜索 + 快速筛选 + 最近更新（铺满可用宽度） -->
+            <ScrollViewer x:Name="HomePanel" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
+                <StackPanel x:Name="HomeContentPanel" Spacing="16" Margin="20,16,20,20" HorizontalAlignment="Stretch">
                     <StackPanel Spacing="6">
                         <TextBlock Text="媒体库总览" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBox x:Name="HomeSearchBox" AutomationProperties.AutomationId="HomeSearchBox" Width="520" Height="34"
+                        <Grid ColumnSpacing="8" ColumnDefinitions="*,Auto,Auto">
+                            <TextBox x:Name="HomeSearchBox" AutomationProperties.AutomationId="HomeSearchBox" Grid.Column="0" Height="34"
                                      PlaceholderText="全文搜索：标题 / 中文译名 / 编号 / 内容描述 / 系列 / 出版商 / 演员 / 导演 / 类别 / 备注"
                                      KeyDown="OnHomeSearchKeyDown" />
-                            <Button x:Name="HomeSearchButton" AutomationProperties.AutomationId="HomeSearchButton" Content="搜索" Padding="18,6"
+                            <Button x:Name="HomeSearchButton" AutomationProperties.AutomationId="HomeSearchButton" Grid.Column="1" Content="搜索" Padding="18,6"
                                     Click="OnHomeSearchClick" />
-                            <Button x:Name="HomeAllEntriesButton" AutomationProperties.AutomationId="HomeAllEntriesButton" Content="全部条目" Padding="14,6"
+                            <Button x:Name="HomeAllEntriesButton" AutomationProperties.AutomationId="HomeAllEntriesButton" Grid.Column="2" Content="全部条目" Padding="14,6"
                                     Click="OnBrowseClick" />
-                        </StackPanel>
+                        </Grid>
                     </StackPanel>
-                    <Grid x:Name="HomeStatsGrid" ColumnSpacing="12" RowSpacing="12" ColumnDefinitions="*,*,*,*" RowDefinitions="Auto,Auto">
+                    <Grid x:Name="HomeStatsGrid" ColumnSpacing="12" RowSpacing="12" ColumnDefinitions="*,*,*,*,*" RowDefinitions="Auto">
                         <Border x:Name="StatTotalCard" Grid.Row="0" Grid.Column="0" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" Padding="14,12" CornerRadius="6">
                             <StackPanel Spacing="4">
                                 <TextBlock Text="条目总数" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
@@ -97,7 +97,7 @@
                         <Border x:Name="StatDurationCard" Grid.Row="0" Grid.Column="1" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" Padding="14,12" CornerRadius="6">
                             <StackPanel Spacing="4">
                                 <TextBlock Text="总时长 / 总大小" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBlock x:Name="StatDurationText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                                <TextBlock x:Name="StatDurationText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="StatSizeText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
                             </StackPanel>
                         </Border>
@@ -115,11 +115,11 @@
                                 <TextBlock x:Name="StatWatchText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
-                        <Border x:Name="StatRatingCard" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" Padding="14,12" CornerRadius="6">
-                            <StackPanel Orientation="Horizontal" Spacing="16">
-                                <TextBlock Text="评分概况" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
-                                <TextBlock x:Name="StatRatingText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" />
-                                <TextBlock x:Name="StatExtraText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" VerticalAlignment="Center" />
+                        <Border x:Name="StatRatingCard" Grid.Row="0" Grid.Column="4" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" Padding="14,12" CornerRadius="6">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="评分概况" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <TextBlock x:Name="StatRatingText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="StatExtraText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -131,7 +131,13 @@
                         <StackPanel Spacing="8">
                             <TextBlock Text="最近更新条目" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                             <ListView x:Name="RecentEntriesList" AutomationProperties.AutomationId="RecentEntriesList" SelectionMode="None" IsItemClickEnabled="True"
-                                      ItemClick="OnRecentEntryClick" MaxHeight="330">
+                                      ItemClick="OnRecentEntryClick" MaxHeight="330" HorizontalAlignment="Stretch">
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Padding" Value="0" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="lib:LibraryEntry">
                                         <StackPanel Spacing="2" Padding="2,4">
@@ -153,70 +159,68 @@
             <!-- 全部条目：筛选 + 列表 -->
             <Grid x:Name="BrowsePagePanel" Visibility="Collapsed" RowDefinitions="Auto,*">
                 <Border Grid.Row="0" Background="{ThemeResource Bg.Filter}" BorderBrush="{ThemeResource Border.Subtle}" BorderThickness="0,0,0,1" Padding="16,8">
-                    <StackPanel Spacing="4">
+                    <StackPanel Spacing="8">
                         <StackPanel x:Name="ScopeBar" Orientation="Horizontal" Spacing="8" Visibility="Collapsed" Margin="0,0,0,4">
                             <TextBlock Text="当前范围" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
                             <TextBlock x:Name="ScopeLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" VerticalAlignment="Center" />
                             <Button x:Name="ScopeProfileButton" AutomationProperties.AutomationId="ScopeProfileButton" Content="资料页" Padding="10,3" Click="OnScopeProfileClick" />
                             <Button x:Name="ScopeClearButton" AutomationProperties.AutomationId="ScopeClearButton" Content="清除范围" Padding="10,3" Click="OnScopeClearClick" />
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal">
-                            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,4,12,4">
-                                <TextBlock Text="关键词" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                <TextBox x:Name="FilterKeywordBox" AutomationProperties.AutomationId="FilterKeywordBox" Width="260" Height="30"
-                                         PlaceholderText="编号/标题/译名/内容描述/人员/类别/系列/出版商/备注" TextChanged="OnFilterBoxTextChanged" />
+                        <Grid ColumnSpacing="8" ColumnDefinitions="*,Auto,Auto">
+                            <TextBox x:Name="FilterKeywordBox" AutomationProperties.AutomationId="FilterKeywordBox" Grid.Column="0" Height="32"
+                                     PlaceholderText="关键词：编号 / 标题 / 译名 / 内容描述 / 人员 / 类别 / 系列 / 出版商 / 备注"
+                                     TextChanged="OnFilterBoxTextChanged" />
+                            <Button x:Name="SearchButton" AutomationProperties.AutomationId="SearchButton" Grid.Column="1" Content="搜索" Padding="16,4"
+                                    Click="OnSearchClick" />
+                            <Button x:Name="ResetFilterButton" AutomationProperties.AutomationId="ResetFilterButton" Grid.Column="2" Content="重置" Padding="16,4"
+                                    Click="OnResetFilterClick" />
+                        </Grid>
+                        <Grid x:Name="FilterFieldsGrid" ColumnSpacing="12" RowSpacing="8">
+                            <StackPanel x:Name="FilterCodeField" Spacing="4">
+                                <TextBlock Text="编号" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <TextBox x:Name="FilterCodeBox" AutomationProperties.AutomationId="FilterCodeBox" Height="30" PlaceholderText="业务标识" TextChanged="OnFilterBoxTextChanged" />
                             </StackPanel>
-                            <Button x:Name="SearchButton" AutomationProperties.AutomationId="SearchButton" Content="搜索" Padding="16,4" Margin="0,4,0,4"
-                                    VerticalAlignment="Center" Click="OnSearchClick" />
-                            <Button x:Name="ResetFilterButton" AutomationProperties.AutomationId="ResetFilterButton" Content="重置" Padding="16,4" Margin="12,4,0,4"
-                                    VerticalAlignment="Center" Click="OnResetFilterClick" />
-                        </StackPanel>
-                        <Expander Header="更多筛选" AutomationProperties.AutomationId="MoreFiltersExpander" Padding="8,4">
-                            <Grid ColumnSpacing="12" RowSpacing="4" Margin="4,4,4,8" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
-                                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="编号" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBox x:Name="FilterCodeBox" AutomationProperties.AutomationId="FilterCodeBox" Width="105" Height="30" TextChanged="OnFilterBoxTextChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="演员" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBox x:Name="FilterActorBox" AutomationProperties.AutomationId="FilterActorBox" Width="105" Height="30" TextChanged="OnFilterBoxTextChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="导演" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBox x:Name="FilterDirectorBox" AutomationProperties.AutomationId="FilterDirectorBox" Width="105" Height="30" TextChanged="OnFilterBoxTextChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="类别" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBox x:Name="FilterCategoryBox" AutomationProperties.AutomationId="FilterCategoryBox" Width="105" Height="30" TextChanged="OnFilterBoxTextChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="时长≥" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBox x:Name="FilterMinDurationBox" AutomationProperties.AutomationId="FilterMinDurationBox" Width="60" Height="30" PlaceholderText="秒" TextChanged="OnFilterBoxTextChanged" />
-                                    <TextBlock Text="≤" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <TextBox x:Name="FilterMaxDurationBox" AutomationProperties.AutomationId="FilterMaxDurationBox" Width="60" Height="30" PlaceholderText="秒" TextChanged="OnFilterBoxTextChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="分辨率" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="FilterResolutionBox" AutomationProperties.AutomationId="FilterResolutionBox" Width="165" Height="30" SelectionChanged="OnFilterComboSelectionChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="视频编码" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="FilterVideoCodecBox" AutomationProperties.AutomationId="FilterVideoCodecBox" Width="105" Height="30" SelectionChanged="OnFilterComboSelectionChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="1" Grid.Column="3" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="音频编码" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="FilterAudioCodecBox" AutomationProperties.AutomationId="FilterAudioCodecBox" Width="95" Height="30" SelectionChanged="OnFilterComboSelectionChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="1" Grid.Column="4" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="状态" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="FilterFileStatusBox" AutomationProperties.AutomationId="FilterFileStatusBox" Width="85" Height="30" SelectionChanged="OnFilterComboSelectionChanged" />
-                                </StackPanel>
-                                <StackPanel Grid.Row="1" Grid.Column="5" Orientation="Horizontal" Spacing="4">
-                                    <TextBlock Text="条目标记" Foreground="{ThemeResource Text.Tertiary}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
-                                    <ComboBox x:Name="FilterEntryFlagBox" AutomationProperties.AutomationId="FilterEntryFlagBox" Width="130" Height="30" SelectionChanged="OnFilterComboSelectionChanged" />
-                                </StackPanel>
-                            </Grid>
-                        </Expander>
+                            <StackPanel x:Name="FilterActorField" Spacing="4">
+                                <TextBlock Text="演员" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <TextBox x:Name="FilterActorBox" AutomationProperties.AutomationId="FilterActorBox" Height="30" PlaceholderText="演员" TextChanged="OnFilterBoxTextChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="FilterDirectorField" Spacing="4">
+                                <TextBlock Text="导演" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <TextBox x:Name="FilterDirectorBox" AutomationProperties.AutomationId="FilterDirectorBox" Height="30" PlaceholderText="导演" TextChanged="OnFilterBoxTextChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="FilterCategoryField" Spacing="4">
+                                <TextBlock Text="类别" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <TextBox x:Name="FilterCategoryBox" AutomationProperties.AutomationId="FilterCategoryBox" Height="30" PlaceholderText="类别" TextChanged="OnFilterBoxTextChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="FilterDurationField" Spacing="4">
+                                <TextBlock Text="时长（秒）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <Grid ColumnSpacing="6" ColumnDefinitions="*,Auto,*">
+                                    <TextBox x:Name="FilterMinDurationBox" AutomationProperties.AutomationId="FilterMinDurationBox" Grid.Column="0" Height="30" PlaceholderText="最短" TextChanged="OnFilterBoxTextChanged" />
+                                    <TextBlock Grid.Column="1" Text="–" Foreground="{ThemeResource Text.Tertiary}" VerticalAlignment="Center" />
+                                    <TextBox x:Name="FilterMaxDurationBox" AutomationProperties.AutomationId="FilterMaxDurationBox" Grid.Column="2" Height="30" PlaceholderText="最长" TextChanged="OnFilterBoxTextChanged" />
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel x:Name="FilterResolutionField" Spacing="4">
+                                <TextBlock Text="分辨率" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <ComboBox x:Name="FilterResolutionBox" AutomationProperties.AutomationId="FilterResolutionBox" Height="30" HorizontalAlignment="Stretch" SelectionChanged="OnFilterComboSelectionChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="FilterVideoCodecField" Spacing="4">
+                                <TextBlock Text="视频编码" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <ComboBox x:Name="FilterVideoCodecBox" AutomationProperties.AutomationId="FilterVideoCodecBox" Height="30" HorizontalAlignment="Stretch" SelectionChanged="OnFilterComboSelectionChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="FilterAudioCodecField" Spacing="4">
+                                <TextBlock Text="音频编码" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <ComboBox x:Name="FilterAudioCodecBox" AutomationProperties.AutomationId="FilterAudioCodecBox" Height="30" HorizontalAlignment="Stretch" SelectionChanged="OnFilterComboSelectionChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="FilterFileStatusField" Spacing="4">
+                                <TextBlock Text="状态" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <ComboBox x:Name="FilterFileStatusBox" AutomationProperties.AutomationId="FilterFileStatusBox" Height="30" HorizontalAlignment="Stretch" SelectionChanged="OnFilterComboSelectionChanged" />
+                            </StackPanel>
+                            <StackPanel x:Name="FilterEntryFlagField" Spacing="4">
+                                <TextBlock Text="条目标记" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                <ComboBox x:Name="FilterEntryFlagBox" AutomationProperties.AutomationId="FilterEntryFlagBox" Height="30" HorizontalAlignment="Stretch" SelectionChanged="OnFilterComboSelectionChanged" />
+                            </StackPanel>
+                        </Grid>
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="1" Margin="16,12,16,12" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1">
@@ -301,50 +305,35 @@
                                 Padding="16,6" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}" Click="OnSaveClick" />
                     </Grid>
                 </Border>
-                <ScrollViewer x:Name="EntryDetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel x:Name="EntryDetailContentPanel" Spacing="12" Margin="20,16,20,24" MaxWidth="1120" HorizontalAlignment="Left">
+                <ScrollViewer x:Name="EntryDetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
+                    <StackPanel x:Name="EntryDetailContentPanel" Spacing="12" Margin="20,16,20,24" HorizontalAlignment="Stretch">
                     <StackPanel Spacing="2">
                         <TextBlock x:Name="EntryHeaderText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
                         <TextBlock x:Name="EntryHeaderSubText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <StackPanel x:Name="EntryViewPanel" Spacing="10">
-                        <Grid ColumnSpacing="16" ColumnDefinitions="Auto,*">
-                            <Border x:Name="EntryCoverBorder" Grid.Column="0" Width="240" Height="140" Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6">
-                                <Grid>
-                                    <Image x:Name="EntryCoverImage" Stretch="UniformToFill" />
-                                    <TextBlock x:Name="EntryCoverPlaceholder" Text="暂无预览图（编辑模式可添加）" Style="{StaticResource CaptionTextBlockStyle}"
-                                               Foreground="{ThemeResource Text.Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
-                                </Grid>
-                            </Border>
-                            <StackPanel Grid.Column="1" Spacing="6">
-                                <TextBlock x:Name="EntryViewTitle" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="EntryViewTitleZh" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="EntryViewMetaLine" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
-                                <StackPanel x:Name="EntryMetaLinksPanel" Orientation="Horizontal" Spacing="4" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <HyperlinkButton x:Name="EntrySeriesLink" AutomationProperties.AutomationId="EntrySeriesLink" Padding="0" Click="OnEntrySeriesClick" Content="系列" />
-                                    <HyperlinkButton x:Name="EntryPublisherLink" AutomationProperties.AutomationId="EntryPublisherLink" Padding="0" Click="OnEntryPublisherClick" Content="出版商" />
+                    <StackPanel x:Name="EntryViewPanel" Spacing="12">
+                        <Border Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="16,14">
+                            <Grid ColumnSpacing="16" ColumnDefinitions="Auto,*">
+                                <Border x:Name="EntryCoverBorder" Grid.Column="0" Width="240" Height="140" Background="{ThemeResource Bg.List}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6">
+                                    <Grid>
+                                        <Image x:Name="EntryCoverImage" Stretch="UniformToFill" />
+                                        <TextBlock x:Name="EntryCoverPlaceholder" Text="暂无预览图（编辑模式可添加）" Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource Text.Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="6">
+                                    <TextBlock x:Name="EntryViewTitle" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="EntryViewTitleZh" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="EntryViewMetaLine" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                    <controls:WrapPanel x:Name="EntryMetaLinksPanel" Spacing="4" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <HyperlinkButton x:Name="EntrySeriesLink" AutomationProperties.AutomationId="EntrySeriesLink" Padding="0" Click="OnEntrySeriesClick" Content="系列" />
+                                        <HyperlinkButton x:Name="EntryPublisherLink" AutomationProperties.AutomationId="EntryPublisherLink" Padding="0" Click="OnEntryPublisherClick" Content="出版商" />
+                                    </StackPanel>
                                 </StackPanel>
-                                <TextBlock x:Name="EntryViewMagnet" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                                <TextBlock x:Name="EntryWatchProgressText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBlock x:Name="EntryLanguageText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="EntryEditedText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                            </StackPanel>
-                        </Grid>
-                        <TextBlock Text="演员" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <StackPanel x:Name="EntryActorsPanel" Orientation="Horizontal" Spacing="4" />
-                        <TextBlock Text="导演" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <StackPanel x:Name="EntryDirectorsPanel" Orientation="Horizontal" Spacing="4" />
-                        <TextBlock Text="类别" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <StackPanel x:Name="EntryCategoriesPanel" Orientation="Horizontal" Spacing="4" />
-                        <TextBlock Text="内容描述" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <TextBlock x:Name="EntryContentText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                        <TextBlock Text="条目关系" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <StackPanel x:Name="EntryRelationsPanel" Spacing="2" />
-                        <TextBlock Text="备注" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <TextBlock x:Name="EntryNotesText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                        <TextBlock x:Name="EntryViewSourceText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                            </Grid>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="PlayInAppButton" AutomationProperties.AutomationId="PlayInAppButton" Content="在应用内播放" Padding="14,6" Click="OnPlayInAppClick" />
                             <Button x:Name="EditButton" AutomationProperties.AutomationId="EditButton" Content="剪辑" Padding="14,6" Click="OnEditClick" />
                             <Button x:Name="OpenSystemButton" AutomationProperties.AutomationId="OpenSystemButton" Content="系统播放器打开" Padding="14,6" Click="OnOpenSystemClick" />
@@ -354,43 +343,91 @@
                             <Button x:Name="DeleteButton" AutomationProperties.AutomationId="DeleteButton" Content="删除条目" Padding="14,6"
                                     Foreground="{ThemeResource Status.Danger}" Click="OnDeleteClick" />
                         </StackPanel>
-                        <Border Height="1" Background="{ThemeResource Border.Default}" Margin="0,6,0,4" />
-                        <TextBlock Text="技术参数（FFprobe 自动回填）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-                        <TextBlock x:Name="TechnicalSummaryText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
-                        <StackPanel x:Name="EntryTechLinksPanel" Orientation="Horizontal" Spacing="4" />
-                        <TextBlock x:Name="DetailStatusText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <TextBlock Text="原片路径" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <TextBox x:Name="FilePathBox" AutomationProperties.AutomationId="FilePathBox" IsReadOnly="True" TextWrapping="Wrap" />
-                        <TextBlock x:Name="EntryPathHistoryText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}"
-                                   TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="Collapsed" />
-                        <TextBlock Text="原始文件名" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <TextBox x:Name="OriginalFileNameBox" AutomationProperties.AutomationId="OriginalFileNameBox" IsReadOnly="True" TextWrapping="Wrap" />
-                        <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="内容指纹" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBox x:Name="FingerprintBox" AutomationProperties.AutomationId="FingerprintBox" IsReadOnly="True" FontFamily="Consolas" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Text="原片修改时间（本地）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBlock x:Name="FileModifiedTextBlock" Foreground="{ThemeResource Text.Tertiary}" />
-                            </StackPanel>
-                        </Grid>
-                        <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="入库时间（本地）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBlock x:Name="CreatedAtTextBlock" Foreground="{ThemeResource Text.Tertiary}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Text="更新时间（本地）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                                <TextBlock x:Name="UpdatedAtTextBlock" Foreground="{ThemeResource Text.Tertiary}" />
-                            </StackPanel>
+                        <Grid x:Name="EntryViewCardsGrid" ColumnSpacing="12" RowSpacing="12" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
+                            <Border x:Name="EntryInfoCard" Grid.Row="0" Grid.Column="0" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="基础信息与人员" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="演员" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <controls:WrapPanel x:Name="EntryActorsPanel" Spacing="4" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="导演" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <controls:WrapPanel x:Name="EntryDirectorsPanel" Spacing="4" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="类别" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <controls:WrapPanel x:Name="EntryCategoriesPanel" Spacing="4" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="内容描述" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <TextBlock x:Name="EntryContentText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="条目关系" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <StackPanel x:Name="EntryRelationsPanel" Spacing="2" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="备注" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <TextBlock x:Name="EntryNotesText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="EntryViewSourceText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="EntryMediaCard" Grid.Row="0" Grid.Column="1" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="链接与记录" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                                    <TextBlock x:Name="EntryViewMagnet" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="EntryWatchProgressText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="EntryLanguageText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="EntryEditedText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                    <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock Text="内容指纹" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                            <TextBox x:Name="FingerprintBox" AutomationProperties.AutomationId="FingerprintBox" IsReadOnly="True" FontFamily="Consolas" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="原片修改时间（本地）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                            <TextBlock x:Name="FileModifiedTextBlock" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnSpacing="12" ColumnDefinitions="*,*">
+                                        <StackPanel Grid.Column="0" Spacing="2">
+                                            <TextBlock Text="入库时间（本地）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                            <TextBlock x:Name="CreatedAtTextBlock" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="更新时间（本地）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                            <TextBlock x:Name="UpdatedAtTextBlock" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="EntryTechCard" Grid.Row="1" Grid.Column="0" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="技术参数（FFprobe 自动回填）" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                                    <TextBlock x:Name="TechnicalSummaryText" Foreground="{ThemeResource Text.Secondary}" TextWrapping="Wrap" />
+                                    <controls:WrapPanel x:Name="EntryTechLinksPanel" Spacing="4" />
+                                    <TextBlock x:Name="DetailStatusText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="原片路径" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <TextBox x:Name="FilePathBox" AutomationProperties.AutomationId="FilePathBox" IsReadOnly="True" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="EntryPathHistoryText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}"
+                                               TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="Collapsed" />
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="原始文件名" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
+                                        <TextBox x:Name="OriginalFileNameBox" AutomationProperties.AutomationId="OriginalFileNameBox" IsReadOnly="True" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                         </Grid>
                     </StackPanel>
                         <StackPanel x:Name="EntryEditPanel" Spacing="12" Visibility="Collapsed">
                             <Border Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
                                 <StackPanel Spacing="10">
                                     <TextBlock Text="基础信息" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-                                    <Grid ColumnSpacing="12" ColumnDefinitions="220,*,*">
+                                    <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
                                         <StackPanel Grid.Column="0" Spacing="4">
                                             <TextBlock Text="编号" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
                                             <TextBox x:Name="CodeBox" AutomationProperties.AutomationId="CodeBox" Height="30" PlaceholderText="业务标识，例如 ABC-001" />
@@ -404,7 +441,7 @@
                                             <TextBox x:Name="TitleZhBox" AutomationProperties.AutomationId="TitleZhBox" Height="30" PlaceholderText="标题中文翻译" />
                                         </StackPanel>
                                     </Grid>
-                                    <Grid ColumnSpacing="12" ColumnDefinitions="220,*,*">
+                                    <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
                                         <StackPanel Grid.Column="0" Spacing="4">
                                             <TextBlock Text="评分（点击星星；再点相同星级清空）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
                                             <controls:RatingStars x:Name="RatingStars" AutomationProperties.AutomationId="RatingStars" HorizontalAlignment="Left" />
@@ -418,7 +455,7 @@
                                             <TextBox x:Name="PublisherBox" AutomationProperties.AutomationId="PublisherBox" Height="30" PlaceholderText="出版商名称（可新建）" />
                                         </StackPanel>
                                     </Grid>
-                                    <Grid ColumnSpacing="12" ColumnDefinitions="220,*,*">
+                                    <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
                                         <StackPanel Grid.Column="0" Spacing="4">
                                             <TextBlock Text="发行日期（8 位数字或 yyyy-MM-dd，自动格式化）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
                                             <TextBox x:Name="ReleaseDateBox" AutomationProperties.AutomationId="ReleaseDateBox" Height="30" PlaceholderText="例如 20261219 或 2026-12-19"
@@ -461,7 +498,7 @@
                             <Border Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
                                 <StackPanel Spacing="10">
                                     <TextBlock Text="语言与人员" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-                                    <Grid ColumnSpacing="12" ColumnDefinitions="220,220,*">
+                                    <Grid ColumnSpacing="12" ColumnDefinitions="*,*,*">
                                         <StackPanel Grid.Column="0" Spacing="4">
                                             <TextBlock Text="语言（音轨语言，如 ja / zh / en）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
                                             <TextBox x:Name="AudioLanguageBox" AutomationProperties.AutomationId="AudioLanguageBox" Height="30" PlaceholderText="例如 ja" />
@@ -508,9 +545,7 @@
                                     <StackPanel Spacing="4">
                                         <TextBlock Text="视频预览图（最多 50 张，首张为封面；单张不超过 20 MB）" Style="{StaticResource CaptionTextBlockStyle}"
                                                    Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
-                                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                            <StackPanel x:Name="EntryImagesEditPanel" Orientation="Horizontal" Spacing="8" MinHeight="40" />
-                                        </ScrollViewer>
+                                        <controls:WrapPanel x:Name="EntryImagesEditPanel" Spacing="8" MinHeight="40" />
                                         <Button x:Name="AddEntryImageButton" AutomationProperties.AutomationId="AddEntryImageButton" Content="添加预览图…" Padding="14,6"
                                                 HorizontalAlignment="Left" Click="OnAddEntryImageClick" />
                                     </StackPanel>
@@ -521,8 +556,8 @@
                 </ScrollViewer>
             </Grid>
             <!-- 人员详情：查看 / 编辑 -->
-            <ScrollViewer x:Name="PersonPagePanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="PersonContentPanel" Spacing="12" Margin="20,16,20,20" MaxWidth="1080" HorizontalAlignment="Left">
+            <ScrollViewer x:Name="PersonPagePanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
+                <StackPanel x:Name="PersonContentPanel" Spacing="12" Margin="20,16,20,20" HorizontalAlignment="Stretch">
                     <TextBlock x:Name="PersonHeaderText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                     <StackPanel x:Name="PersonViewPanel" Spacing="10">
                         <Grid ColumnSpacing="16" ColumnDefinitions="Auto,*">
@@ -550,34 +585,54 @@
                             <Button x:Name="PersonBrowseDirectorButton" AutomationProperties.AutomationId="PersonBrowseDirectorButton" Content="查看全部执导作品"
                                     Padding="12,4" Click="OnPersonBrowseDirectorClick" />
                         </StackPanel>
-                        <TextBlock Text="参演作品" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-                        <TextBlock x:Name="PersonNoActorText" Text="暂无参演作品" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
-                        <ListView x:Name="PersonActorList" AutomationProperties.AutomationId="PersonActorList" SelectionMode="None" IsItemClickEnabled="True"
-                                  ItemClick="OnWorkItemClick" MaxHeight="280">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="lib:LibraryEntry">
-                                    <StackPanel Spacing="2" Padding="2,4">
-                                        <TextBlock Text="{x:Bind CodeDisplay, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" />
-                                        <TextBlock Text="{x:Bind TitleDisplay, Mode=OneTime}" Foreground="{ThemeResource Text.Primary}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{x:Bind ExtendedSummary, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                        <TextBlock Text="执导作品" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
-                        <TextBlock x:Name="PersonNoDirectorText" Text="暂无执导作品" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
-                        <ListView x:Name="PersonDirectorList" AutomationProperties.AutomationId="PersonDirectorList" SelectionMode="None" IsItemClickEnabled="True"
-                                  ItemClick="OnWorkItemClick" MaxHeight="280">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="lib:LibraryEntry">
-                                    <StackPanel Spacing="2" Padding="2,4">
-                                        <TextBlock Text="{x:Bind CodeDisplay, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" />
-                                        <TextBlock Text="{x:Bind TitleDisplay, Mode=OneTime}" Foreground="{ThemeResource Text.Primary}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{x:Bind ExtendedSummary, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
+                        <Grid x:Name="PersonWorksGrid" ColumnSpacing="12" RowSpacing="12">
+                            <Border x:Name="PersonActorWorksPanel" Grid.Row="0" Grid.Column="0" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="参演作品" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                                    <TextBlock x:Name="PersonNoActorText" Text="暂无参演作品" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
+                                    <ListView x:Name="PersonActorList" AutomationProperties.AutomationId="PersonActorList" SelectionMode="None" IsItemClickEnabled="True"
+                                              ItemClick="OnWorkItemClick" MaxHeight="280">
+                                        <ListView.ItemContainerStyle>
+                                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="lib:LibraryEntry">
+                                                <StackPanel Spacing="2" Padding="2,4">
+                                                    <TextBlock Text="{x:Bind CodeDisplay, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" />
+                                                    <TextBlock Text="{x:Bind TitleDisplay, Mode=OneTime}" Foreground="{ThemeResource Text.Primary}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind ExtendedSummary, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="PersonDirectorWorksPanel" Grid.Row="0" Grid.Column="1" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="执导作品" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                                    <TextBlock x:Name="PersonNoDirectorText" Text="暂无执导作品" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
+                                    <ListView x:Name="PersonDirectorList" AutomationProperties.AutomationId="PersonDirectorList" SelectionMode="None" IsItemClickEnabled="True"
+                                              ItemClick="OnWorkItemClick" MaxHeight="280">
+                                        <ListView.ItemContainerStyle>
+                                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="lib:LibraryEntry">
+                                                <StackPanel Spacing="2" Padding="2,4">
+                                                    <TextBlock Text="{x:Bind CodeDisplay, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Secondary}" />
+                                                    <TextBlock Text="{x:Bind TitleDisplay, Mode=OneTime}" Foreground="{ThemeResource Text.Primary}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind ExtendedSummary, Mode=OneTime}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                         <Button x:Name="PersonEditButton" AutomationProperties.AutomationId="PersonEditButton" Content="编辑人员资料" Padding="14,6" Click="OnPersonEditClick" />
                     </StackPanel>
                     <StackPanel x:Name="PersonEditPanel" Spacing="8" Visibility="Collapsed">
@@ -630,9 +685,7 @@
                             <TextBox x:Name="BioBox" AutomationProperties.AutomationId="BioBox" AcceptsReturn="True" TextWrapping="Wrap" Height="80" />
                         </StackPanel>
                         <TextBlock Text="人员图片（最多 50 张；单张不超过 20 MB）" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" />
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                            <StackPanel x:Name="PersonPhotosEditPanel" Orientation="Horizontal" Spacing="8" MinHeight="40" />
-                        </ScrollViewer>
+                        <controls:WrapPanel x:Name="PersonPhotosEditPanel" Spacing="8" MinHeight="40" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="AddPersonPhotoButton" AutomationProperties.AutomationId="AddPersonPhotoButton" Content="添加图片…" Padding="14,6" Click="OnAddPersonPhotoClick" />
                             <Button x:Name="SavePersonButton" AutomationProperties.AutomationId="SavePersonButton" Content="保存人员资料" Padding="16,6" Click="OnSavePersonClick" />
@@ -642,8 +695,8 @@
                 </StackPanel>
             </ScrollViewer>
             <!-- 类别 / 系列 / 出版商详情：查看 / 编辑 -->
-            <ScrollViewer x:Name="EntityPagePanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="EntityContentPanel" Spacing="12" Margin="20,16,20,20" MaxWidth="1080" HorizontalAlignment="Left">
+            <ScrollViewer x:Name="EntityPagePanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
+                <StackPanel x:Name="EntityContentPanel" Spacing="12" Margin="20,16,20,20" HorizontalAlignment="Stretch">
                     <TextBlock x:Name="EntityHeaderText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                     <StackPanel x:Name="EntityViewPanel" Spacing="8">
                         <TextBlock x:Name="EntityNameText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
@@ -653,7 +706,12 @@
                         <TextBlock Text="关联作品" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" Margin="0,8,0,0" />
                         <TextBlock x:Name="EntityNoWorksText" Text="暂无关联作品" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Muted}" />
                         <ListView x:Name="EntityWorksList" AutomationProperties.AutomationId="EntityWorksList" SelectionMode="None" IsItemClickEnabled="True"
-                                  ItemClick="OnWorkItemClick" MaxHeight="460">
+                                  ItemClick="OnWorkItemClick" MaxHeight="460" HorizontalAlignment="Stretch">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="lib:LibraryEntry">
                                     <StackPanel Spacing="2" Padding="2,4">

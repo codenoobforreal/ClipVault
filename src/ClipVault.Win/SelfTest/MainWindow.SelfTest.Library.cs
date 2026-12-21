@@ -455,6 +455,10 @@ public sealed partial class MainWindow
             var probeA = await MediaProbe.ProbeAsync(_tools.FfprobePath, videoPath);
             string fpA = await Task.Run(() => Fingerprint.ComputeQuick(videoPath));
             var entryA = reopened.Ingest(videoPath, probeA, fpA);
+            var metaA = EntryMetadata.FromEntry(reopened.GetById(entryA.EntryId)!);
+            metaA.Actors = ["响应式演员"];
+            metaA.Categories = ["响应式类别"];
+            reopened.UpdateMetadata(entryA.EntryId, metaA);
             var probeB = await MediaProbe.ProbeAsync(_tools.FfprobePath, hevcPath);
             string fpB = await Task.Run(() => Fingerprint.ComputeQuick(hevcPath));
             var entryB = reopened.Ingest(hevcPath, probeB, fpB);
@@ -477,6 +481,76 @@ public sealed partial class MainWindow
                 switchedOk,
                 $"先播放={loadedB}（{Path.GetFileName(hevcPath)}），切换条目后加载={loadedA}，播放源=「{switchedSource}」，期望=「{videoPath}」，页面={switchedPage}");
             ShowLibraryView();
+
+            // ---------- 12. 响应式铺满：960/1200/1920 下主页/条目/人员/实体内容占满可用宽度 ----------
+            await LibraryView.Workspace.ReloadAsync();
+            await LibraryView.Navigator.HomeAsync();
+            var originalSize = AppWindow.Size;
+            double uiScale = ClipVault.Win.Native.Win32.GetDpiForWindow(_mainHwnd) / 96.0;
+            if (uiScale <= 0) uiScale = 1.0;
+            var fillRatios = new List<string>();
+            bool fillOk = true;
+            foreach (var (rw, rh) in new[] { (960, 600), (1200, 800), (1920, 1080) })
+            {
+                AppWindow.Resize(new Windows.Graphics.SizeInt32((int)Math.Round(rw * uiScale), (int)Math.Round(rh * uiScale)));
+                await WaitUntilAsync(() => Math.Abs(LibraryView.ActualWidth - rw) < 100, 3000, 20);
+                await LibraryView.Navigator.HomeAsync();
+                await WaitUntilAsync(() =>
+                {
+                    double r = LibraryView.HomeFillRatio;
+                    return LibraryView.HomeContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
+                }, 3000, 20);
+                double viewport = LibraryView.ActualWidth;
+                double homeRatio = LibraryView.HomeFillRatio, homeLeft = LibraryView.HomeContentLeftMargin;
+                int statCols = LibraryView.HomeStatColumns, filterCols = LibraryView.FilterFieldColumns;
+                await LibraryView.Navigator.GoAsync(LibraryNavTarget.Entry(entryA.EntryId));
+                await WaitUntilAsync(() =>
+                {
+                    double r = LibraryView.DetailFillRatio;
+                    return LibraryView.DetailContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
+                }, 3000, 20);
+                double detailRatio = LibraryView.DetailFillRatio;
+                int cardCols = LibraryView.EntryViewCardColumns;
+                var entryForLayout = reopened.GetById(entryA.EntryId)!;
+                double personRatio = 0, entityRatio = 0;
+                if (entryForLayout.ActorIds.Count > 0)
+                {
+                    await LibraryView.Navigator.GoAsync(LibraryNavTarget.Person(entryForLayout.ActorIds[0]));
+                    await WaitUntilAsync(() =>
+                    {
+                        double r = LibraryView.PersonFillRatio;
+                        return LibraryView.PersonContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
+                    }, 3000, 20);
+                    personRatio = LibraryView.PersonFillRatio;
+                }
+                if (entryForLayout.CategoryIds.Count > 0)
+                {
+                    await LibraryView.Navigator.GoAsync(LibraryNavTarget.Entity(LibraryStore.EntityCategory, entryForLayout.CategoryIds[0]));
+                    await WaitUntilAsync(() =>
+                    {
+                        double r = LibraryView.EntityFillRatio;
+                        return LibraryView.EntityContentWidth >= rw * 0.85 && r >= 0.86 && r <= 1.02;
+                    }, 3000, 20);
+                    entityRatio = LibraryView.EntityFillRatio;
+                }
+                bool colsOk = statCols == (rw < 1080 ? 2 : 5) && filterCols == (rw < 1080 ? 2 : 5)
+                    && cardCols == (rw < 1080 ? 1 : rw >= 1440 ? 3 : 2);
+                bool sizeOk = viewport <= rw + 20 && homeRatio >= 0.86 && homeRatio <= 1.02 && homeLeft <= 40
+                    && detailRatio >= 0.86 && detailRatio <= 1.02
+                    && (entryForLayout.ActorIds.Count == 0 || (personRatio >= 0.86 && personRatio <= 1.02))
+                    && (entryForLayout.CategoryIds.Count == 0 || (entityRatio >= 0.86 && entityRatio <= 1.02)) && colsOk;
+                fillOk &= sizeOk;
+                fillRatios.Add($"{rw}: 视口={viewport:0} 主页={homeRatio:0.00} 左距={homeLeft:0} 详情={detailRatio:0.00} 人员={personRatio:0.00} 实体={entityRatio:0.00} 列={statCols}/{filterCols}/{cardCols}");
+            }
+            double restoreScale = ClipVault.Win.Native.Win32.GetDpiForWindow(_mainHwnd) / 96.0;
+            if (restoreScale <= 0) restoreScale = 1.0;
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(
+                (int)Math.Round(originalSize.Width / uiScale * restoreScale), (int)Math.Round(originalSize.Height / uiScale * restoreScale)));
+            await WaitUntilAsync(() => Math.Abs(LibraryView.ActualWidth - 1200) < 200, 2000, 20);
+            ShowLibraryView();
+            bool noHScroll = LibraryView.PageHorizontalScrollDisabled;
+            report.AddCheck("响应式铺满：960/1200/1920 下主页/条目/人员/实体内容铺满可用宽度且左对齐", fillOk, string.Join("；", fillRatios));
+            report.AddCheck("库页面横向滚动条全部禁用（预览图/人员照片自动换行面板）", noHScroll, $"横向滚动均为 Disabled={noHScroll}");
         }
         catch (Exception ex)
         {
