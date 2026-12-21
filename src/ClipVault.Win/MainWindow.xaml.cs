@@ -63,7 +63,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private bool _startEdit, _suppressQualityEvents, _closing, _systemFallbackAttempted, _allowClose, _confirmCloseShowing;
     private bool _isSelfTestRun;
     private IntPtr _mainHwnd, _mpvHwnd;
-    private MpvPlayer? _player;
+    private IPlaybackSourcePlayer? _player;
     private KeyframeSession? _keyframeSession;
     private long? _currentEntryId;
     private MediaInfo? _mediaInfo;
@@ -1075,21 +1075,20 @@ public sealed partial class MainWindow : Window, IDisposable
             if (child == IntPtr.Zero)
                 return false;
             _mpvHwnd = child;
-            var player = new MpvPlayer { HardwareDecodeEnabled = AppServices.Settings.Current.HardwareDecode };
-            WirePlayerEvents(player);
-            player.Initialize(child);
-            player.SetHardwareDecode(AppServices.Settings.Current.HardwareDecode);
-            player.SetPreviewScaling(AppServices.Settings.Current.VideoScaling);
-            player.SetVolume((int)Math.Round(_vm.VolumePercent));
-            player.SetMute(_vm.IsMuted);
-            _player = player;
-            _source.Player = player;
+            var mpv = new MpvPlayer { HardwareDecodeEnabled = AppServices.Settings.Current.HardwareDecode };
+            WirePlayerEvents(mpv);
+            mpv.Initialize(child);
+            mpv.SetHardwareDecode(AppServices.Settings.Current.HardwareDecode);
+            mpv.SetPreviewScaling(AppServices.Settings.Current.VideoScaling);
+            mpv.SetVolume((int)Math.Round(_vm.VolumePercent));
+            mpv.SetMute(_vm.IsMuted);
+            SetPlayer(mpv);
             RepositionChild();
             // libmpv 嵌入模式会把自己的子窗口设为 WS_DISABLED，Windows 会把悬停在该区域的指针显示为忙碌转圈；
             // 子窗口在首个文件开始加载后才由 mpv 创建：不阻塞打开流程，后台等它出现后重新启用，
             // 让 mpv 自己处理指针（箭头 / 播放时自动隐藏）。mpv 已禁用输入绑定，且点击不会夺走焦点。
             _ = EnableMpvChildWhenReadyAsync(child);
-            DiagLog.Write($"win mpv initialized: clientApi={player.ApiVersionText}, hwnd=0x{child.ToInt64():X}");
+            DiagLog.Write($"win mpv initialized: clientApi={mpv.ApiVersionText}, hwnd=0x{child.ToInt64():X}");
             return true;
         }
         catch (Exception ex)
@@ -1098,6 +1097,13 @@ public sealed partial class MainWindow : Window, IDisposable
             _vm.ReportStatus("播放器初始化失败：" + ex.Message);
             return false;
         }
+    }
+
+    /// <summary>挂接播放源：壳层只经接口持有播放器，不依赖 MpvPlayer 具体类型（ADR-0008）。</summary>
+    private void SetPlayer(IPlaybackSourcePlayer player)
+    {
+        _player = player;
+        _source.Player = player;
     }
 
     private async Task EnableMpvChildWhenReadyAsync(IntPtr host)
@@ -1414,7 +1420,8 @@ public sealed partial class MainWindow : Window, IDisposable
         AppServices.Settings.Changed -= OnSettingsChanged;
         Timeline.Detach();
         var player = _player;
-        (_player, _source.Player) = (null, null);
+        _player = null;
+        _source.Player = null;
         if (player is not null)
         {
             // 限时等待 mpv 销毁：实测“外部系统播放器刚被终止”的时序下 mpv_terminate_destroy 可能长期阻塞，

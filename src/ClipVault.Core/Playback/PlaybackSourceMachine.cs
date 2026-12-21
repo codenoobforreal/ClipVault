@@ -36,6 +36,9 @@ public interface IPlaybackSourcePlayer : IDisposable
     string HwdecCurrent { get; }
     string ApiVersionText { get; }
     IReadOnlyList<string> GetRecentLogs(int max = 80);
+
+    // —— 诊断探针（自测取证：读取播放器内部属性） ——
+    string? GetPropertyString(string name);
 }
 
 public interface IPlaybackSourceHost

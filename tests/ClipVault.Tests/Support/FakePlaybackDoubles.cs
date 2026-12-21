@@ -43,6 +43,8 @@ internal sealed class FakeSourcePlayer : IPlaybackSourcePlayer
     public void SetPreviewScaling(string mode) => Scalings.Add(mode);
     public void SetHardwareDecode(bool enabled) => HardwareDecodes.Add(enabled);
     public IReadOnlyList<string> GetRecentLogs(int max = 80) => [];
+    public Dictionary<string, string?> Properties { get; } = new();
+    public string? GetPropertyString(string name) => Properties.TryGetValue(name, out var value) ? value : null;
     public void Dispose() => DisposeCount++;
 }
 

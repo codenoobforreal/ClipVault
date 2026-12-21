@@ -107,7 +107,7 @@ public sealed partial class MainWindow
         });
     }
 
-    private async Task<MpvPlayer> InitSelfTestPlayerAsync(SelfTestReport report, string failureDetail)
+    private async Task<IPlaybackSourcePlayer> InitSelfTestPlayerAsync(SelfTestReport report, string failureDetail)
     {
         ShowPlayerView();
         bool ready = await EnsureMpvAsync() && _player is { IsInitialized: true };
