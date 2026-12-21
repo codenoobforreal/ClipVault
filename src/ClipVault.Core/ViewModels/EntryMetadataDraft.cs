@@ -15,9 +15,6 @@ public enum MetadataFieldKind
 /// <summary>元数据草稿字段描述：Key 与 EntryMetadata 属性同名，视图按 {Key}Box / {Key}Check 约定接线。</summary>
 public sealed record MetadataField(string Key, string Label, MetadataFieldKind Kind);
 
-/// <summary>字段级校验错误：FieldKey 指向元数据字段，Message 面向用户。</summary>
-public sealed record MetadataFieldError(string FieldKey, string Message);
-
 /// <summary>条目元数据草稿：持有编辑态文本/复选值，负责装载快照、校验、脏判定与到 EntryMetadata 的转换；不认识控件与存储。</summary>
 public sealed class EntryMetadataDraft
 {

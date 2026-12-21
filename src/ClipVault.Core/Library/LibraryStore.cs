@@ -1678,25 +1678,9 @@ public sealed partial class LibraryStore
         }
     }
 
-    internal static List<string> NormalizeNames(IEnumerable<string>? names)
-    {
-        var result = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in names ?? [])
-        {
-            if ((raw ?? "").Trim() is { Length: > 0 } name && seen.Add(name))
-                result.Add(name);
-        }
-        return result;
-    }
+    internal static List<string> NormalizeNames(IEnumerable<string>? names) => NameListRules.Normalize(names);
 
-    /// <summary>名称列表分隔符（只读复用，避免每次解析重新分配数组）。</summary>
-    private static readonly char[] NameSeparators = [',', '，', '、', ';', '；', '\n', '\r'];
-
-    internal static List<string> ParseNameList(string? text)
-        => string.IsNullOrWhiteSpace(text)
-            ? new List<string>()
-            : NormalizeNames(text.Split(NameSeparators, StringSplitOptions.RemoveEmptyEntries));
+    internal static List<string> ParseNameList(string? text) => NameListRules.Parse(text);
 
     private static string EscapeLike(string v) => v.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
     private static string QuoteFts(string term) => "\"" + term.Replace("\"", "\"\"") + "\"";
