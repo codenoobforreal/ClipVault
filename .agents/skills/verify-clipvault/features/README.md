@@ -12,6 +12,7 @@ Start from `../SKILL.md` (Launch / Doctor): repository root, helper invocation, 
 ## Driving conventions
 
 - Start every recipe from the baseline state above unless its preconditions say otherwise. Use the helper for all scripted behavior (`selftest`, `capture`, `launch`/`screenshot`); type every command literally, with the exact clip paths, names, and flags shown in the recipe. Exercise both clips (H.264 and HEVC Main10) when the feature claims codec-independent behavior. Restore anything a manual step changed (target selection, `config.json`) before leaving; do not delete evidence or evidence-bearing PNGs/reports.
+- Screenshot tier matters: the shell is responsive (`compact` <1080, `standard` 1080–1439, `wide` ≥1440 px), the playback badge renders only in `wide`, and a fresh isolated root launches at 1200×760 (`standard`). State the tier with every PNG; for a badge screenshot use `launch` → `resize --width 1600 --height 900` → `screenshot --out <png>` → `stop`, since `capture` cannot pick a size.
 
 ## Proof and skip reporting
 

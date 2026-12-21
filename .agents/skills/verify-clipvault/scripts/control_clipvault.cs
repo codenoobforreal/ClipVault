@@ -42,6 +42,7 @@ try
         "selftest" => CmdSelftest(argv),
         "launch" => CmdLaunch(argv),
         "screenshot" => CmdScreenshot(argv),
+        "resize" => CmdResize(argv),
         "status" => CmdStatus(argv),
         "stop" => CmdStop(argv),
         "cleanup" => CmdCleanup(argv),
@@ -548,6 +549,42 @@ static int CmdScreenshot(string[] argv)
     WriteUtf8(logSide, ReadLogDelta(target, StateLong(state, "log_offset")));
     Console.WriteLine($"screenshot: {Rel(outPath)} ({w}x{h}) title={win.Value.Title}");
     Console.WriteLine($"  log excerpt: {Rel(logSide)}");
+    return 0;
+}
+
+static int CmdResize(string[] argv)
+{
+    var opts = ParseOptions("resize", argv, ["--width", "--height", "--settle"], []);
+    int width = IntOpt(opts, "--width", 1600);
+    int height = IntOpt(opts, "--height", 900);
+    if (width < 640 || height < 480)
+        throw new CliExit("FAIL: --width/--height must be at least 640x480", 2);
+    var state = LiveState();
+    if (state is null)
+    {
+        Console.Error.WriteLine("FAIL: no live instance; run launch first");
+        return 2;
+    }
+    var win = FindWindow(Pid(state));
+    if (win is null)
+    {
+        Console.Error.WriteLine($"FAIL: pid {Pid(state)} has no visible window; run doctor");
+        return 1;
+    }
+    // 响应式壳层按窗口宽分档（<1080 紧凑 / 1080–1439 标准 / ≥1440 宽屏），播放页徽标只在宽屏档可见。
+    if (!Native.SetWindowPos((IntPtr)(long)win.Value.Hwnd, IntPtr.Zero, 0, 0, width, height, Native.SwpNoMove | Native.SwpNoZOrder))
+        throw new CliExit($"SetWindowPos failed (error {Marshal.GetLastWin32Error()})", 2);
+    double settle = DoubleOpt(opts, "--settle", 1.0);
+    if (settle > 0)
+        Thread.Sleep(TimeSpan.FromSeconds(settle));
+    var sized = FindWindow(Pid(state)) ?? win;
+    Console.WriteLine($"resize: hwnd=0x{sized.Value.Hwnd:X} requested={width}x{height} title={sized.Value.Title}");
+    if (Native.GetWindowRect((IntPtr)(long)sized.Value.Hwnd, out var rect))
+    {
+        int outerW = rect.Right - rect.Left, outerH = rect.Bottom - rect.Top;
+        string tier = outerW >= 1440 ? "wide（≥1440：播放页徽标可见）" : outerW >= 1080 ? "standard（1080–1439：徽标隐藏）" : "compact（<1080：徽标隐藏）";
+        Console.WriteLine($"  outer rect: {outerW}x{outerH} tier={tier}");
+    }
     return 0;
 }
 
@@ -1371,6 +1408,7 @@ usage: dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -
             [--proxy-height 480|720|1080] [--benchmark-count N] [--target dev|dist] [--root <dir>] [--fresh]
   launch    [--video <clip>] [--target dev|dist] [--root <dir>]
   screenshot --out <png>
+  resize    --width <px> --height <px> [--settle <s>]
   status
   stop
   cleanup
@@ -1577,6 +1615,9 @@ static class Native
     public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+    public const uint SwpNoZOrder = 0x0004, SwpNoMove = 0x0002;
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
     [DllImport("gdi32.dll", SetLastError = true)]
     public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
     [DllImport("gdi32.dll", SetLastError = true)]

@@ -16,7 +16,7 @@ Preconditions: build target, test clip exists, no other `ClipVault.exe` running,
 
 - **EOF self-test (isolated root):** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name eof-selftest-dev --scenario eof --root .artifacts/verify-clipvault/roots/eof-verify` — expect `selftest: PASS`; report `Metrics.selftest_mode == "eof"` with `eof_label == "重播"`, `eof_badge` containing「已播放完毕」, `eof_display_position_s == 12`.
 - **Packaged EOF:** add `--target dist`; expect `selftest: PASS`.
-- **Live UI capture:** launch with `--video testdata/clip_4k_h264.mp4 --root ...`, wait ≥13 s, screenshot; expect「重播」+ `00:12.00 / 00:12.00` + badge「已播放完毕」.
+- **Live UI capture:** launch with `--video testdata/clip_4k_h264.mp4 --root ...`, resize to `wide` (`resize --width 1600 --height 900`; the badge is hidden in the default 1200×760 `standard` tier), wait ≥13 s, screenshot; expect「重播」+ `00:12.00 / 00:12.00` + badge「已播放完毕」. Without the resize the ended state is still proven by the button and time text plus the selftest report's `eof_badge`.
 - **Regressions:** rerun default `--selftest`, `--scenario proxy-failure`, and the M1–M5 and media scenarios on dev and dist; each expects `selftest: PASS`.
 
 ## Gotchas
