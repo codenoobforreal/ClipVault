@@ -786,23 +786,13 @@ public sealed partial class LibraryView : UserControl
         }
     }
 
-    private static string ResolutionKey(LibraryEntry e)
-    {
-        if (e.Width >= 3840 && e.Height >= 2160) return "4k";
-        if (e.Width >= 1920 && e.Height >= 1080) return "1080p";
-        if (e.Width >= 1280 && e.Height >= 720) return "720p";
-        if (e.Height > 0 && e.Height < 720) return "sd";
-        return "";
-    }
+    private static string ResolutionKey(LibraryEntry e) => FilterCatalog.ResolutionKey(e.Width, e.Height);
 
-    private static string ResolutionLabel(string key) => key switch
+    private static string ResolutionLabel(string key)
     {
-        "4k" => "4K",
-        "1080p" => "1080p",
-        "720p" => "720p",
-        "sd" => "SD",
-        _ => key,
-    };
+        string label = FilterCatalog.ResolutionShortLabel(key);
+        return label.Length > 0 ? label : key;
+    }
 
     private void AddScopeLink(Panel panel, string label, BrowseScope scope)
     {

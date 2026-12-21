@@ -50,4 +50,26 @@ public sealed class EntryQueryTests
             FileStatus = value,
             EntryFlag = value,
         }.IsEmpty);
+
+    [TestMethod]
+    public void EveryWritableFilterPropertyIsCoveredByIsEmpty()
+    {
+        var properties = typeof(EntryQuery).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanRead && p.CanWrite)
+            .ToArray();
+        Assert.IsTrue(properties.Length > 0);
+        foreach (var property in properties)
+        {
+            var query = new EntryQuery();
+            object value = property.PropertyType == typeof(string)
+                ? "筛选值"
+                : property.PropertyType == typeof(double?) ? 1d
+                : property.PropertyType == typeof(int?) ? 1
+                : property.PropertyType == typeof(long?) ? 1L
+                : property.PropertyType == typeof(bool?) ? true
+                : 1L;
+            property.SetValue(query, value);
+            Assert.IsFalse(query.IsEmpty, "任一筛选项有值时查询都不应为空：" + property.Name);
+        }
+    }
 }

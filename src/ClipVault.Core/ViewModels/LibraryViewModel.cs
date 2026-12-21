@@ -41,52 +41,24 @@ public sealed class LibraryViewModel : ObservableObject
 
     public LibraryViewModel()
     {
-        ResolutionOptions = new List<FilterOption>
-        {
-            new("", "全部"),
-            new("4k", "4K（≥3840×2160）"),
-            new("1080p", "1080p 及以上"),
-            new("720p", "720p 及以上"),
-            new("sd", "低于 720p"),
-        };
-        VideoCodecOptions = new List<FilterOption>
-        {
-            new("", "全部"),
-            new("h264", "H.264"),
-            new("hevc", "HEVC"),
-            new("av1", "AV1"),
-            new("vp9", "VP9"),
-            new("mpeg4", "MPEG-4"),
-        };
-        AudioCodecOptions = new List<FilterOption>
-        {
-            new("", "全部"),
-            new("aac", "AAC"),
-            new("ac3", "AC3"),
-            new("eac3", "E-AC3"),
-            new("flac", "FLAC"),
-            new("opus", "Opus"),
-            new("mp3", "MP3"),
-            new("none", "无音频"),
-        };
-        FileStatusOptions = new List<FilterOption>
-        {
-            new("", "全部"),
-            new("online", "在线"),
-            new("missing", "丢失"),
-            new("pending", "待关联"),
-        };
-        EntryFlagOptions = new List<FilterOption>
-        {
-            new("", "全部"),
-            new("pending", "仅看无原片"),
-            new("placeholder", "仅看标题待补全"),
-        };
+        ResolutionOptions = ToOptions(FilterCatalog.Resolutions);
+        VideoCodecOptions = ToOptions(FilterCatalog.VideoCodecs);
+        AudioCodecOptions = ToOptions(FilterCatalog.AudioCodecs);
+        FileStatusOptions = ToOptions(FilterCatalog.FileStatuses);
+        EntryFlagOptions = ToOptions(FilterCatalog.EntryFlags);
         _selectedResolution = ResolutionOptions[0];
         _selectedVideoCodec = VideoCodecOptions[0];
         _selectedAudioCodec = AudioCodecOptions[0];
         _selectedFileStatus = FileStatusOptions[0];
         _selectedEntryFlag = EntryFlagOptions[0];
+    }
+
+    /// <summary>筛选项下拉的选项：由筛选目录派生，标签与判定口径不在界面重复一份。</summary>
+    private static List<FilterOption> ToOptions(IReadOnlyList<FilterCatalogItem> items)
+    {
+        var options = new List<FilterOption>();
+        foreach (FilterCatalogItem item in items) options.Add(new FilterOption(item.Key, item.Label));
+        return options;
     }
 
     public ObservableCollection<LibraryEntry> Entries { get; } = new();

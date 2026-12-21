@@ -49,14 +49,12 @@ public sealed record BrowseScope(BrowseScopeKind Kind, long Id = 0, string Value
     public static BrowseScope Subtitle(bool hasSubtitles)
         => new(BrowseScopeKind.Subtitle, Value: hasSubtitles ? "yes" : "no", Label: hasSubtitles ? "有字幕" : "无字幕");
 
-    public static BrowseScope FileStatus(string status) => new(
-        BrowseScopeKind.FileStatus, Value: status, Label: "状态：" + status switch
-        {
-            LibraryStore.StatusOnline => "在线",
-            LibraryStore.StatusMissing => "丢失",
-            LibraryStore.StatusPending => "待关联",
-            _ => status,
-        });
+    public static BrowseScope FileStatus(string status)
+    {
+        FilterCatalogItem? item = FilterCatalog.Find(FilterCatalog.FileStatuses, status);
+        string label = item == null || item.Key.Length == 0 ? status : item.Label;
+        return new(BrowseScopeKind.FileStatus, Value: status, Label: "状态：" + label);
+    }
 
     public static BrowseScope VideoCodec(string codec, string label)
         => new(BrowseScopeKind.VideoCodec, Value: codec, Label: "视频编码：" + (label.Length > 0 ? label : codec));

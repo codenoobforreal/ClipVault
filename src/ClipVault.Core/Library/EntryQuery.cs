@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace ClipVault.Library;
 
 public sealed class EntryQuery
@@ -34,16 +36,39 @@ public sealed class EntryQuery
     /// <summary>条目标记：空 / pending（无原片）/ placeholder（标题待补全）。</summary>
     public string EntryFlag { get; set; } = "";
 
-    public bool IsEmpty => string.IsNullOrWhiteSpace(Keyword) && string.IsNullOrWhiteSpace(Code) && string.IsNullOrWhiteSpace(Actor)
-        && string.IsNullOrWhiteSpace(Director) && string.IsNullOrWhiteSpace(Category)
-        && string.IsNullOrWhiteSpace(Series) && string.IsNullOrWhiteSpace(Publisher)
-        && PersonId == null && CategoryId == null && SeriesId == null && PublisherId == null
-        && Watched == null
-        && Rating == null && HasRating == null && HasSubtitles == null
-        && SourceEntryId == null && ContentGroupId == null
-        && MinDuration == null && MaxDuration == null
-        && string.IsNullOrWhiteSpace(Resolution) && string.IsNullOrWhiteSpace(VideoCodec) && string.IsNullOrWhiteSpace(AudioCodec)
-        && string.IsNullOrWhiteSpace(FileStatus) && string.IsNullOrWhiteSpace(EntryFlag);
+    private static readonly PropertyInfo[] FilterProperties = typeof(EntryQuery)
+        .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+        .Where(p => p.CanRead && p.CanWrite)
+        .ToArray();
+
+    /// <summary>
+    /// 没有任何筛选条件：所有属性都为空。
+    /// 由属性列表推导而非逐个手写，避免新增筛选项时漏改这里而误判成「未筛选」。
+    /// </summary>
+    public bool IsEmpty
+    {
+        get
+        {
+            foreach (PropertyInfo property in FilterProperties)
+            {
+                object? value = property.GetValue(this);
+                if (value is string text)
+                {
+                    if (!string.IsNullOrWhiteSpace(text)) return false;
+                    continue;
+                }
+                if (value is null) continue;
+                if (value is bool flag)
+                {
+                    if (flag) return false;
+                    continue;
+                }
+                if (value is long or int or double or float or decimal) return false;
+                return false;
+            }
+            return true;
+        }
+    }
 }
 
 public sealed class SearchResult

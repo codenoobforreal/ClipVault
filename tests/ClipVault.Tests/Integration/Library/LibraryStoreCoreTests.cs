@@ -86,6 +86,37 @@ public sealed class LibraryStoreCoreTests
     }
 
     [TestMethod]
+    public void ResolutionFilterSelectsExactlyTheEntriesTheCatalogAssignsToThatTier()
+    {
+        var store = TestPaths.NewStore("core-resolution");
+        (int Width, int Height, string Code)[] samples =
+        [
+            (3840, 2160, "R-4K"),
+            (1920, 1080, "R-1080"),
+            (2560, 1440, "R-1440"),
+            (1280, 720, "R-720"),
+            (854, 480, "R-SD"),
+        ];
+        int seed = 1;
+        foreach ((int width, int height, string code) in samples)
+        {
+            AddSyntheticEntry(store, code + ".mp4", 5000, seed++, 60, width, height, "h264", "aac", code, code);
+        }
+        foreach (FilterCatalogItem tier in FilterCatalog.Resolutions)
+        {
+            if (tier.Key.Length == 0 || tier.MatchesResolution is not { } matches) continue;
+            var result = store.Search(new EntryQuery { Resolution = tier.Key });
+            var expected = samples
+                .Where(s => matches(s.Width, s.Height))
+                .Select(s => s.Code)
+                .OrderBy(c => c, StringComparer.Ordinal)
+                .ToArray();
+            var actual = result.Entries.Select(e => e.Code).OrderBy(c => c, StringComparer.Ordinal).ToArray();
+            CollectionAssert.AreEqual(expected, actual, "分辨率档 " + tier.Key + " 的筛选结果应与目录判定一致");
+        }
+    }
+
+    [TestMethod]
     public void RelocationMatchesByFingerprintAndRejectsSameSizeDecoy()
     {
         var store = TestPaths.NewStore("core");

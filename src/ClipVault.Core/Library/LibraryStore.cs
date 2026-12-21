@@ -852,15 +852,9 @@ public sealed partial class LibraryStore
         if (query.MinDuration is double minDur) AddParam("$minDur", minDur, "e.duration >= $minDur");
         if (query.MaxDuration is double maxDur) AddParam("$maxDur", maxDur, "e.duration <= $maxDur");
 
-        string? resClause = (query.Resolution ?? "").Trim().ToLowerInvariant() switch
-        {
-            "4k" => "e.width >= 3840 AND e.height >= 2160",
-            "1080p" => "e.width >= 1920 AND e.height >= 1080",
-            "720p" => "e.width >= 1280 AND e.height >= 720",
-            "sd" => "e.height > 0 AND e.height < 720",
-            _ => null,
-        };
-        if (resClause != null) where.Add(resClause);
+        if (FilterCatalog.Find(FilterCatalog.Resolutions, query.Resolution) is { } resolution
+            && resolution.WhereClause.Length > 0)
+            where.Add(resolution.WhereClause);
         string videoCodec = (query.VideoCodec ?? "").Trim().ToLowerInvariant();
         if (videoCodec.Length > 0) AddParam("$vcodec", videoCodec, "LOWER(e.video_codec) = $vcodec");
         string audioCodec = (query.AudioCodec ?? "").Trim().ToLowerInvariant();
@@ -868,9 +862,8 @@ public sealed partial class LibraryStore
         else if (audioCodec.Length > 0) AddParam("$acodec", audioCodec, "LOWER(e.audio_codec) = $acodec");
         string fileStatus = (query.FileStatus ?? "").Trim().ToLowerInvariant();
         if (fileStatus.Length > 0) AddParam("$status", fileStatus, "e.file_status = $status");
-        string flag = (query.EntryFlag ?? "").Trim().ToLowerInvariant();
-        if (flag == "pending") where.Add($"e.file_status = '{StatusPending}'");
-        else if (flag == "placeholder") where.Add("e.title_is_placeholder = 1");
+        if (FilterCatalog.EntryFlagClause(query.EntryFlag) is { Length: > 0 } flagClause)
+            where.Add(flagClause);
 
         string whereSql = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : "";
         using var conn = Open();
