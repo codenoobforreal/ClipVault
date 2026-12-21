@@ -37,6 +37,7 @@ public sealed partial class TimelineCanvas : UserControl
     private double _duration, _position, _draftStart = double.NaN;
     private double _stripPartialStart, _stripPartialEnd, _stripStart, _stripEnd, _dragSeconds, _lastPreviewSeconds;
     private IReadOnlyList<double> _keyframes = Array.Empty<double>();
+    private KeyframeIndex _keyframeIndex = KeyframeIndex.Empty;
     private IReadOnlyList<SegmentRange>? _segments;
     private WaveformData? _waveform;
     private string _waveformPlaceholder = "";
@@ -155,7 +156,15 @@ public sealed partial class TimelineCanvas : UserControl
     }
 
     public double Position { get => _position; set => SetField(ref _position, value); }
-    public IReadOnlyList<double> Keyframes { get => _keyframes; set => SetField(ref _keyframes, value ?? Array.Empty<double>(), true); }
+    public IReadOnlyList<double> Keyframes
+    {
+        get => _keyframes;
+        set
+        {
+            if (SetField(ref _keyframes, value ?? Array.Empty<double>(), true))
+                _keyframeIndex = KeyframeIndex.Create(_keyframes);
+        }
+    }
     public bool ShowKeyframes { get => _showKeyframes; set => SetField(ref _showKeyframes, value); }
     public IReadOnlyList<SegmentRange>? Segments { get => _segments; set => SetField(ref _segments, value, true); }
 
@@ -608,22 +617,7 @@ public sealed partial class TimelineCanvas : UserControl
         e.Handled = true;
     }
 
-    private static double StepKeyframe(IReadOnlyList<double> keyframes, double current, int direction)
-    {
-        if (direction > 0)
-        {
-            foreach (double k in keyframes)
-                if (k > current + 1e-4) return k;
-        }
-        else
-        {
-            for (int i = keyframes.Count - 1; i >= 0; i--)
-                if (keyframes[i] < current - 1e-4) return keyframes[i];
-        }
-        return double.NaN;
-    }
-
-    private double StepKeyframe(double current, int direction) => StepKeyframe(_keyframes, current, direction);
+    private double StepKeyframe(double current, int direction) => _keyframeIndex.Step(current, direction);
 
     private static bool IsKeyDown(VirtualKey key) =>
         (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;

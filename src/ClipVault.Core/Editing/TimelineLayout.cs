@@ -226,10 +226,11 @@ public static class TimelineLayout
                 : (trackTop, NoStripDraftBandHeight);
             boxes = BuildSegments(input.Segments, segmentAreaX, segmentAreaY, segmentAreaWidth, segmentAreaHeight,
                 viewStart, span, PadX, usableWidth, out overlap, out laneCount);
-            ticks = BuildKeyframeTicks(input.Keyframes, input.ShowKeyframes, duration, viewStart, viewEnd, span, PadX, usableWidth,
+            var keyframes = KeyframeIndex.Create(input.Keyframes);
+            ticks = BuildKeyframeTicks(keyframes, input.ShowKeyframes, duration, viewStart, viewEnd, span, PadX, usableWidth,
                 stripX + stripWidth);
             if (input.ShowKeyframes && input.ShowKeyframeDensity)
-                density = BuildKeyframeDensity(input.Keyframes, duration, viewStart, viewEnd, span, PadX, usableWidth);
+                density = BuildKeyframeDensity(keyframes, duration, viewStart, viewEnd, span, PadX, usableWidth);
             if (!double.IsNaN(input.DraftStart) && input.DraftStart >= viewStart - HitTolerance && input.DraftStart <= viewEnd + HitTolerance)
                 draftMarkerX = Math.Clamp(SecondsToX(input.DraftStart, viewStart, span, PadX, usableWidth),
                     segmentAreaX, segmentAreaX + segmentAreaWidth);
@@ -373,14 +374,14 @@ public static class TimelineLayout
         return false;
     }
 
-    private static List<float> BuildKeyframeTicks(IReadOnlyList<double>? keyframes, bool showKeyframes, double duration, double viewStart, double viewEnd,
+    private static List<float> BuildKeyframeTicks(KeyframeIndex keyframes, bool showKeyframes, double duration, double viewStart, double viewEnd,
         double span, double padX, double usableWidth, double limitRight)
     {
         var ticks = new List<float>();
-        if (!showKeyframes || keyframes is null || keyframes.Count == 0) return ticks;
+        if (!showKeyframes || keyframes.Count == 0) return ticks;
         double vStart = viewStart - KeyframeViewMarginSeconds, vEnd = viewEnd + KeyframeViewMarginSeconds;
         float lastX = float.NegativeInfinity;
-        for (int i = LowerBound(keyframes, vStart); i < keyframes.Count; i++)
+        for (int i = keyframes.LowerBound(vStart); i < keyframes.Count; i++)
         {
             double kf = keyframes[i];
             if (kf > vEnd) break;
@@ -393,15 +394,15 @@ public static class TimelineLayout
         return ticks;
     }
 
-    private static IReadOnlyList<float> BuildKeyframeDensity(IReadOnlyList<double>? keyframes, double duration, double viewStart, double viewEnd,
+    private static IReadOnlyList<float> BuildKeyframeDensity(KeyframeIndex keyframes, double duration, double viewStart, double viewEnd,
         double span, double padX, double usableWidth)
     {
-        if (keyframes is null || keyframes.Count == 0 || usableWidth <= 0 || span <= 0) return new List<float>();
+        if (keyframes.Count == 0 || usableWidth <= 0 || span <= 0) return new List<float>();
         int bucketCount = Math.Clamp((int)Math.Ceiling(usableWidth / KeyframeDensityBucketWidth), 1, 4096);
         var counts = new int[bucketCount];
         int maxCount = 0;
         double vStart = viewStart - KeyframeViewMarginSeconds, vEnd = viewEnd + KeyframeViewMarginSeconds;
-        for (int i = LowerBound(keyframes, vStart); i < keyframes.Count; i++)
+        for (int i = keyframes.LowerBound(vStart); i < keyframes.Count; i++)
         {
             double kf = keyframes[i];
             if (kf > vEnd) break;
@@ -416,17 +417,5 @@ public static class TimelineLayout
         for (int i = 0; i < bucketCount; i++)
             density[i] = counts[i] == 0 ? 0f : (float)counts[i] / maxCount;
         return density;
-    }
-
-    private static int LowerBound(IReadOnlyList<double> sorted, double value)
-    {
-        int lo = 0, hi = sorted.Count;
-        while (lo < hi)
-        {
-            int mid = lo + ((hi - lo) >> 1);
-            if (sorted[mid] < value) lo = mid + 1;
-            else hi = mid;
-        }
-        return lo;
     }
 }
