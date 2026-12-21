@@ -10,6 +10,7 @@
 ## 需求与架构
 
 - [project-summary.md](project-summary.md)：需求清单、技术选型、总体架构、里程碑、风险。
+- [architecture.md](architecture.md)：按当前代码整理的模块职责、接缝、数据流与持久化。
 - [media-process-module.md](media-process-module.md)：FFmpeg/FFprobe 媒体进程 module 的 seam 与 adapter 设计。
 - [database-field-audit.md](database-field-audit.md)：SQLite schema v5 字段取舍与备份兼容策略。
 - [adr/](adr/)：架构决策记录（ADR-0001 … ADR-0010）。

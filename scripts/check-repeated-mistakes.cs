@@ -20,10 +20,9 @@
 //  17. .git/config holds no credentials (http.*.extraheader, *-access-token, token prefixes, URL userinfo); transport uses the SSH deploy key, short-lived tokens via -c only. [working tree]
 //  18. No private keys in the tracked tree (*.pem/*.key/*.pfx/*.p12); GitHub App key stays in ~/.ssh/. [working tree]
 //  19. Text files under src/, tests/, docs/releases/*.md, root docs (README/AGENTS/THIRD-PARTY-NOTICES/editorconfig/global.json), scripts/**.cs, .agents/**.cs and .githooks/** follow .editorconfig: CRLF + UTF-8 no BOM + final newline by default, LF for script/hook paths (error names file:line). [working tree]
-//  20. Main checkout stays on main and clean; develop in a linked worktree from `dotnet run scripts/worktree-add.cs -- <branch>` (links runtime/testdata assets). [working tree]
+//   [已退役] 20/23：linked worktree 工作流已移除（直接在 main 开发），编号不复用。
 //  21. Each .agents/skills/verify-clipvault/features/*.md (except README.md) keeps H1 + exact H2 order: Sub-features, How to get to it (user POV), Driving it with control-clipvault, Gotchas. Contract lives here, not in features/README.md. [working tree]
 //  22. Zip package version comes only from the tag on HEAD (no git describe, --dirty, short hash, --sort or csproj <Version>); cut by `git tag`. [both trees]
-//  23. Worktree creation has one path: `scripts/worktree-add.cs` (links runtime/ffmpeg, runtime/libmpv/win-x64, testdata/*.mp4); only that script may spell the raw command. [both trees]
 //  24. Any scripts/**.cs enabling EnableTrimAnalyzer must pass NuGetLockFilePath= to an ignored path (.artifacts/ or temp), copying packages.lock.json there first. [both trees]
 //  25. Numeric Task.Delay(...) in src/ClipVault.Win/SelfTest/MainWindow.SelfTest*.cs must end with `// 固定等待：<reason>`; state waits use WaitUntilAsync/polling. [both trees]
 //  26. docs/releases/*.md must not commit or ship unfilled placeholders (PLACEHOLDER/TODO/TBD/FIXME); scripts/pack-zip.cs also refuses them. [both trees]
@@ -73,7 +72,7 @@ const string VideoFormatsFile = CoreSrc + "/Media/VideoFormats.cs";
 const string AppXaml = WinSrc + "/App.xaml";
 const string FfmpegRuntimeDir = "runtime/ffmpeg";
 const int CommitCount = 20;
-const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, worktree-single-way, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, main-worktree-clean, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, doc-identifier-corruption, settings-dialog-config-clone, and single-statement-lines rules intact";
+const string PassSummary = "playback state owner, media process boundary, version-source, zip-version-source, video-format-source, xaml-accessibility, xaml-typography, ui-async-store, winui-analyzer, dpi-scaled-window, trim-lock-isolation, selftest-wait-reason, selftest-shell-boundary, release-note-placeholder, color-token, app-resource, warning-suppression, script-language, strict-build, project-consistency, script-reference, probe-leftover, stale-count, ffmpeg-runtime, hook-path, git-config-credential, private-key, editorconfig-format, feature-recipe-format, test-xml-config, test-reference, test-layering, keyframe-session-scope, keyframe-settings-source, selftest-expected-sync, selftest-evidence-snapshot, doc-identifier-corruption, settings-dialog-config-clone, and single-statement-lines rules intact";
 
 Console.OutputEncoding = Console.IsOutputRedirected ? Console.OutputEncoding : new UTF8Encoding(false);
 string? gitRef = null, commitMsgPath = null;
@@ -157,7 +156,6 @@ try
         CheckSource(root, gitRef),
         CheckVersions(root, gitRef),
         CheckZipVersionSource(root, gitRef),
-        CheckWorktreeSingleWay(root, gitRef),
         CheckTrimLockIsolation(root, gitRef),
         CheckSelfTestFixedWaits(root, gitRef),
         CheckVideoFormatSource(root, gitRef),
@@ -199,7 +197,6 @@ try
             CheckGitConfigCredentials(root),
             CheckPrivateKeys(root),
             CheckEditorConfigFormat(root),
-            CheckMainWorktreeClean(root),
             CheckFeatureRecipeFormat(root),
             CheckTestXmlConfigs(root),
             CheckTestReferences(root),
@@ -291,14 +288,6 @@ static string? ReadTrackedOrNull(string root, string? gitRef, string rel)
     }
     string path = Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar));
     return File.Exists(path) ? File.ReadAllText(path) : null;
-}
-
-static string ResolveDir(string root, string raw)
-{
-    string trimmed = raw.Trim();
-    if (trimmed.Length == 0) return "";
-    return Path.GetFullPath(Path.IsPathRooted(trimmed) ? trimmed : Path.Combine(root, trimmed))
-        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 }
 
 // --------------------------------------------------------------------------- PASS stamp
@@ -1091,38 +1080,6 @@ static string? FormatProblem(byte[] bytes, bool expectsLf, out int badLine)
     }
     return null;
 }
-
-// --------------------------------------------------------------------------- rule 20
-
-static List<string> CheckMainWorktreeClean(string root) => Collect(e =>
-{
-    string gitDir = ResolveDir(root, RunGit(root, ["rev-parse", "--git-dir"], throwOnError: false));
-    string commonDir = ResolveDir(root, RunGit(root, ["rev-parse", "--git-common-dir"], throwOnError: false));
-    bool linkedWorktree = gitDir.Length > 0 && commonDir.Length > 0 &&
-        !string.Equals(gitDir, commonDir, StringComparison.OrdinalIgnoreCase);
-    if (linkedWorktree) return;
-    string branch = RunGit(root, ["branch", "--show-current"], throwOnError: false).Trim();
-    if (branch.Length > 0 && branch != "main")
-        e.Add($"主工作树必须在 main（当前检出 {branch}）；所有开发在 linked worktree 进行：运行 git switch main 切回主分支，再运行 dotnet run scripts/worktree-add.cs -- {branch} （已存在分支会直接检出，不存在则新建，并自动链接 runtime/testdata 资产）");
-    var dirty = SplitLines(RunGit(root, ["status", "--porcelain", "--untracked-files=normal"], throwOnError: false))
-        .Where(l => l.Trim().Length > 0)
-        .ToList();
-    if (dirty.Count == 0) return;
-    string sample = string.Join("、", dirty.Take(3).Select(l => l.Trim()));
-    e.Add($"主工作树有 {dirty.Count} 项未提交改动（{sample}{(dirty.Count > 3 ? "…" : "")}）；主工作树必须保持在 main 且干净：先运行 dotnet run scripts/worktree-add.cs -- <分支名> 开工作树，把改动搬过去提交后再合并回 main（已有的未提交改动先 git stash 搬过去或还原）");
-});
-
-// --------------------------------------------------------------------------- rule 23
-
-static List<string> CheckWorktreeSingleWay(string root, string? gitRef) => Collect(e =>
-{
-    var rawAddRe = new Regex(@"\bgit\s+worktree\s+add\b");
-    ForLines(LiveSurfaceFiles(root, gitRef), (rel, lineno, line) =>
-    {
-        if (!rawAddRe.IsMatch(line)) return;
-        e.Add($"{rel}:{lineno}: 直接执行 git 的 worktree add 子命令；统一用 `dotnet run scripts/worktree-add.cs -- <分支名>`（自动链接主工作树的 runtime 与 testdata，裸命令建出的工作树缺这些忽略资产，测试与自测会静默跳过）");
-    }, rel => rel != "scripts/worktree-add.cs"); // 唯一实现者：内部才允许直接执行 git 的 worktree add 子命令
-});
 
 // --------------------------------------------------------------------------- rule 21
 

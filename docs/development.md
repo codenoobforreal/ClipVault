@@ -36,7 +36,7 @@ dotnet build src/ClipVault.Win/ClipVault.Win.csproj -c Debug
 
 - 不带参数启动进入媒体库；带一个视频路径则自动入库并进入播放页。
 - 设置环境变量 `CLIPVAULT_ROOT=<目录>` 可把 `config.json`、`data/`、`proxies/` 等数据根目录指到隔离目录，工具仍从仓库 `runtime/` 解析。
-- 多工作树开发：`dotnet run scripts/worktree-add.cs -- <分支名>` 在 `.artifacts/worktrees/` 下创建工作树并链接 `runtime/` 与 `testdata/*.mp4`；已有工作树用 `dotnet run scripts/link-assets.cs` 补链；清理用 `dotnet run scripts/worktree-remove.cs -- <分支名>`。主工作树必须保持在 `main` 且干净。
+- 直接在 `main` 上开发：改完跑 gate，全绿后提交；仓库不使用 linked worktree，也没有额外的运行时链接步骤（`runtime/`、`testdata/` 就在仓库根下）。
 
 ## 测试
 
@@ -89,8 +89,5 @@ dotnet run scripts/release-note.cs # 创建发布会话用的发布说明骨架
 | `scripts/pack.cs` | 打包绿色目录 `dist/ClipVault` |
 | `scripts/pack-zip.cs` | 生成用户发布 zip |
 | `scripts/release-note.cs` | 生成/校验发布说明 |
-| `scripts/worktree-add.cs` | 创建并链接开发工作树 |
-| `scripts/worktree-remove.cs` | 删除已合并的工作树与分支 |
-| `scripts/link-assets.cs` | 为工作树补链 `runtime/` 与 `testdata/*.mp4` |
 
-脚本参数用各脚本的 `--help`。仓库约定：辅助脚本一律 C# file-based app，不新增 `.py` / `.sh` / `.ps1`；提交消息用中文正文加 Conventional 前缀；主工作树保持干净，改动在 linked worktree 完成后合并回 `main`。
+脚本参数用各脚本的 `--help`。仓库约定：辅助脚本一律 C# file-based app，不新增 `.py` / `.sh` / `.ps1`；提交消息用中文正文加 Conventional 前缀；直接在 `main` 开发，提交前 gate 全绿。

@@ -22,6 +22,5 @@ Scripted but not OS-level: keyboard shortcut checks invoke the same handlers wir
 
 ## Features
 
-- [Open a video and play it in-app](./open-play-video.md) · [Seek with the timeline](./timeline-seek.md) · [Choose a preview quality tier](./proxy-quality.md) · [Run the green packaged build](./portable-package.md)
-- [Manage the media library](./library.md) · [Search, filter, and relocate originals](./search-relocation.md) · [Export and import .mblib backups](./backup-restore.md) · [Edit with lossless cut and merge](./editing.md)
-- [Benchmark large-batch import and verify the portable package](./import-benchmark.md) · [Verify the media process module](./media-process.md) · [Replay from the end of playback](./eof-playback.md) · [Configure app settings](./settings.md)
+- [Playback: open in-app, seek, quality tiers, replay](./playback.md) · [Library: manage, search, filter, relocate](./library-search.md) · [Run the green packaged build and import benchmark](./portable-package.md)
+- [Export and import .mblib backups](./backup-restore.md) · [Edit with lossless cut and merge](./editing.md) · [Verify the media process module](./media-process.md) · [Configure app settings](./settings.md)
