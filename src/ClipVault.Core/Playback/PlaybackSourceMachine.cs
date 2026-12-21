@@ -3,8 +3,13 @@ using ClipVault.Media;
 
 namespace ClipVault.Playback;
 
-public interface IPlaybackSourcePlayer
+// 播放源播放器 seam：覆盖壳层与状态机实际使用的能力集。MpvPlayer 是其唯一生产 adapter，
+// libmpv 细节（wid 初始化、事件循环、属性观测）留在 adapter 内部，不进入本接口。
+// 音量/静音实时写入口（SetVolume/SetMute）按 ADR-0001 第 3 条在此显式保留：由播放器实时写入，
+// 防抖落盘在界面调度层，设置提交路径不得绕过。
+public interface IPlaybackSourcePlayer : IDisposable
 {
+    // —— 播放控制（PlaybackSourceMachine 使用） ——
     string CurrentPath { get; }
     double Position { get; }
     bool IsPaused { get; }
@@ -12,6 +17,25 @@ public interface IPlaybackSourcePlayer
     void LoadFile(string path);
     void SeekExact(double seconds);
     void SetPaused(bool paused);
+
+    // —— 实时写入口（ADR-0001 第 3 条） ——
+    void SetVolume(int percent);
+    void SetMute(bool muted);
+
+    // —— 即时生效参数 ——
+    void SeekKeyframe(double seconds);
+    void SetPreviewScaling(string mode);
+    void SetHardwareDecode(bool enabled);
+
+    // —— 观测（界面展示与自测共用） ——
+    bool IsInitialized { get; }
+    double Duration { get; }
+    long VideoWidth { get; }
+    long VideoHeight { get; }
+    string VideoCodec { get; }
+    string HwdecCurrent { get; }
+    string ApiVersionText { get; }
+    IReadOnlyList<string> GetRecentLogs(int max = 80);
 }
 
 public interface IPlaybackSourceHost

@@ -8,22 +8,42 @@ internal sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
     public void Report(T value) => handler(value);
 }
 
-/// <summary>播放源状态机的假播放器：只记录加载/seek/暂停动作。</summary>
+/// <summary>播放源状态机的假播放器：记录加载/seek/暂停/音量/静音/参数动作，观测字段可配置。</summary>
 internal sealed class FakeSourcePlayer : IPlaybackSourcePlayer
 {
     public string CurrentPath { get; private set; } = "";
     public double Position { get; set; }
     public bool IsPaused { get; set; }
     public bool EofReached { get; set; }
+    public bool IsInitialized { get; set; } = true;
+    public double Duration { get; set; }
+    public long VideoWidth { get; set; }
+    public long VideoHeight { get; set; }
+    public string VideoCodec { get; set; } = "";
+    public string HwdecCurrent { get; set; } = "";
+    public string ApiVersionText { get; set; } = "fake";
     public List<string> Loaded { get; } = [];
     public List<double> Seeks { get; } = [];
+    public List<double> KeyframeSeeks { get; } = [];
+    public List<int> Volumes { get; } = [];
+    public List<bool> Mutes { get; } = [];
+    public List<string> Scalings { get; } = [];
+    public List<bool> HardwareDecodes { get; } = [];
+    public int DisposeCount { get; private set; }
     public void LoadFile(string path)
     {
         CurrentPath = path;
         Loaded.Add(path);
     }
     public void SeekExact(double seconds) => Seeks.Add(seconds);
+    public void SeekKeyframe(double seconds) => KeyframeSeeks.Add(seconds);
     public void SetPaused(bool paused) => IsPaused = paused;
+    public void SetVolume(int percent) => Volumes.Add(percent);
+    public void SetMute(bool muted) => Mutes.Add(muted);
+    public void SetPreviewScaling(string mode) => Scalings.Add(mode);
+    public void SetHardwareDecode(bool enabled) => HardwareDecodes.Add(enabled);
+    public IReadOnlyList<string> GetRecentLogs(int max = 80) => [];
+    public void Dispose() => DisposeCount++;
 }
 
 /// <summary>播放源状态机的假宿主：记录代理状态、状态栏与界面状态写入。</summary>

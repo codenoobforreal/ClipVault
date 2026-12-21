@@ -3,7 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace ClipVault.Playback;
 
-// libmpv 播控封装：wid 原生子窗口嵌入 + 硬解（hwdec=auto-safe）+ 属性观测事件循环；事件在专用事件线程触发，属性可在任意线程读取。
+// libmpv 播放适配器：IPlaybackSourcePlayer 的生产实现。wid 原生子窗口嵌入、硬解、属性观测事件循环
+// 与日志尾部均为 adapter 内部细节；状态机与壳层只经接口访问，不感知 libmpv。事件在专用事件线程触发，属性可在任意线程读取。
 public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
 {
     private IntPtr _ctx;
@@ -114,9 +115,9 @@ public sealed class MpvPlayer : IPlaybackSourcePlayer, IDisposable
     }
 
     public void SetPaused(bool paused) => SetPropertyString("pause", paused ? "yes" : "no", "pause");
-    public void SetVolume(int volume)
+    public void SetVolume(int percent)
     {
-        Volume = Math.Clamp(volume, 0, 100);
+        Volume = Math.Clamp(percent, 0, 100);
         SetPropertyString("volume", Volume.ToString(CultureInfo.InvariantCulture), "volume");
     }
 
