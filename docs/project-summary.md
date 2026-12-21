@@ -1,7 +1,7 @@
 # ClipVault 项目方案
 
 > 记录时间：2026-12-15（2026-12-18 更新：Windows 壳由 Avalonia 迁移到 WinUI 3）
-> 状态：需求已锁定，技术栈已定稿（.NET 11 STS、WinUI 3 / Windows App SDK 2.7、Win2D、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端（绿色打包、大批量导入压测）已完成，结果见 `docs/m0-report.md`–`docs/m5-report.md`。架构评审后的首个深化项（媒体进程 module）已完成，见 `docs/media-process-module.md`。Windows 壳已完成 WinUI 3 迁移（核心层在 `src/ClipVault.Core`，WinUI 3 壳在 `src/ClipVault.Win`；选型与迁移记录见 `docs/feasibility-native-split.md`）。macOS 构建（M5 剩余部分）暂缓。
+> 状态：需求已锁定，技术栈已定稿（.NET 11 STS、WinUI 3 / Windows App SDK 2.7、Win2D、libmpv、FFmpeg CLI、SQLite）。M0 技术验证、M1 媒体库骨架、M2 多条件搜索/文件追踪重定位、M3 `.mblib` 备份导出/导入重建、M4 剪辑台与 M5 Windows 端（绿色打包、大批量导入压测）已完成，验证记录见各版本发布说明（`docs/releases/`）与 git 历史。架构评审后的首个深化项（媒体进程 module）已完成，见 `docs/media-process-module.md`。Windows 壳已完成 WinUI 3 迁移（核心层在 `src/ClipVault.Core`，WinUI 3 壳在 `src/ClipVault.Win`；选型结论见 §3）。macOS 构建（M5 剩余部分）暂缓。
 
 ## 1. 项目目标
 
@@ -32,7 +32,7 @@
 - 哈希 `System.IO.Hashing`（XxHash64）；其他 `System.Text.Json`、`System.IO.Compression`（.mblib）、`FileSystemWatcher`、`Process` 调 FFmpeg。
 
 **3.3 为什么最终是 WinUI 3（按硬性要求与官方方向排序）**：
-1. **官方方向一致**：WinUI 3 + Windows App SDK 是微软官方新桌面应用首选；Avalonia 不在官方叙事里，迁移方案与实测见 `docs/feasibility-native-split.md` §11。
+1. **官方方向一致**：WinUI 3 + Windows App SDK 是微软官方新桌面应用首选；Avalonia 不在官方叙事里。
 2. **libmpv 集成**：WinUI 3 壳用 `CreateWindowExW` 创建 STATIC 子 HWND 并把句柄作为 `wid` 传给 libmpv，4K H.264 / HEVC Main10 硬解已验证；4K 原片应用内播放依赖原生子窗口 + 硬解，CPU 软渲染路线（CPUI）出局。
 3. **绿色目录**：slim 引用（只引 `Microsoft.WindowsAppSDK.WinUI`）+ `WindowsAppSDKSelfContained` + `PublishAot`，应用本体约 69 MB，拷走即用、无安装依赖。
 4. **弹层与自绘**：弹层统一独立顶层 `Window`（Flyout 显式 `ShouldConstrainToRootBounds=false`）避开 mpv 子 HWND 的 airspace；媒体库表格走 ItemsRepeater + StackLayout 自建；时间轴用 Win2D `CanvasControl` 自绘。
@@ -98,15 +98,15 @@ ClipVault/
 
 ## 8. 环境与依赖
 
-环境要求、工具固定 URL/哈希、SDK 版本与许可声明以 `README.md`、`global.json`、`scripts/fetch-runtime.cs`、`runtime/libmpv/README.md` 与 `THIRD-PARTY-NOTICES.md` 为准，本文件不复制具体版本号。
+环境要求、工具固定 URL/哈希、SDK 版本与许可声明以 `docs/development.md`、`global.json`、`scripts/fetch-runtime.cs`、`runtime/libmpv/README.md` 与 `THIRD-PARTY-NOTICES.md` 为准，本文件不复制具体版本号。
 
 ## 9. 风险与后续验证
 
-M0 已验证以下风险，结果见 `docs/m0-report.md`：libmpv `wid` 子窗口嵌入（M0 在 Avalonia `NativeControlHost` 验证；WinUI 3 壳改用 Win32 STATIC 子 HWND，Phase 1 复验通过）、尺寸、焦点与清单问题；4K H.264 和 HEVC Main10 硬解播放、点击时间轴 seek、拖拽关键帧预览和松手精确 seek；代理档位按需生成、切换时保持位置和暂停状态、失败回退原片；绿色目录独立运行和 `CLIPVAULT_ROOT` 隔离数据根目录。
+M0 已验证以下风险：libmpv `wid` 子窗口嵌入（M0 在 Avalonia `NativeControlHost` 验证；WinUI 3 壳改用 Win32 STATIC 子 HWND，Phase 1 复验通过）、尺寸、焦点与清单问题；4K H.264 和 HEVC Main10 硬解播放、点击时间轴 seek、拖拽关键帧预览和松手精确 seek；代理档位按需生成、切换时保持位置和暂停状态、失败回退原片；绿色目录独立运行和 `CLIPVAULT_ROOT` 隔离数据根目录。
 
 仍待处理：系统/应用内通知开关（设置项，暂不实现，保留待办）；混合 DPI 多屏和 125%、150% 缩放未验证（需真机）；macOS 适配（VideoToolbox 硬解、`NSView` 嵌入、签名与公证，暂缓）；跨机迁移与真实上千大文件 FFprobe 批量导入未实测（需真机/真实素材）。已完成：libmpv 固定为 zhongfly/mpv-winbuild LGPL 构建（mpv commit `9880c3f7a5`），FFmpeg 固定为 7.1-full_build-shared（GPLv3）；绿色目录随包附带 `THIRD-PARTY-NOTICES.txt` 与 `licenses/GPL-3.0.txt`、`licenses/LGPL-2.1.txt`（见仓库根 `THIRD-PARTY-NOTICES.md`）。
 
 ## 10. 参考资料
 
 - WinUI 3：https://learn.microsoft.com/windows/apps/winui/winui3/ ；Windows App SDK：https://learn.microsoft.com/windows/apps/windows-app-sdk/ ；Win2D：https://microsoft.github.io/Win2D/
-- 平台拆分调研与 WinUI 3 迁移方案：`docs/feasibility-native-split.md`；libmpv 手册：https://mpv.io/manual/master/ ；libmpv Windows 构建：https://sourceforge.net/projects/mpv-player-windows/files/libmpv/ ；FFmpeg：https://ffmpeg.org ；其他评估方案：https://cpui.io/zh-cn/ ，https://gpui-kit.com ，https://nsh.dev
+- libmpv 手册：https://mpv.io/manual/master/ ；libmpv Windows 构建：https://sourceforge.net/projects/mpv-player-windows/files/libmpv/ ；FFmpeg：https://ffmpeg.org ；其他评估方案：https://cpui.io/zh-cn/ ，https://gpui-kit.com ，https://nsh.dev

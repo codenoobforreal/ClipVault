@@ -17,6 +17,12 @@ config.json
 # verification evidence (kept locally, never committed)
 .artifacts/
 
-# local test media (regenerate with scripts/make-testdata.sh)
+# local test media (regenerate with scripts/make-testdata.cs)
 testdata/*.mp4
 testdata/screenshot-*.png
+
+# local issue/spec scratch (docs/agents/issue-tracker.md); local-only by design
+.scratch/
+
+# selftest report JSONs are run evidence; regenerate by running the selftest
+testdata/*.json

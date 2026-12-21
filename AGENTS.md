@@ -4,7 +4,7 @@ Windows 桌面端本地视频媒体库与无损剪辑工具；.NET 11 STS、WinU
 
 ## 文档索引
 
-- 快速开始与命令：`README.md`（脚本参数用各脚本 `--help`）；需求/架构/里程碑：`docs/project-summary.md`；测试边界：`docs/test-architecture.md`；历史报告只反映各自时间点，不作当前状态来源。
+- 用户安装与使用：`README.md`；开发、构建、测试/门禁、验证、打包与发布命令：`docs/development.md`；需求/架构：`docs/project-summary.md`；测试分层：`docs/test-architecture.md`；全量文档索引：`docs/README.md`。
 - Agent 任务文档（按需）：`docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md`、`docs/agents/domain.md`。
 - 防复发规则清单、强制方式与 `--ref` 验证：见 `scripts/check-repeated-mistakes.cs` 头部注释（pre-commit 自动运行）；本文件不重复。
 
