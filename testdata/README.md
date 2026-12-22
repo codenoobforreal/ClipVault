@@ -6,32 +6,43 @@
 
 | 项 | 内容 |
 |---|---|
-| 原始序列 | `Neon1224_3840x2160_30fps.y4m.mp4` |
-| 来源 URL | https://media.xiph.org/video/av2/av1/Neon1224_3840x2160_30fps.y4m.mp4 |
-| 提交方 | Tencent（Xiph.org AV2 测试序列仓库） |
-| 许可 | **CC BY-SA 4.0**（目录页标注：https://media.xiph.org/video/av2/ ，许可全文 https://creativecommons.org/licenses/by-sa/4.0/） |
-| 原始属性 | 3840×2160，AV1 Main，29.97 fps，10.01 s，38.9 MB |
-| SHA-256 | `9f45ba9e09ae60b20d37ae450398fe77a5436f213ebd485d6688fd332e396a41` |
+| 作品 | **Tears of Steel**（Mango Open Movie Project，Blender Foundation，2012） |
+| 原始文件 | `tearsofsteel_4k.mov` |
+| 官方地址 | https://download.blender.org/demo/movies/ToS/tearsofsteel_4k.mov.zip |
+| 本机可用镜像 | http://dk.archive.ubuntu.com/mirrors/pub/pub/mirrors/blender/demo/movies/ToS/tearsofsteel_4k.mov.zip |
+| 许可 | **CC BY 3.0**（Creative Commons Attribution 3.0；归属 Blender Foundation / Mango Open Movie Project） |
+| 许可全文 | https://creativecommons.org/licenses/by/3.0/ |
+| 原始属性 | 3840×1714（2.35:1 宽银幕），H.264 High，24 fps，734 s，AAC 44.1 kHz 立体声 |
+| 压缩包 SHA-256 | `9c0b8df301d254e83d0046c530a71438bbfc42d2b7000366edde1596616bad05` |
 
-下载与派生都在本地完成：源文件缓存于 `.artifacts/corpus/`（同样不入库），`make-testdata.cs` 校验 SHA-256 后派生，**不重复下载**；`--offline` 可强制只用缓存。
+下载方式（本机 `download.blender.org` 返回 403，需用镜像）：
 
-原片是 AV1，而多数消费级 GPU 没有 AV1 硬解（本项目验证机 RX 6500 XT 就没有），所以派生时统一转成 H.264 / HEVC，内容仍是同一段真实画面。
+```powershell
+curl.exe -L -o .artifacts/corpus/tearsofsteel_4k.mov.zip `
+  http://dk.archive.ubuntu.com/mirrors/pub/pub/mirrors/blender/demo/movies/ToS/tearsofsteel_4k.mov.zip
+```
+
+解压到 `.artifacts/corpus/mov/tearsofsteel_4k.mov`（6.27 GB，解压后可删除 zip）。
 
 ## 派生出的测试片
 
+从源片 **25 秒处**（跳过片头 logo/字幕）截取 12 秒：
+
 | 文件 | 编码 | 分辨率 | 时长 | 关键帧 | 音轨 |
 |---|---|---|---|---|---|
-| `clip_4k_h264.mp4` | H.264 High / yuv420p | 3840×2160 | 12.000 s | 0/2/4/6/8/10 s | AAC 48 kHz 单声道 |
+| `clip_4k_h264.mp4` | H.264 High / yuv420p | 3840×2160 | 12.000 s | 0/2/4/6/8/10 s | AAC 48 kHz 单声道（真实音轨下混） |
 | `clip_4k_hevc10.mp4` | HEVC Main10 / yuv420p10le | 3840×2160 | 12.000 s | 0/2/4/6/8/10 s | 无 |
 | `clip_2k_h264.mp4` | H.264 High / yuv420p | 2560×1440 | 12.000 s | 0/2/4/6/8/10 s | AAC 48 kHz 单声道 |
 | `clip_1080p_h264.mp4` | H.264 High / yuv420p | 1920×1080 | 12.000 s | 0/2/4/6/8/10 s | AAC 48 kHz 单声道 |
 
 派生参数（全部固定，改动会破坏自测断言）：
 
-- 帧率重采样为 **30 fps**：源是 29.97，30 fps 才能让关键帧精确落在整秒。
+- **帧率重采样为 30 fps**：源是 24 fps，30 fps 才能让关键帧精确落在整秒。
 - `-g 60 -keyint_min 60 -sc_threshold 0` → 每 2.000 s 一个关键帧。
-- 源序列只有 10.01 s，循环一遍截到 **12.000 s**：剪辑台自测要求「关键帧 ≥ 6 个且含 10.0 s」，这条契约与时长绑定。
-- 音轨：源序列无声，补一条 440 Hz 正弦 AAC——播放与剪辑台自测需要真实可解码的音轨，画面内容与音频无关。
+- **12.000 s**：剪辑台自测要求「关键帧 ≥ 6 个且含 10.0 s」，这条契约与时长绑定。
+- **scale + pad 而不是 crop**：源是 2.35:1（3840×1714），16:9 输出时上下补黑边，保留完整画面。
+- **音轨保留真实音频**：源自带 AAC 立体声，下混为 48 kHz 单声道；只有无声源才会补 440 Hz 正弦。
+- **片头偏移 25 s**：源前 25 秒是 logo/字幕（全黑），截取正片内容让缩略图条有实际画面。
 
 ## 契约（改素材前先读）
 
@@ -39,11 +50,26 @@
 
 - `doctor` 的 `TestClips`（`.agents/skills/verify-clipvault/scripts/control_clipvault.cs`）：分辨率、编码、时长（±0.3 s）。
 - 播放自测：渲染尺寸 `≥ 3840×2160`、硬件解码 `hwdec-current` 非空且非 `no`/`sw*`。
-- 剪辑台自测（M4）：关键帧 ≥ 6 个且含 2.0 s 与 10.0 s、吸附断言容差 0.002 s、默认整片片段 `0.000 → 12.000`。
+- 剪辑台自测（`edit-desk`）：关键帧 ≥ 6 个且含 2.0 s 与 10.0 s、吸附断言容差 0.002 s、默认整片片段 `0.000 → 12.000`。
 - 媒体库自测：技术参数摘要含 `3840×2160`。
 
 `clip_2k_h264.mp4` / `clip_1080p_h264.mp4` 只用于分辨率相关验证，**不要**拿去跑默认播放场景（那条断言要求 4K 渲染尺寸）。
 
+## 换素材
+
+```powershell
+# 用本地已下载的素材派生（跳过下载与 SHA256 校验）
+dotnet run scripts/make-testdata.cs -- --source .artifacts/corpus/mov/tearsofsteel_4k.mov
+
+# 跳过片头秒数（默认 25）
+dotnet run scripts/make-testdata.cs -- --source <file> --start 40
+
+# 只派生某一档
+dotnet run scripts/make-testdata.cs -- --source <file> --only 4k
+```
+
+脚本会用 ffprobe 探测源的帧率/宽高比/有无音轨，自动决定是否循环补足 12 秒、是否 pad、是否保留音轨。
+
 ## 许可说明
 
-测试素材**不入库、不随绿色目录分发**，只在本机测试时使用。CC BY-SA 4.0 的 ShareAlike 义务作用于素材本身的衍生作品，不传染到 ClipVault 的源代码；如果将来要把素材或派生片随包分发，必须同时提供署名与 CC BY-SA 4.0 全文。
+测试素材**不入库、不随绿色目录分发**，只在本机测试时使用。CC BY 3.0 只要求署名，不传染到 ClipVault 的源代码；若将来要把素材或派生片随包分发，需在 `THIRD-PARTY-NOTICES.md` 中保留对 Blender Foundation / Mango Open Movie Project 的署名与许可链接。

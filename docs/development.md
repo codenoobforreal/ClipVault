@@ -26,7 +26,7 @@ licenses/             随包分发的 GPL-3.0 / LGPL-2.1 全文
 - `runtime/ffmpeg/`：FFmpeg 7.1 full shared 构建（`ffmpeg.exe`、`ffprobe.exe` 与 `av*/sw*/postproc` 运行时 DLL）。
 - `runtime/libmpv/win-x64/libmpv-2.dll`：libmpv 2.x。
 - 获取方式：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256 校验、镜像回退），或按 `runtime/libmpv/README.md` 手动放置。
-- 测试素材：`dotnet run scripts/make-testdata.cs` 下载一段 CC BY-SA 4.0 的真实 4K 拍摄序列（固定 URL + SHA-256，缓存于 `.artifacts/corpus/`，命中缓存不再下载），再本地派生 4K H.264 / 4K HEVC Main10 / 2K / 1080p 四个 12 秒测试片到 `testdata/`（需要带 libx264/libx265 的 ffmpeg）。断网用 `-- --offline`（只用缓存）。素材来源、许可与派生契约见 [testdata/README.md](../testdata/README.md)。
+- 测试素材：先用镜像下载 **Tears of Steel** 4K 母版（CC BY 3.0，约 6.3 GB 压缩包）到 `.artifacts/corpus/` 并解压到 `mov/`，再运行 `dotnet run scripts/make-testdata.cs` 从片头后 25 秒处截取 12 秒，本地派生 4K H.264 / 4K HEVC Main10 / 2K / 1080p 四个测试片到 `testdata/`（需要带 libx264/libx265 的 ffmpeg）。脚本不自动下载（体积太大）；下载命令、许可与派生契约见 [testdata/README.md](../testdata/README.md)。
 - 开发运行时按 `config.json` → `runtime/` → `PATH` 的顺序查找工具；`pack` 额外支持 `FFMPEG_DIR` / `LIBMPV_DLL` 覆盖来源。
 
 ## 构建与运行
@@ -84,7 +84,7 @@ dotnet run scripts/pack-zip.cs    # 生成 dist/ClipVault-v<tag>.zip（要求 HE
 | 脚本 | 用途 |
 |---|---|
 | `scripts/fetch-runtime.cs` | 下载/校验 FFmpeg 与 libmpv 到 `runtime/` |
-| `scripts/make-testdata.cs` | 生成两个 4K 测试片到 `testdata/` |
+| `scripts/make-testdata.cs` | 从 Tears of Steel 4K 母版派生 4K/2K/1080p 四个测试片到 `testdata/` |
 | `scripts/gate.cs` | 静态门禁（`--fast` / `--full` / `--fresh`） |
 | `scripts/check-repeated-mistakes.cs` | 防复发规则检查（pre-commit 钩子也调用它） |
 

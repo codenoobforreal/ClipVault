@@ -1367,7 +1367,8 @@ static class Ctx
 
     public static readonly (string Path, int Width, int Height, string Codec, double Duration)[] TestClips =
     [
-        // 真实素材（CC BY-SA 4.0 的 4K 拍摄序列派生），由 scripts/make-testdata.cs 生成；源序列 10s，循环到 12s 以保持「关键帧 0/2/4/6/8/10 共 6 个」的剪辑台契约。
+        // 真实素材（Tears of Steel CC BY 3.0 的 4K 母版派生），由 scripts/make-testdata.cs 从片头后 25s 截取 12s；
+        // 规格固定：30fps 重采样 + 2s GOP，保持「关键帧 0/2/4/6/8/10 共 6 个」的剪辑台契约。
         ("testdata/clip_4k_h264.mp4", 3840, 2160, "h264", 12.0),
         ("testdata/clip_4k_hevc10.mp4", 3840, 2160, "hevc", 12.0),
         ("testdata/clip_2k_h264.mp4", 2560, 1440, "h264", 12.0),

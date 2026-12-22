@@ -20,4 +20,8 @@
 
 ## 测试素材（不随包分发）
 
-`testdata/` 下的测试视频由 `scripts/make-testdata.cs` 从 CC BY-SA 4.0 的真实拍摄序列派生（来源、许可与派生参数见 `testdata/README.md`）。这些文件被 `.gitignore` 忽略，**不进入仓库、不随绿色目录分发**，因此 CC BY-SA 4.0 的署名与同协议义务只在本机测试场景下成立；若未来随包分发，需补齐署名与许可全文。
+`testdata/` 下的测试视频由 `scripts/make-testdata.cs` 从 **Tears of Steel**（Mango Open Movie Project，Blender Foundation，2012）的 4K 母版派生。
+
+- 作品与许可：Tears of Steel © Blender Foundation | mango.blender.org，按 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) 授权
+- 来源与派生参数见 `testdata/README.md`
+- 这些文件被 `.gitignore` 忽略，**不进入仓库、不随绿色目录分发**，因此 CC BY 3.0 的署名义务只在本机测试场景下成立；若未来随包分发，需保留上述署名与许可链接。
