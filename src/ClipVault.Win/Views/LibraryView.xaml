@@ -298,7 +298,7 @@
                     <controls:CenteredContentHost x:Name="EntryEditHeaderHost" MaxContentWidth="1440" Margin="24,0,24,0">
                     <Grid x:Name="EntryEditHeaderInner" ColumnSpacing="12" ColumnDefinitions="*,Auto,Auto">
                         <StackPanel Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="编辑条目元数据" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
+                            <TextBlock x:Name="EntryEditHeaderTitle" Text="编辑条目元数据" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                             <TextBlock x:Name="EntryEditHeaderSummary" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}"
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
@@ -312,7 +312,7 @@
                 <ScrollViewer x:Name="EntryDetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
                     <controls:CenteredContentHost x:Name="EntryDetailContentHost" MaxContentWidth="1440" Margin="20,16,20,24">
                     <StackPanel x:Name="EntryDetailContentPanel" Spacing="12" HorizontalAlignment="Stretch">
-                    <StackPanel Spacing="2">
+                    <StackPanel x:Name="EntryDetailHeaderPanel" Spacing="2">
                         <TextBlock x:Name="EntryHeaderText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" TextWrapping="Wrap" />
                         <TextBlock x:Name="EntryHeaderSubText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource Text.Tertiary}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -430,7 +430,7 @@
                     </StackPanel>
                         <StackPanel x:Name="EntryEditPanel" Spacing="12" Visibility="Collapsed">
                             <controls:EntryMetadataEditor x:Name="EntryEditForm" />
-                            <Border Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
+                            <Border x:Name="EntryImagesCard" Background="{ThemeResource Bg.Panel}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="1" CornerRadius="6" Padding="14,12">
                                 <StackPanel Spacing="10">
                                     <TextBlock Text="视频预览图" Style="{StaticResource BodyStrongTextBlockStyle}" Foreground="{ThemeResource Text.Primary}" />
                                     <TextBlock Text="最多 50 张，首张为封面；单张不超过 20 MB" Style="{StaticResource CaptionTextBlockStyle}"

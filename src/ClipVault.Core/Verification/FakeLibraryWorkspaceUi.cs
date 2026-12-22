@@ -6,7 +6,6 @@ namespace ClipVault.Verification;
 internal sealed class FakeLibraryWorkspaceUi : ILibraryWorkspaceUi
 {
     public Func<Task<IReadOnlyList<string>>>? OnPickIngestFiles { get; set; }
-    public Func<Task<ManualEntryInput?>>? OnCreateManualEntry { get; set; }
     public Func<Task<string?>>? OnPickLinkFile { get; set; }
     public Func<Task<string?>>? OnPickExportPath { get; set; }
     public Func<Task<string?>>? OnPickImportPath { get; set; }
@@ -19,9 +18,6 @@ internal sealed class FakeLibraryWorkspaceUi : ILibraryWorkspaceUi
 
     public Task<IReadOnlyList<string>> PickIngestFilesAsync()
         => OnPickIngestFiles != null ? OnPickIngestFiles() : Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
-
-    public Task<ManualEntryInput?> CreateManualEntryAsync()
-        => OnCreateManualEntry != null ? OnCreateManualEntry() : Task.FromResult<ManualEntryInput?>(null);
 
     public Task<string?> PickLinkFileAsync()
         => OnPickLinkFile != null ? OnPickLinkFile() : Task.FromResult<string?>(null);

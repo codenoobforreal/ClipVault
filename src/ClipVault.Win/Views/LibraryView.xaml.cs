@@ -232,7 +232,7 @@ public sealed partial class LibraryView : UserControl
     {
         HomePanel.Visibility = Vis(page == LibraryPage.Home);
         BrowsePagePanel.Visibility = Vis(page == LibraryPage.Browse);
-        EntryDetailPanel.Visibility = Vis(page == LibraryPage.EntryDetail);
+        EntryDetailPanel.Visibility = Vis(page is LibraryPage.EntryDetail or LibraryPage.EntryCreate);
         PersonPagePanel.Visibility = Vis(page == LibraryPage.Person);
         EntityPagePanel.Visibility = Vis(page == LibraryPage.NamedEntity);
         UpdateBrowseEmptyHint();
@@ -1164,11 +1164,20 @@ public sealed partial class LibraryView : UserControl
             _syncingEditToggle = false;
         }
         var page = Navigator.CurrentPage;
-        if (page == LibraryPage.EntryDetail)
+        bool creating = page == LibraryPage.EntryCreate;
+        if (page is LibraryPage.EntryDetail or LibraryPage.EntryCreate)
         {
-            EntryViewPanel.Visibility = Vis(!edit);
+            // 新建页与详情编辑页共用同一份表单，只有标题栏文案、预览图卡片与编辑开关不同
+            EntryViewPanel.Visibility = Vis(!edit && !creating);
             EntryEditPanel.Visibility = Vis(edit);
             EntryEditHeaderBar.Visibility = Vis(edit);
+            EntryDetailHeaderPanel.Visibility = Vis(!creating);
+            EntryImagesCard.Visibility = Vis(!creating);
+            EntryEditHeaderTitle.Text = creating ? "新建条目" : "编辑条目元数据";
+            SaveButton.Content = creating ? "创建条目" : "保存元数据";
+            CancelEditButton.Content = creating ? "取消" : "取消编辑";
+            if (creating)
+                EntryEditHeaderSummary.Text = "字段与详情页一致；标题可留空（写入占位标题），视频预览图与技术参数在创建后补";
             long entryId = Vm.SelectedEntry?.Id ?? 0;
             if (edit && (!_entryEditWasActive || _detailEntryId != entryId))
                 EntryDetailScroll.ChangeView(null, 0, null, true);
@@ -1176,10 +1185,11 @@ public sealed partial class LibraryView : UserControl
             if (edit)
             {
                 PushInputs();
-                BuildEntryImagesEditPanel();
+                if (!creating) BuildEntryImagesEditPanel();
             }
         }
-        _entryEditWasActive = edit && page == LibraryPage.EntryDetail;
+        EditModeToggle.Visibility = Vis(!creating);
+        _entryEditWasActive = edit && page is LibraryPage.EntryDetail or LibraryPage.EntryCreate;
         if (page == LibraryPage.Person)
         {
             PersonViewPanel.Visibility = Vis(!edit);
@@ -1352,11 +1362,8 @@ public sealed partial class LibraryView : UserControl
         await RefreshCurrentPageDataAsync();
     }
 
-    private async void OnNewEntryClick(object sender, RoutedEventArgs e)
-    {
-        await Workspace.CreateManualEntryAsync();
-        await RefreshCurrentPageDataAsync();
-    }
+    /// <summary>「新建条目」：跳到新建页（与详情页共用元数据表单），保存即创建。</summary>
+    private async void OnNewEntryClick(object sender, RoutedEventArgs e) => await Navigator.GoAsync(LibraryNavTarget.Create);
 
     private async void OnLinkFileClick(object sender, RoutedEventArgs e)
     {
@@ -1537,11 +1544,6 @@ public sealed partial class LibraryView : UserControl
                 ? Array.Empty<string>()
                 : (await picker.PickMultipleFilesAsync()).Where(f => f.Path.Length > 0).Select(f => f.Path).ToList();
 
-        public async Task<ManualEntryInput?> CreateManualEntryAsync() =>
-            HasOwner
-                ? await ManualEntryDialog.ShowAsync(_view.OwnerHwnd,
-                    async () => (IReadOnlyList<string>)await _view.Workspace.GetCategoryNamesWithAliasesAsync())
-                : null;
 
         public async Task<string?> PickLinkFileAsync() =>
             CreateOpenPicker(VideoFormats.Extensions, PickerViewMode.List) is not { } picker

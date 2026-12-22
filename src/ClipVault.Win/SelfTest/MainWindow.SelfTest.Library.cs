@@ -304,32 +304,12 @@ public sealed partial class MainWindow
                 $"ActivityList存在={hasActivityList}，RecentEntries存在={hasRecentEntries}，" +
                 $"FavoriteCheck存在={hasFavoriteCheck}，RatingBox存在={hasRatingBox}，RatingStars存在={hasRatingStars}");
 
-            // ---------- 8b3. 新建条目表单与详情页共用同一份元数据表单 ----------
-            int detailFormFields = LibraryView.MetadataFormFieldCount;
-            int manualFormFields = 0;
-            string manualFormError = "";
-            try
-            {
-                var manualDialog = new ManualEntryDialog();
-                manualFormFields = manualDialog.FieldCount;
-                try
-                {
-                    manualDialog.Close();
-                }
-                catch
-                {
-                    /* 未显示的窗口关闭失败不影响检查 */
-                }
-            }
-            catch (Exception ex)
-            {
-                manualFormError = ex.Message;
-            }
+            // ---------- 8b3. 新建条目页与详情页共用同一份元数据表单 ----------
             int metadataFieldCount = EntryMetadataDraft.Fields.Count;
-            report.AddCheck("新建条目表单与详情页共用同一份元数据表单（全部字段可填）",
-                manualFormError.Length == 0 && detailFormFields == metadataFieldCount && manualFormFields == metadataFieldCount,
-                $"字段表={metadataFieldCount}，详情页表单接线={detailFormFields}，新建对话框表单接线={manualFormFields}" +
-                (manualFormError.Length > 0 ? $"，构造异常={manualFormError}" : ""));
+            int formFieldCount = LibraryView.MetadataFormFieldCount;
+            report.AddCheck("新建条目页与详情页共用同一份元数据表单（全部字段可填）",
+                formFieldCount == metadataFieldCount,
+                $"字段表={metadataFieldCount}，表单接线={formFieldCount}");
 
             // ---------- 8b2. 媒体库为根：播放选中/返回媒体库/剪辑当前视频/编辑布局 ----------
             await _videoOpener.PlaySelectedEntryAsync(afterReprobe);
@@ -613,6 +593,37 @@ public sealed partial class MainWindow
             report.AddCheck("响应式最大宽度与居中：960/1280 撑满可用宽度，1920 主页 1600 / 详情 1440 / 人员实体 1280 居中", fillOk, string.Join("；", fillRatios));
             report.AddCheck("播放条内容最大宽度 1600 并在宽屏居中", playbackBarOk, playbackBarDetail);
             report.AddCheck("库页面横向滚动条全部禁用（预览图/人员照片自动换行面板）", noHScroll, $"横向滚动均为 Disabled={noHScroll}");
+
+            // ---------- 8b4. 新建条目页：填写元数据后创建并进入详情查看态 ----------
+            LibraryView.Workspace.ViewModel.EditDraft.Load(LibraryView.Workspace.ViewModel.SelectedEntry);
+            await LibraryView.Navigator.GoAsync(LibraryNavTarget.Create);
+            var createVm = LibraryView.Workspace.ViewModel;
+            bool createPageOk = LibraryView.Navigator.CurrentPage == LibraryPage.EntryCreate
+                && LibraryView.Navigator.Snapshot.IsCreating
+                && LibraryView.Workspace.IsCreatingEntry
+                && createVm.EditDraft.GetText("Title") == "";
+            createVm.SetEditField("Code", "NEW-UI-001");
+            createVm.SetEditField("Title", "界面新建条目");
+            createVm.SetEditField("Rating", "7");
+            createVm.SetEditField("Series", "界面系列");
+            createVm.SetEditField("Actors", "演员丁");
+            createVm.SetEditFlag("Watched", true);
+            bool savedNew = await LibraryView.Navigator.SaveEntryMetadataAsync();
+            var newEntry = LibraryView.Workspace.ViewModel.SelectedEntry;
+            bool createOk = createPageOk && savedNew
+                && LibraryView.Navigator.CurrentPage == LibraryPage.EntryDetail
+                && !LibraryView.Navigator.Snapshot.IsEditing
+                && newEntry is { } createdEntry
+                && createdEntry.Code == "NEW-UI-001" && createdEntry.Title == "界面新建条目"
+                && createdEntry.Rating == 7 && createdEntry.SeriesName == "界面系列" && createdEntry.Watched
+                && createdEntry.Actors.Contains("演员丁")
+                && reopened.GetById(createdEntry.Id) != null;
+            LibraryPage createPageAfter = LibraryView.Navigator.CurrentPage;
+            bool createEditingAfter = LibraryView.Navigator.Snapshot.IsEditing;
+            report.AddCheck("新建条目页：填写元数据后创建条目并进入详情查看态", createOk,
+                $"进入新建页={createPageOk}，保存={savedNew}，页面={createPageAfter}，编辑中={createEditingAfter}，" +
+                $"编号=「{newEntry?.Code}」，标题=「{newEntry?.Title}」，评分={newEntry?.Rating}，系列=「{newEntry?.SeriesName}」，" +
+                $"已看过={newEntry?.Watched}，演员=「{string.Join('、', newEntry?.Actors ?? [])}」");
         }
         catch (Exception ex)
         {

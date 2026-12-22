@@ -8,6 +8,8 @@ public enum LibraryPage
     Home,
     Browse,
     EntryDetail,
+    /// <summary>新建条目页：与详情页共用元数据表单，保存即创建。</summary>
+    EntryCreate,
     Person,
     NamedEntity,
 }
@@ -18,6 +20,7 @@ public sealed record LibraryNavTarget(LibraryPage Page, long Id = 0, string Enti
     public static readonly LibraryNavTarget Home = new(LibraryPage.Home);
     public static readonly LibraryNavTarget Browse = new(LibraryPage.Browse);
     public static LibraryNavTarget Entry(long id) => new(LibraryPage.EntryDetail, id);
+    public static readonly LibraryNavTarget Create = new(LibraryPage.EntryCreate);
     public static LibraryNavTarget Person(long id) => new(LibraryPage.Person, id);
     public static LibraryNavTarget Entity(string kind, long id) => new(LibraryPage.NamedEntity, id, kind);
     public static LibraryNavTarget Scoped(BrowseScope scope) => new(LibraryPage.Browse, Scope: scope);
@@ -39,6 +42,8 @@ public sealed class LibraryNavigationSnapshot
     public string Title { get; init; } = "";
     public bool CanGoBack { get; init; }
     public bool IsEditing { get; init; }
+    /// <summary>当前页是新建条目页：表单表示尚未创建的新条目，保存即创建。</summary>
+    public bool IsCreating { get; init; }
     public long CurrentEntryId { get; init; }
     public long CurrentPersonId { get; init; }
     public long CurrentEntityId { get; init; }
@@ -110,6 +115,8 @@ public sealed class LibraryNavigator
     /// <summary>按目标切换页面并加载该页数据（不记录历史）。</summary>
     public async Task ShowAsync(LibraryNavTarget target)
     {
+        if (target.Page != LibraryPage.EntryCreate)
+            _workspace.EndCreateEntry();
         switch (target.Page)
         {
             case LibraryPage.Home:
@@ -136,6 +143,13 @@ public sealed class LibraryNavigator
                 break;
             case LibraryPage.NamedEntity:
                 await LoadEntityAsync(target.EntityKind, target.Id);
+                break;
+            case LibraryPage.EntryCreate:
+                _current = target;
+                _editing = true;
+                _currentLabel = "新建条目";
+                _workspace.BeginCreateEntry();
+                Publish();
                 break;
         }
     }
@@ -234,6 +248,9 @@ public sealed class LibraryNavigator
                 break;
             case LibraryPage.NamedEntity:
                 await ReloadEntityAsync();
+                break;
+            case LibraryPage.EntryCreate:
+                Publish();
                 break;
         }
     }
@@ -341,9 +358,17 @@ public sealed class LibraryNavigator
         Publish();
     }
 
-    /// <summary>保存条目元数据：成功后退回查看态并重载详情。</summary>
+    /// <summary>保存条目元数据：新建页走创建，详情页走保存；成功后进该条目详情查看态。</summary>
     public async Task<bool> SaveEntryMetadataAsync()
     {
+        if (_current.Page == LibraryPage.EntryCreate)
+        {
+            if (!await _workspace.CreateManualEntryAsync()) return false;
+            if (_workspace.ViewModel.SelectedEntry?.Id is not long id || id <= 0) return false;
+            _editing = false;
+            await ShowAsync(LibraryNavTarget.Entry(id));
+            return true;
+        }
         if (!await _workspace.SaveSelectedMetadataAsync()) return false;
         _editing = false;
         await ReloadEntryAsync();
@@ -371,9 +396,16 @@ public sealed class LibraryNavigator
         return true;
     }
 
-    /// <summary>取消编辑：重载当前页数据回到查看态。</summary>
+    /// <summary>取消编辑：新建页放弃草稿并弹栈返回，详情页重载回到查看态。</summary>
     public async Task CancelEditAsync()
     {
+        if (_current.Page == LibraryPage.EntryCreate)
+        {
+            if (!await _workspace.ConfirmDiscardDraftAsync()) return;
+            _workspace.EndCreateEntry();
+            await BackAsync();
+            return;
+        }
         _editing = false;
         await RefreshCurrentAsync();
     }
@@ -388,6 +420,7 @@ public sealed class LibraryNavigator
             Title = TitleOf(_current),
             CanGoBack = _history.Count > 0,
             IsEditing = _editing,
+            IsCreating = _current.Page == LibraryPage.EntryCreate,
             CurrentEntryId = _current.Page == LibraryPage.EntryDetail ? _current.Id : 0,
             CurrentPersonId = _current.Page == LibraryPage.Person ? _current.Id : 0,
             CurrentEntityId = _current.Page == LibraryPage.NamedEntity ? _current.Id : 0,
@@ -435,6 +468,7 @@ public sealed class LibraryNavigator
         LibraryPage.Home => "媒体库主页",
         LibraryPage.Browse => target.Scope is { IsAll: false } scope ? scope.Label : "全部条目",
         LibraryPage.EntryDetail => "条目详情",
+        LibraryPage.EntryCreate => "新建条目",
         LibraryPage.Person => "人员详情",
         LibraryPage.NamedEntity => EntityLabel(target.EntityKind) + "详情",
         _ => "",

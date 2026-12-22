@@ -8,7 +8,6 @@ namespace ClipVault.ViewModels;
 public interface ILibraryWorkspaceUi
 {
     Task<IReadOnlyList<string>> PickIngestFilesAsync();
-    Task<ManualEntryInput?> CreateManualEntryAsync();
     Task<string?> PickLinkFileAsync();
     Task<string?> PickBackupExportPathAsync();
     Task<string?> PickBackupImportPathAsync();
@@ -76,9 +75,11 @@ public sealed class LibraryWorkspace
     {
         var draft = _vm.EditDraft;
         if (!draft.IsDirty) return true;
-        bool discard = await _ui.ConfirmAsync("当前条目元数据有未保存的修改，继续将放弃这些修改。", "放弃修改");
+        bool discard = await _ui.ConfirmAsync(
+            IsCreatingEntry ? "新建的条目尚未保存，继续将放弃已填写的内容。" : "当前条目元数据有未保存的修改，继续将放弃这些修改。",
+            "放弃修改");
         if (!discard) return false;
-        draft.Load(_vm.SelectedEntry);
+        draft.Load(IsCreatingEntry ? null : _vm.SelectedEntry);
         return true;
     }
 
@@ -465,24 +466,48 @@ public sealed class LibraryWorkspace
         }
     }
 
-    public async Task CreateManualEntryAsync()
+    /// <summary>是否处于「新建条目」页面态：草稿表示尚未创建的新条目，取消或离开即丢弃。</summary>
+    public bool IsCreatingEntry { get; private set; }
+
+    /// <summary>进入新建条目态：清空草稿（与详情页共用同一份表单），由导航模块切到新建页。</summary>
+    public void BeginCreateEntry()
+    {
+        IsCreatingEntry = true;
+        _vm.DetailMessage = "";
+        _vm.EditDraft.Load(null);
+    }
+
+    /// <summary>离开新建条目态（保存成功或取消）：草稿回到当前条目，避免空白草稿串到详情页。</summary>
+    public void EndCreateEntry()
+    {
+        if (!IsCreatingEntry) return;
+        IsCreatingEntry = false;
+        _vm.EditDraft.Load(_vm.SelectedEntry);
+    }
+
+    /// <summary>按新建页草稿创建条目（单事务落库），成功后选中新条目并返回 true。</summary>
+    public async Task<bool> CreateManualEntryAsync()
     {
         var store = _store;
-        if (store == null) return;
+        if (store == null || !IsCreatingEntry) return false;
+        if (!TryReadEditMetadata(out EntryMetadata meta, out string error))
+        {
+            _vm.DetailMessage = error;
+            return false;
+        }
         try
         {
-            if (!await ConfirmDiscardDraftAsync()) return;
-            var input = await _ui.CreateManualEntryAsync();
-            if (input == null) return;
-            // 对话框已按字段表校验并规范化，这里只负责单事务落库（含人员、类别、系列/出版商与条目关系）
-            var entry = await Task.Run(() => store.CreateManual(input.Metadata));
+            var entry = await Task.Run(() => store.CreateManual(meta));
+            IsCreatingEntry = false;
             await ReloadCoreAsync(entry.Id);
             _vm.StatusText = $"已新建条目：{entry.TitleDisplay}（待关联原片）";
+            return true;
         }
         catch (Exception ex)
         {
             _vm.DetailMessage = ex.Message;
             _vm.StatusText = "新建条目失败：" + ex.Message;
+            return false;
         }
     }
 

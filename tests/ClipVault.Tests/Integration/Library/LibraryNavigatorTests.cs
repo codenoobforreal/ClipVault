@@ -57,6 +57,34 @@ public sealed class LibraryNavigatorTests
     }
 
     [TestMethod]
+    public async Task NavigatorCreatePageSavesIntoEntryDetailAndCancelGoesBack()
+    {
+        var (workspace, navigator, store, _) = NewFixture("nav-create", _ => { });
+        await workspace.ReloadAsync();
+        await navigator.GoAsync(LibraryNavTarget.Create);
+        Assert.AreEqual(LibraryPage.EntryCreate, navigator.Snapshot.Page);
+        Assert.AreEqual("新建条目", navigator.Snapshot.Title);
+        Assert.IsTrue(navigator.Snapshot.IsCreating && navigator.Snapshot.IsEditing);
+        Assert.AreEqual("", workspace.ViewModel.EditDraft.GetText("Title"));
+
+        workspace.ViewModel.EditDraft.SetText("Code", "NAV-NEW-1");
+        workspace.ViewModel.EditDraft.SetText("Title", "导航新建条目");
+        Assert.IsTrue(await navigator.SaveEntryMetadataAsync());
+        Assert.AreEqual(LibraryPage.EntryDetail, navigator.Snapshot.Page);
+        Assert.AreEqual("NAV-NEW-1", navigator.Snapshot.Entry?.Code);
+        Assert.IsFalse(navigator.Snapshot.IsEditing || navigator.Snapshot.IsCreating);
+        Assert.AreEqual(1, store.GetAll().Count);
+
+        // 再进新建页后取消：脏草稿经确认丢弃，返回进入前的页面且不产生新条目
+        await navigator.GoAsync(LibraryNavTarget.Create);
+        workspace.ViewModel.EditDraft.SetText("Title", "丢弃的标题");
+        await navigator.CancelEditAsync();
+        Assert.AreEqual(LibraryPage.EntryDetail, navigator.Snapshot.Page);
+        Assert.AreEqual(1, store.GetAll().Count);
+        Assert.IsFalse(workspace.IsCreatingEntry);
+    }
+
+    [TestMethod]
     public async Task NavigatorLoadsPersonAndEntityDetails()
     {
         var (workspace, navigator, store, _) = NewFixture("nav-details", s =>
