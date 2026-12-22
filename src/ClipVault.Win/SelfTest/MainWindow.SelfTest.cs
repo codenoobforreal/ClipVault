@@ -13,9 +13,9 @@ namespace ClipVault.Win;
 public sealed partial class MainWindow
 {
     private string? _selfTestVideo, _selfTestEofVideo, _selfTestMediaVideo, _selfTestLibraryVideo,
-        _selfTestM2Video, _selfTestM3Video, _selfTestM4Video, _selfTestM5Video;
+        _selfTestSearchRelocateVideo, _selfTestBackupRestoreVideo, _selfTestEditDeskVideo, _selfTestImportBenchmarkVideo;
     private string? _selfTestReportPath;
-    private int _selfTestM5Count = 1000;
+    private int _selfTestImportBenchmarkCount = 1000;
     private bool _selfTestProxyFailure;
     private int _selfTestProxyHeight = 720;
 
@@ -36,27 +36,27 @@ public sealed partial class MainWindow
         Func<string, string, Task> runner;
         if (_selfTestEofVideo != null)
         {
-            (video, mode, defaultReport, runner) = (_selfTestEofVideo, "eof", "selftest-eof-report.json", RunEofSelfTestAsync);
+            (video, mode, defaultReport, runner) = (_selfTestEofVideo, "eof-replay", "selftest-eof-replay-report.json", RunEofSelfTestAsync);
         }
         else if (_selfTestMediaVideo != null)
         {
-            (video, mode, defaultReport, runner) = (_selfTestMediaVideo, "media", "selftest-media-report.json", RunMediaSelfTestAsync);
+            (video, mode, defaultReport, runner) = (_selfTestMediaVideo, "media-process", "selftest-media-process-report.json", RunMediaSelfTestAsync);
         }
-        else if (_selfTestM5Video != null)
+        else if (_selfTestImportBenchmarkVideo != null)
         {
-            (video, mode, defaultReport, runner) = (_selfTestM5Video, "m5", "selftest-m5-report.json", RunM5SelfTestAsync);
+            (video, mode, defaultReport, runner) = (_selfTestImportBenchmarkVideo, "import-benchmark", "selftest-import-benchmark-report.json", RunImportBenchmarkSelfTestAsync);
         }
-        else if (_selfTestM4Video != null)
+        else if (_selfTestEditDeskVideo != null)
         {
-            (video, mode, defaultReport, runner) = (_selfTestM4Video, "m4", "selftest-m4-report.json", RunM4SelfTestAsync);
+            (video, mode, defaultReport, runner) = (_selfTestEditDeskVideo, "edit-desk", "selftest-edit-desk-report.json", RunEditDeskSelfTestAsync);
         }
-        else if (_selfTestM3Video != null)
+        else if (_selfTestBackupRestoreVideo != null)
         {
-            (video, mode, defaultReport, runner) = (_selfTestM3Video, "m3", "selftest-m3-report.json", RunM3SelfTestAsync);
+            (video, mode, defaultReport, runner) = (_selfTestBackupRestoreVideo, "backup-restore", "selftest-backup-restore-report.json", RunBackupRestoreSelfTestAsync);
         }
-        else if (_selfTestM2Video != null)
+        else if (_selfTestSearchRelocateVideo != null)
         {
-            (video, mode, defaultReport, runner) = (_selfTestM2Video, "m2", "selftest-m2-report.json", RunM2SelfTestAsync);
+            (video, mode, defaultReport, runner) = (_selfTestSearchRelocateVideo, "search-relocate", "selftest-search-relocate-report.json", RunSearchRelocateSelfTestAsync);
         }
         else if (_selfTestLibraryVideo != null)
         {
@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         {
             (video, mode, defaultReport, runner) = (
                 _selfTestVideo,
-                _selfTestProxyFailure ? "proxy-failure" : "default",
+                _selfTestProxyFailure ? "proxy-failure" : "playback",
                 "selftest-report.json",
                 _selfTestProxyFailure ? RunProxyFailureSelfTestAsync : RunSelfTestAsync);
         }
@@ -85,13 +85,13 @@ public sealed partial class MainWindow
     private async Task RunMediaSelfTestAsync(string videoPath, string reportPath)
         => ShutdownSelfTest((await new MediaVerification(_tools).RunAsync(videoPath, reportPath)).Passed);
 
-    private async Task RunM5SelfTestAsync(string videoPath, string reportPath)
-        => ShutdownSelfTest((await new ImportBenchmarkVerification(_tools, _selfTestM5Count).RunAsync(videoPath, reportPath)).Passed);
+    private async Task RunImportBenchmarkSelfTestAsync(string videoPath, string reportPath)
+        => ShutdownSelfTest((await new ImportBenchmarkVerification(_tools, _selfTestImportBenchmarkCount).RunAsync(videoPath, reportPath)).Passed);
 
-    private async Task RunM3SelfTestAsync(string videoPath, string reportPath)
+    private async Task RunBackupRestoreSelfTestAsync(string videoPath, string reportPath)
         => ShutdownSelfTest((await new BackupVerification(_tools).RunAsync(videoPath, reportPath)).Passed);
 
-    private async Task RunM2SelfTestAsync(string videoPath, string reportPath)
+    private async Task RunSearchRelocateSelfTestAsync(string videoPath, string reportPath)
         => ShutdownSelfTest((await new SearchVerification(_tools).RunAsync(videoPath, reportPath)).Passed);
 
     private void ShutdownSelfTest(bool passed)

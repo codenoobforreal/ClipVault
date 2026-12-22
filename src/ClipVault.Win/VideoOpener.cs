@@ -44,7 +44,6 @@ internal sealed class VideoOpener : IVideoOpener
     private readonly Action _showPlayerView;
     private readonly Action _focusPlayerSurface;
     private readonly Action _syncShellChrome;
-    private readonly Action _openVideoInPlayer;
     private readonly Action<string> _setLibraryDetailMessage;
     private readonly Action<string> _setLibraryStatus;
     private readonly Func<long, Task<bool>> _recordWatchAsync;
@@ -69,7 +68,6 @@ internal sealed class VideoOpener : IVideoOpener
         Action showPlayerView,
         Action focusPlayerSurface,
         Action syncShellChrome,
-        Action openVideoInPlayer,
         Action<string> setLibraryDetailMessage,
         Action<string> setLibraryStatus,
         Func<long, Task<bool>> recordWatchAsync,
@@ -89,7 +87,6 @@ internal sealed class VideoOpener : IVideoOpener
         _showPlayerView = showPlayerView;
         _focusPlayerSurface = focusPlayerSurface;
         _syncShellChrome = syncShellChrome;
-        _openVideoInPlayer = openVideoInPlayer;
         _setLibraryDetailMessage = setLibraryDetailMessage;
         _setLibraryStatus = setLibraryStatus;
         _recordWatchAsync = recordWatchAsync;
@@ -211,7 +208,11 @@ internal sealed class VideoOpener : IVideoOpener
         }
         if (!await _confirmOpenNewFileAsync())
             return;
-        _teardownEditSession();
+        // 空剪辑态（尚未打开视频）下拖入/打开首个视频时不能拆剪辑台：TeardownEditSession 会把
+        // _editAwaitingVideo 清成 false，导致 OpenWhenReadyAsync 里「加载完成后自动进入剪辑台」
+        // 的复查永远不成立，会话永远不启动。
+        if (!_isEditAwaitingVideo())
+            _teardownEditSession();
         _player.ResetSystemFallback();
         if (_player.Player is not { IsInitialized: true })
         {
@@ -312,10 +313,10 @@ internal sealed class VideoOpener : IVideoOpener
         if (_player.Player is { IsInitialized: true } && _vm.HasFile
             && _source.OriginalPath is { Length: > 0 } loaded && PathEquals(loaded, fullPath))
         {
-            _teardownEditSession();
-            _openVideoInPlayer();
+            // 同一已加载条目回播放页：必须走 ShowPlayerView（导航 + 显示播放面 + 同步壳层），
+            // 只改导航状态会让 PlayerRoot 停在 Collapsed、媒体库仍可见（播放页看起来没打开）。
+            _showPlayerView();
             _focusPlayerSurface();
-            _syncShellChrome();
             _player.ResumePlayback();
             return;
         }

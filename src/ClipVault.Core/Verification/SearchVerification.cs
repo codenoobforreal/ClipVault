@@ -27,11 +27,11 @@ internal sealed class SearchVerification
     {
         videoPath = Path.GetFullPath(videoPath);
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
-        report.Metrics["selftest_mode"] = "m2";
+        report.Metrics["selftest_mode"] = "search-relocate";
         var total = Stopwatch.StartNew();
 
-        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m2-{Guid.NewGuid():N}");
-        string tempDb = Path.Combine(tempDir, "m2.db");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-search-relocate-{Guid.NewGuid():N}");
+        string tempDb = Path.Combine(tempDir, "search-relocate.db");
         string videosDir = Path.Combine(tempDir, "videos");
         string relocOldDir = Path.Combine(tempDir, "reloc-old");
         string relocHistory = Path.Combine(tempDir, "reloc-history");
@@ -399,7 +399,7 @@ internal sealed class SearchVerification
         {
             report.Errors.Add(ex.ToString());
             report.AddCheck("自测流程未中断", false, ex.Message);
-            DiagLog.Write("m2 selftest exception: " + ex);
+            DiagLog.Write("search-relocate selftest exception: " + ex);
         }
         finally
         {
@@ -410,7 +410,7 @@ internal sealed class SearchVerification
             }
             catch (Exception ex)
             {
-                DiagLog.Write("m2 selftest cleanup failed: " + ex.Message);
+                DiagLog.Write("search-relocate selftest cleanup failed: " + ex.Message);
             }
 
             total.Stop();

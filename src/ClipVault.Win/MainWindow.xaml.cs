@@ -123,7 +123,6 @@ public sealed partial class MainWindow : Window, IDisposable
             ShowPlayerView,
             FocusPlayerSurface,
             SyncShellChrome,
-            () => _nav.OpenVideoInPlayer(),
             message => LibraryView.Workspace.SetDetailMessage(message),
             status => LibraryView.Workspace.SetStatus(status),
             LibraryView.Workspace.RecordWatchAsync,
@@ -291,20 +290,20 @@ public sealed partial class MainWindow : Window, IDisposable
                 _selfTestProxyFailure = true;
             else if (TryParseValueFlag(args, ref i, "--selftest-library", out string? selftestLibrary))
                 _selfTestLibraryVideo = selftestLibrary;
-            else if (TryParseValueFlag(args, ref i, "--selftest-m2", out string? selftestM2))
-                _selfTestM2Video = selftestM2;
-            else if (TryParseValueFlag(args, ref i, "--selftest-m3", out string? selftestM3))
-                _selfTestM3Video = selftestM3;
-            else if (TryParseValueFlag(args, ref i, "--selftest-m4", out string? selftestM4))
-                _selfTestM4Video = selftestM4;
-            else if (TryParseValueFlag(args, ref i, "--selftest-m5", out string? selftestM5))
-                _selfTestM5Video = selftestM5;
-            else if (TryParseValueFlag(args, ref i, "--selftest-media", out string? selftestMedia))
+            else if (TryParseValueFlag(args, ref i, "--selftest-search-relocate", out string? searchRelocate))
+                _selfTestSearchRelocateVideo = searchRelocate;
+            else if (TryParseValueFlag(args, ref i, "--selftest-backup-restore", out string? backupRestore))
+                _selfTestBackupRestoreVideo = backupRestore;
+            else if (TryParseValueFlag(args, ref i, "--selftest-edit-desk", out string? editDesk))
+                _selfTestEditDeskVideo = editDesk;
+            else if (TryParseValueFlag(args, ref i, "--selftest-import-benchmark", out string? importBenchmark))
+                _selfTestImportBenchmarkVideo = importBenchmark;
+            else if (TryParseValueFlag(args, ref i, "--selftest-media-process", out string? selftestMedia))
                 _selfTestMediaVideo = selftestMedia;
-            else if (TryParseValueFlag(args, ref i, "--selftest-eof", out string? selftestEof))
+            else if (TryParseValueFlag(args, ref i, "--selftest-eof-replay", out string? selftestEof))
                 _selfTestEofVideo = selftestEof;
-            else if (a == "--selftest-m5-count" && i + 1 < args.Length && int.TryParse(args[++i], out int m5Count))
-                _selfTestM5Count = m5Count;
+            else if (a == "--selftest-import-benchmark-count" && i + 1 < args.Length && int.TryParse(args[++i], out int m5Count))
+                _selfTestImportBenchmarkCount = m5Count;
             else if (TryParseValueFlag(args, ref i, "--selftest-proxy-height", out string? proxyHeightText)
                 && int.TryParse(proxyHeightText, out int proxyHeight))
                 _selfTestProxyHeight = proxyHeight is 480 or 720 or 1080 ? proxyHeight : 720;

@@ -161,7 +161,7 @@ static int RunDistVerification(string root, string version)
         Console.Error.WriteLine($"[pack-zip] FAIL: doctor --target dist (exit {doctor})");
         return doctor;
     }
-    string[] scenarios = ["default", "eof", "proxy-failure", "library", "m2", "m3", "m4", "m5", "media"];
+    string[] scenarios = ["playback", "eof-replay", "proxy-failure", "library", "search-relocate", "backup-restore", "edit-desk", "import-benchmark", "media-process"];
     foreach (var scenario in scenarios)
     {
         string name = $"pack-zip-{version}-{scenario}";

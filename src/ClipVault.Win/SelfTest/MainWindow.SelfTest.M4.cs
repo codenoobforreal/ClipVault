@@ -14,13 +14,13 @@ namespace ClipVault.Win;
 /// <summary>M4 自测：剪辑台进入/退出、关键帧与 I/O 吸附、新建/重叠/撤销/删除/清空、时间轴缩放与区间缩略图条、监听音量、代理预览切换、无损裁剪/合并/拒绝、导出取消、系统播放器与失败兜底。</summary>
 public sealed partial class MainWindow
 {
-    private async Task RunM4SelfTestAsync(string videoPath, string reportPath)
+    private async Task RunEditDeskSelfTestAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
-        var report = NewSelfTestReport(videoPath, "m4");
+        var report = NewSelfTestReport(videoPath, "edit-desk");
         var total = Stopwatch.StartNew();
         int exitCode = 1;
-        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m4-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-edit-desk-{Guid.NewGuid():N}");
         string outDir = Path.Combine(tempDir, "out");
         string hevcPath = Path.Combine(Path.GetDirectoryName(videoPath)!, "clip_4k_hevc10.mp4");
         try
@@ -870,7 +870,7 @@ public sealed partial class MainWindow
         {
             report.Errors.Add(ex.ToString());
             report.AddCheck("自测流程未中断", false, ex.Message);
-            DiagLog.Write("selftest(m4) exception: " + ex);
+            DiagLog.Write("selftest(edit-desk) exception: " + ex);
         }
         finally
         {
@@ -888,7 +888,7 @@ public sealed partial class MainWindow
             }
             catch (Exception ex)
             {
-                DiagLog.Write("selftest(m4) cleanup failed: " + ex.Message);
+                DiagLog.Write("selftest(edit-desk) cleanup failed: " + ex.Message);
             }
             FinishSelfTestReport(report, reportPath, total);
             exitCode = report.Passed ? 0 : 1;

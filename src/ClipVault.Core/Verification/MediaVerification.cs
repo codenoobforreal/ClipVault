@@ -17,7 +17,7 @@ internal sealed class MediaVerification
     {
         videoPath = Path.GetFullPath(videoPath);
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
-        report.Metrics["selftest_mode"] = "media";
+        report.Metrics["selftest_mode"] = "media-process";
         var total = Stopwatch.StartNew();
         string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-media-{Guid.NewGuid():N}");
 

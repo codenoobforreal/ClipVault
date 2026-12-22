@@ -36,7 +36,7 @@ const double MaxWorkingSetMib = 700;
 const double MaxPrivateMib = 500;
 const string SmokeVideo = "testdata/clip_4k_h264.mp4";
 const string SmokeFixHint = "先运行 dotnet run scripts/make-testdata.cs 生成 testdata/clip_4k_h264.mp4，并确认 runtime/ffmpeg、runtime/libmpv 与桌面会话可用";
-string[] smokeScenarios = ["default", "eof", "proxy-failure"];
+string[] smokeScenarios = ["playback", "eof-replay", "proxy-failure"];
 
 string tier = "fast";
 bool fresh = false;

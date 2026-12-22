@@ -34,10 +34,10 @@ internal sealed class BackupVerification
     {
         videoPath = Path.GetFullPath(videoPath);
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
-        report.Metrics["selftest_mode"] = "m3";
+        report.Metrics["selftest_mode"] = "backup-restore";
         var total = Stopwatch.StartNew();
 
-        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m3-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-backup-restore-{Guid.NewGuid():N}");
         string sourceMediaDir = Path.Combine(tempDir, "source-media");
         string targetDir = Path.Combine(tempDir, "target-media");
         string backupDir = Path.Combine(tempDir, "backup");
@@ -396,7 +396,7 @@ internal sealed class BackupVerification
         {
             report.Errors.Add(ex.ToString());
             report.AddCheck("自测流程未中断", false, ex.Message);
-            DiagLog.Write("m3 selftest exception: " + ex);
+            DiagLog.Write("backup-restore selftest exception: " + ex);
         }
         finally
         {
@@ -407,7 +407,7 @@ internal sealed class BackupVerification
             }
             catch (Exception ex)
             {
-                DiagLog.Write("m3 selftest cleanup failed: " + ex.Message);
+                DiagLog.Write("backup-restore selftest cleanup failed: " + ex.Message);
             }
 
             total.Stop();

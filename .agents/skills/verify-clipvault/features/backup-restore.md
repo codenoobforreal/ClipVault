@@ -15,10 +15,10 @@ ClipVault exports the media library as a single `.mblib` zip containing `manifes
 
 Preconditions: build target, test clip exists, no other `ClipVault.exe` running, interactive desktop.
 
-- **M3 self-test (isolated temporary DBs/dirs):** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name m3-backup-restore --scenario m3 --root .artifacts/verify-clipvault/roots/m3-verify` — expect `selftest: PASS`, `Metrics.selftest_mode == "m3"`. Checks cover archive structure + empty export, rebuild round-trip + FTS, replace over non-empty library, merge dedupe/metadata union/code fill, corrupt archive validation, missing marking, import-time auto relocation, UI export, UI merge import with auto relocation, UI replace cancel, UI replace confirm.
-- **Packaged M3:** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name m3-dist --scenario m3 --root .artifacts/verify-clipvault/roots/m3-dist`.
+- **backup-restore self-test (isolated temporary DBs/dirs):** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name backup-restore --scenario backup-restore --root .artifacts/verify-clipvault/roots/backup-restore-verify` — expect `selftest: PASS`, `Metrics.selftest_mode == "backup-restore"`. Checks cover archive structure + empty export, rebuild round-trip + FTS, replace over non-empty library, merge dedupe/metadata union/code fill, corrupt archive validation, missing marking, import-time auto relocation, UI export, UI merge import with auto relocation, UI replace cancel, UI replace confirm.
+- **Packaged backup-restore:** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --target dist --video testdata/clip_4k_h264.mp4 --name backup-restore-dist --scenario backup-restore --root .artifacts/verify-clipvault/roots/backup-restore-dist`.
 - **GUI toolbar capture:** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- capture --root .artifacts/verify-clipvault/roots/m1-dev --out .artifacts/verify-clipvault/m3/library-backup-toolbar.png --settle 1.0` — expect 导出备份… and 导入备份 ▾ buttons in the toolbar.
-- **Regressions:** rerun `--scenario m2`, `--scenario library`, and default `--selftest`; each expects `selftest: PASS`.
+- **Regressions:** rerun `--scenario search-relocate`, `--scenario library`, and default `--selftest`; each expects `selftest: PASS`.
 
 ## Gotchas
 

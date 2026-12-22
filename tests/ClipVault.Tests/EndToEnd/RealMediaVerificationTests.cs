@@ -30,10 +30,10 @@ public sealed class RealMediaVerificationTests
     public Task MediaProcessModulePasses() => AssertPassedAsync(tools => new MediaVerification(tools)
         .RunAsync(RealMediaEnvironment.VideoPath(), TestEnvironment.NewReportPath("media")));
 
-    // 与 --selftest-m5 默认一致（验证内部分页/偏移断言按 1000 条设计）。
+    // 与 --selftest-import-benchmark 默认一致（验证内部分页/偏移断言按 1000 条设计）。
     [TestMethod]
     public Task BulkImportAndBackupPasses() => AssertPassedAsync(tools => new ImportBenchmarkVerification(tools, 1000)
-        .RunAsync(RealMediaEnvironment.VideoPath(), TestEnvironment.NewReportPath("m5")));
+        .RunAsync(RealMediaEnvironment.VideoPath(), TestEnvironment.NewReportPath("import-benchmark")));
 
     private static async Task AssertPassedAsync(Func<MediaTools, Task<SelfTestReport>> run) => SelfTestReportAssert.Passed(await run(RealMediaEnvironment.Tools()));
 }

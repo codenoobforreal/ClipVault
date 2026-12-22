@@ -13,7 +13,7 @@ public sealed partial class MainWindow
 {
     private async Task RunSelfTestAsync(string videoPath, string reportPath)
     {
-        var report = NewSelfTestReport(videoPath, "default");
+        var report = NewSelfTestReport(videoPath, "playback");
         int proxyHeight = _selfTestProxyHeight is 480 or 720 or 1080 ? _selfTestProxyHeight : 720;
         report.Metrics["requested_proxy_height"] = proxyHeight;
         var total = Stopwatch.StartNew();
@@ -531,7 +531,7 @@ public sealed partial class MainWindow
     private async Task RunEofSelfTestAsync(string videoPath, string reportPath)
     {
         videoPath = Path.GetFullPath(videoPath);
-        var report = NewSelfTestReport(videoPath, "eof");
+        var report = NewSelfTestReport(videoPath, "eof-replay");
         var total = Stopwatch.StartNew();
         int exitCode = 1;
         try

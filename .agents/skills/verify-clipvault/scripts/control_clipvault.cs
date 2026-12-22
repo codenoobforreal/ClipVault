@@ -295,8 +295,10 @@ static int CmdSelftest(string[] argv)
         throw new CliExit("FAIL: selftest needs --name <label>", 2);
     int proxyHeight = IntOpt(opts, "--proxy-height", 720);
     RequireChoice(proxyHeight.ToString(), ["480", "720", "1080"], "--proxy-height");
-    string scenario = Opt(opts, "--scenario", "default");
-    RequireChoice(scenario, ["default", "proxy-failure", "library", "m2", "m3", "m4", "m5", "media", "eof"], "--scenario");
+    string scenario = Opt(opts, "--scenario", "playback");
+    RequireChoice(scenario,
+        ["playback", "proxy-failure", "library", "search-relocate", "backup-restore", "edit-desk", "import-benchmark", "media-process", "eof-replay"],
+        "--scenario");
     bool fresh = Flag(opts, "--fresh");
 
     var target = new Target(Opt(opts, "--target", "dev"), NullIfEmpty(Opt(opts, "--root", "")));
@@ -311,13 +313,14 @@ static int CmdSelftest(string[] argv)
     var selftestArgs = new List<string>();
     switch (scenario)
     {
-        case "m2" or "m3" or "m4" or "media" or "eof" or "library":
+        // 场景名即 CLI 参数后缀（--selftest-<scenario>），所以这里不需要逐条映射
+        case "search-relocate" or "backup-restore" or "edit-desk" or "media-process" or "eof-replay" or "library":
             selftestArgs.AddRange([$"--selftest-{scenario}", video, "--selftest-report", report]);
             break;
-        case "m5":
-            selftestArgs.AddRange(["--selftest-m5", video, "--selftest-report", report]);
+        case "import-benchmark":
+            selftestArgs.AddRange(["--selftest-import-benchmark", video, "--selftest-report", report]);
             if (opts.TryGetValue("--benchmark-count", out var countArg) && countArg is not null)
-                selftestArgs.AddRange(["--selftest-m5-count", countArg]);
+                selftestArgs.AddRange(["--selftest-import-benchmark-count", countArg]);
             break;
         default:
             selftestArgs.AddRange(["--selftest", video, "--selftest-report", report]);
@@ -1376,15 +1379,15 @@ static class Ctx
     // or silently-extended scenario cannot pass unnoticed.
     public static readonly Dictionary<string, int> ExpectedChecks = new()
     {
-        ["default"] = 23,
+        ["playback"] = 23,
         ["proxy-failure"] = 6,
         ["library"] = 36,
-        ["m2"] = 22,
-        ["m3"] = 11,
-        ["m4"] = 27,
-        ["m5"] = 11,
-        ["media"] = 3,
-        ["eof"] = 6,
+        ["search-relocate"] = 22,
+        ["backup-restore"] = 11,
+        ["edit-desk"] = 27,
+        ["import-benchmark"] = 11,
+        ["media-process"] = 3,
+        ["eof-replay"] = 6,
     };
 
     public const string EvidenceSuffix = " (report.json, stdout.txt, stderr.txt, clipvault-log.txt, exitcode.txt)";
@@ -1407,7 +1410,7 @@ control-clipvault: launch, drive, inspect and clean up ClipVault for verificatio
 usage: dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- <command> [options]
 
   doctor    [--target dev|dist] [--root <dir>]
-  selftest  --video <clip> --name <label> [--scenario default|proxy-failure|library|m2|m3|m4|m5|media|eof]
+  selftest  --video <clip> --name <label> [--scenario playback|proxy-failure|library|search-relocate|backup-restore|edit-desk|import-benchmark|media-process|eof-replay]
             [--proxy-height 480|720|1080] [--benchmark-count N] [--target dev|dist] [--root <dir>] [--fresh]
   launch    [--video <clip>] [--target dev|dist] [--root <dir>]
   screenshot --out <png>

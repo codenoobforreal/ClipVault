@@ -314,6 +314,10 @@ public sealed partial class MainWindow
                 && LibraryRoot.Visibility != Visibility.Visible && playSameBack == Visibility.Visible
                 && playSameEditBtn == Visibility.Visible && playSameQuality == Visibility.Visible
                 && _player is { IsPaused: false };
+            // 证据要能定位失败字段：之前只打印了四个控件可见性，PlayerRoot/LibraryRoot/暂停态缺失，
+            // 失败时只能看到「播放中=False」却不知道是哪一项挂的。
+            var (playSamePlayerRoot, playSameLibraryRoot, playSamePaused) = (
+                PlayerRoot.Visibility, LibraryRoot.Visibility, _player?.IsPaused);
             OnBackToLibraryClick(this, new RoutedEventArgs());
             ShellPage backLibPage = _nav.Page;
             Visibility backLibPlayer = PlayerRoot.Visibility, backLibQuality = QualityPanel.Visibility;
@@ -322,7 +326,8 @@ public sealed partial class MainWindow
                 && _player is { IsPaused: true };
             report.AddCheck("媒体库「播放选中」同条目回播放页继续播放；返回媒体库暂停并保存进度、隐藏画质档位",
                 sameEntryResume && backToLibraryOk,
-                $"同条目播放：页面={playSamePage}，BackToLibrary={playSameBack}，EditCurrentVideo={playSameEditBtn}，QualityPanel={playSameQuality}，播放中={sameEntryResume}；" +
+                $"同条目播放：页面={playSamePage}，BackToLibrary={playSameBack}，EditCurrentVideo={playSameEditBtn}，QualityPanel={playSameQuality}，" +
+                $"PlayerRoot={playSamePlayerRoot}，LibraryRoot={playSameLibraryRoot}，IsPaused={playSamePaused}，播放中={sameEntryResume}；" +
                 $"返回媒体库：页面={backLibPage}，PlayerRoot={backLibPlayer}，QualityPanel={backLibQuality}，已暂停={backToLibraryOk}");
 
             await OpenEntryInEditorAsync(afterReprobe);

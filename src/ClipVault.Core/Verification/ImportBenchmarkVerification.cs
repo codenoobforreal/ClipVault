@@ -35,12 +35,12 @@ internal sealed class ImportBenchmarkVerification
         int syntheticCount = _syntheticCount;
         const int realCount = 20;
         var report = new SelfTestReport { VideoPath = videoPath, LibmpvPath = _tools.LibmpvPath };
-        report.Metrics["selftest_mode"] = "m5";
+        report.Metrics["selftest_mode"] = "import-benchmark";
         report.Metrics["synthetic_count"] = syntheticCount;
         report.Metrics["real_clip_count"] = realCount;
         var total = Stopwatch.StartNew();
 
-        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-m5-{Guid.NewGuid():N}");
+        string tempDir = Path.Combine(AppServices.Layout.DataDir, $"selftest-import-benchmark-{Guid.NewGuid():N}");
         string syntheticDir = Path.Combine(tempDir, "synthetic");
         string realDir = Path.Combine(tempDir, "real-clips");
         string backupDir = Path.Combine(tempDir, "backup");
@@ -220,7 +220,7 @@ internal sealed class ImportBenchmarkVerification
                 $"库内 {syntheticCount} 条：Alpha 命中 {sAlpha.TotalCount}（{msAlpha} ms），压测命中 {sCn.TotalCount}（{msCn} ms），8 条件组合命中 {sCombo.TotalCount}（{msCombo} ms，期望 {metaCount / 4}）");
 
             // ---------- 5. 大库分页与在线/丢失统计 ----------
-            // 偏移按实际合成条数推导（默认 1000 时即 0 / 800 / 1000），让 --selftest-m5-count 10000 也能验证分页。
+            // 偏移按实际合成条数推导（默认 1000 时即 0 / 800 / 1000），让 --selftest-import-benchmark-count 10000 也能验证分页。
             const int pageSize = 200;
             int lastOffset = (syntheticCount - 1) / pageSize * pageSize;
             int lastPageCount = syntheticCount - lastOffset;
@@ -344,7 +344,7 @@ internal sealed class ImportBenchmarkVerification
         {
             report.Errors.Add(ex.ToString());
             report.AddCheck("自测流程未中断", false, ex.Message);
-            DiagLog.Write("m5 selftest exception: " + ex);
+            DiagLog.Write("import-benchmark selftest exception: " + ex);
         }
         finally
         {
@@ -355,7 +355,7 @@ internal sealed class ImportBenchmarkVerification
             }
             catch (Exception ex)
             {
-                DiagLog.Write("m5 selftest cleanup failed: " + ex.Message);
+                DiagLog.Write("import-benchmark selftest cleanup failed: " + ex.Message);
             }
 
             total.Stop();

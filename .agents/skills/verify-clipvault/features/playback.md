@@ -79,7 +79,7 @@ Preconditions: `dotnet run .agents/skills/verify-clipvault/scripts/control_clipv
 - **Release performs an exact seek.** Same run: `拖拽 scrub：松手精确 seek` passes: release target `6.500s` lands within 0.45 s, `metrics.scrub_release_to_exact_ms` recorded.
 - **HEVC clip timeline.** Run `... control_clipvault.cs selftest --video testdata/clip_4k_hevc10.mp4 --name timeline-hevc10`. Exit code `0`; the four timeline checks above pass on the 12 s clip as well.
 - **Keyframe ticks are drawn in the edit desk.** Run `... control_clipvault.cs capture --video testdata/clip_4k_h264.mp4 --out .artifacts/verify-clipvault/timeline-gui/ticks.png --settle 1.0 --edit` (enters the edit desk so keyframes load). The PNG timeline row shows evenly spaced tick marks (every 2 s for the test clip), the selected whole-video segment overlay and the zoom bar; a plain `capture` without `--edit` intentionally shows no ticks or zoom bar.
-- **Zoom and range strip.** The M4 selftest (`--scenario m4`) calls the same zoom path as the zoom bar: `Timeline.SetZoom(MaxZoom, duration/2)` must produce a centered 2 s viewport, update the zoom label/slider/viewport scrollbar, re-extract `thumbs/<fingerprint>_view_..._strip.jpg` for the visible range (cache reused on a second `EnsureRangeStripAsync` call), and restoring 1× must reload the full strip. Wheel/scrollbar pointer input itself is unscripted.
+- **Zoom and range strip.** The edit-desk selftest (`--scenario edit-desk`) calls the same zoom path as the zoom bar: `Timeline.SetZoom(MaxZoom, duration/2)` must produce a centered 2 s viewport, update the zoom label/slider/viewport scrollbar, re-extract `thumbs/<fingerprint>_view_..._strip.jpg` for the visible range (cache reused on a second `EnsureRangeStripAsync` call), and restoring 1× must reload the full strip. Wheel/scrollbar pointer input itself is unscripted.
 - **Unscripted pointer path.** Real mouse press/move/release, pointer capture, wheel zoom/pan and click coordinates are not synthesized by the helper; selftest calls `HandleTimelineScrubStarted/Preview/Completed` (the handlers `TimelineCanvas` raises) and the zoom/hit-test handlers directly. If the task is specifically about mouse hit-testing or pointer capture, report it as `not verified: no scripted pointer entry point`.
 
 ### Choose a preview quality tier
@@ -102,10 +102,10 @@ Preconditions: `dotnet run .agents/skills/verify-clipvault/scripts/control_clipv
 
 Preconditions: build target, test clip exists, no other `ClipVault.exe` running, interactive desktop.
 
-- **EOF self-test (isolated root):** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name eof-selftest-dev --scenario eof --root .artifacts/verify-clipvault/roots/eof-verify` — expect `selftest: PASS`; report `Metrics.selftest_mode == "eof"` with `eof_label == "重播"`, `eof_badge` containing「已播放完毕」, `eof_display_position_s == 12`.
+- **EOF self-test (isolated root):** `dotnet run .agents/skills/verify-clipvault/scripts/control_clipvault.cs -- selftest --video testdata/clip_4k_h264.mp4 --name eof-selftest-dev --scenario eof-replay --root .artifacts/verify-clipvault/roots/eof-verify` — expect `selftest: PASS`; report `Metrics.selftest_mode == "eof-replay"` with `eof_label == "重播"`, `eof_badge` containing「已播放完毕」, `eof_display_position_s == 12`.
 - **Packaged EOF:** add `--target dist`; expect `selftest: PASS`.
 - **Live UI capture:** launch with `--video testdata/clip_4k_h264.mp4 --root ...`, resize to `wide` (`resize --width 1600 --height 900`; the badge is hidden in the default 1200×760 `standard` tier), wait ≥13 s, screenshot; expect「重播」+ `00:12.00 / 00:12.00` + badge「已播放完毕」. Without the resize the ended state is still proven by the button and time text plus the selftest report's `eof_badge`.
-- **Regressions:** rerun default `--selftest`, `--scenario proxy-failure`, and the M1–M5 and media scenarios on dev and dist; each expects `selftest: PASS`.
+- **Regressions:** rerun default `--selftest`, `--scenario proxy-failure`, and every scenario on dev and dist; each expects `selftest: PASS`.
 
 ## Gotchas
 
