@@ -26,7 +26,7 @@ licenses/             随包分发的 GPL-3.0 / LGPL-2.1 全文
 - `runtime/ffmpeg/`：FFmpeg 7.1 full shared 构建（`ffmpeg.exe`、`ffprobe.exe` 与 `av*/sw*/postproc` 运行时 DLL）。
 - `runtime/libmpv/win-x64/libmpv-2.dll`：libmpv 2.x。
 - 获取方式：`dotnet run scripts/fetch-runtime.cs`（固定 URL + SHA-256 校验、镜像回退），或按 `runtime/libmpv/README.md` 手动放置。
-- 生成测试片：`dotnet run scripts/make-testdata.cs`（需要带 libx264/libx265 的 ffmpeg），产出 `testdata/clip_4k_h264.mp4` 与 `testdata/clip_4k_hevc10.mp4`。
+- 测试素材：`dotnet run scripts/make-testdata.cs` 下载一段 CC BY-SA 4.0 的真实 4K 拍摄序列（固定 URL + SHA-256，缓存于 `.artifacts/corpus/`，命中缓存不再下载），再本地派生 4K H.264 / 4K HEVC Main10 / 2K / 1080p 四个 12 秒测试片到 `testdata/`（需要带 libx264/libx265 的 ffmpeg）。断网用 `-- --offline`（只用缓存）。素材来源、许可与派生契约见 [testdata/README.md](../testdata/README.md)。
 - 开发运行时按 `config.json` → `runtime/` → `PATH` 的顺序查找工具；`pack` 额外支持 `FFMPEG_DIR` / `LIBMPV_DLL` 覆盖来源。
 
 ## 构建与运行

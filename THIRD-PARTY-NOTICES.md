@@ -17,3 +17,7 @@
 - FFmpeg 与 libmpv 的二进制版本与 SHA-256 固定记录在 `scripts/fetch-runtime.cs`、`runtime/libmpv/README.md` 以及分发目录的 `runtime/VERSIONS.txt`。
 - FFmpeg 使用 GPLv3 构建、libmpv 使用 LGPLv2.1+ 构建；对应源码可按上表的 tag / commit 获取。
 - 当前发布按 GPLv3 与 LGPLv2.1+ 义务随包附带许可证文本（`licenses/GPL-3.0.txt`、`licenses/LGPL-2.1.txt`）。若未来改为闭源分发，需重新评估 FFmpeg 构建（去除 GPL 组件或改用 LGPL 兼容构建）与 libmpv 的 LGPL 动态链接义务。
+
+## 测试素材（不随包分发）
+
+`testdata/` 下的测试视频由 `scripts/make-testdata.cs` 从 CC BY-SA 4.0 的真实拍摄序列派生（来源、许可与派生参数见 `testdata/README.md`）。这些文件被 `.gitignore` 忽略，**不进入仓库、不随绿色目录分发**，因此 CC BY-SA 4.0 的署名与同协议义务只在本机测试场景下成立；若未来随包分发，需补齐署名与许可全文。
