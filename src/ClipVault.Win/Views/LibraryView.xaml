@@ -2,6 +2,9 @@
 <UserControl x:Class="ClipVault.Win.Views.LibraryView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:lib="using:ClipVault.Library" xmlns:views="using:ClipVault.Win.Views"
              xmlns:controls="using:ClipVault.Win.Controls">
+    <UserControl.KeyboardAccelerators>
+        <KeyboardAccelerator Key="Escape" Invoked="OnLibraryEscapeKey" />
+    </UserControl.KeyboardAccelerators>
     <Grid Background="{ThemeResource Bg.Base}" RowDefinitions="Auto,Auto,*,Auto">
         <!-- 导航栏：主页 / 全部条目 / 返回 / 标题 / 查看编辑切换 / 计数 -->
         <Border Grid.Row="0" Background="{ThemeResource Bg.Toolbar}" BorderBrush="{ThemeResource Border.Default}" BorderThickness="0,0,0,1" Padding="16,10">

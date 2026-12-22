@@ -1140,6 +1140,14 @@ public sealed partial class LibraryView : UserControl
 
     // ---------------------------------------------------------------- 查看 / 编辑模式
 
+    /// <summary>Esc：新建条目页取消（脏草稿先确认）；其它页面不拦截。</summary>
+    private async void OnLibraryEscapeKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (Navigator.CurrentPage != LibraryPage.EntryCreate) return;
+        args.Handled = true;
+        await Navigator.CancelEditAsync();
+    }
+
     private async void OnEditModeToggleChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingEditToggle) return;
