@@ -39,7 +39,8 @@ public readonly record struct TimelineSegmentBox
     public int LabelIndex { get; init; }
     public int GenerationIndex { get; init; }
     public int ColorSlot { get; init; }
-    public int Lane { get; init; }
+    /// <summary>覆盖次序（z 序）：数值越大越靠上（后画），由生成序号升序排名得出；绘制与标签可见性共用这一份次序。</summary>
+    public int Z { get; init; }
     public bool IsSelected { get; init; }
     public bool Visible { get; init; }
     public double RawX1 { get; init; }
@@ -79,8 +80,6 @@ public sealed class TimelineLayoutResult
     public double TrackHeight { get; init; }
     public double TrackTop { get; init; }
     public double TrackBottom { get; init; }
-    /// <summary>片段轨道通道数：无重叠为 1（占满轨道），有重叠为 2（上下两条 8px 子带）。</summary>
-    public int TrackLaneCount { get; init; } = 1;
     public bool ShowStrip { get; init; }
     public bool ShowFullStrip { get; init; }
     public bool ShowPartialStrip { get; init; }
@@ -120,7 +119,7 @@ public sealed class TimelineLayoutResult
         return _viewStart + Math.Clamp(double.IsNaN(fraction) ? 0 : fraction, 0, 1) * _span;
     }
 
-    /// <summary>片段命中：单轨框 Y 方向 ±<see cref="TimelineLayout.HitPadding"/> 容差；重叠时优先已选中，其次生成序号最大（最新创建），再按输入顺序靠后者。</summary>
+    /// <summary>片段命中：单轨框 Y 方向 ±<see cref="TimelineLayout.HitPadding"/> 容差；重叠时优先已选中，其次覆盖次序最靠上（生成序号最大即最新创建），再按输入顺序靠后者。</summary>
     public int HitSegment(double x, double y)
     {
         if (!HasDuration) return -1;
@@ -148,7 +147,6 @@ public static class TimelineLayout
     public const double MinNoBandHeight = 48;
     /// <summary>进度+片段轨道：顶距 2 + 媒体带间隔 3 + 轨道 16 + 底距 3 = 24（与旧底部轨道区等高，缩略图/声波不被压缩）。</summary>
     public const double TrackHeight = 16, TrackBottomMargin = 3, TrackMediaGap = 3, TrackAreaHeight = StripTop + TrackMediaGap + TrackHeight + TrackBottomMargin;
-    public const double TrackLaneHeight = TrackHeight / 2;
     private const double NoStripDraftBandHeight = TrackHeight, MinBoxWidth = 0.5,
         MinLabelBandHeight = 12, MinLabelRawWidth = 20;
     private const double LabelRightMargin = 18, LabelOffsetX = 5, LabelOffsetY = 2, HandleHalfWidth = 1.5, KeyframeViewMarginSeconds = 0.01;
@@ -215,7 +213,6 @@ public static class TimelineLayout
         IReadOnlyList<float> ticks = Array.Empty<float>();
         IReadOnlyList<float> density = Array.Empty<float>();
         bool overlap = false;
-        int laneCount = 1;
         double? draftMarkerX = null;
         if (hasDuration)
         {
@@ -225,7 +222,7 @@ public static class TimelineLayout
                 ? (StripTop, mediaBottom - StripTop)
                 : (trackTop, NoStripDraftBandHeight);
             boxes = BuildSegments(input.Segments, segmentAreaX, segmentAreaY, segmentAreaWidth, segmentAreaHeight,
-                viewStart, span, PadX, usableWidth, out overlap, out laneCount);
+                viewStart, span, PadX, usableWidth, out overlap);
             var keyframes = KeyframeIndex.Create(input.Keyframes);
             ticks = BuildKeyframeTicks(keyframes, input.ShowKeyframes, duration, viewStart, viewEnd, span, PadX, usableWidth,
                 stripX + stripWidth);
@@ -250,7 +247,6 @@ public static class TimelineLayout
             TrackHeight = TrackHeight,
             TrackTop = trackTop,
             TrackBottom = trackBottom,
-            TrackLaneCount = laneCount,
             ShowStrip = showStrip,
             ShowFullStrip = showFullStrip,
             ShowPartialStrip = showPartialStrip,
@@ -301,30 +297,22 @@ public static class TimelineLayout
     private static double SecondsToX(double seconds, double viewStart, double span, double padX, double usableWidth)
         => padX + (span > 0 ? (seconds - viewStart) / span : 0) * usableWidth;
 
+    /// <summary>片段框：单轨覆盖——所有框同高同 Y，重叠部分由覆盖次序靠上的框盖住；标签只在左端未被更高层框盖住时显示。</summary>
     private static List<TimelineSegmentBox> BuildSegments(IReadOnlyList<SegmentRange>? segments, double areaX, double areaY, double areaW, double areaH,
-        double viewStart, double span, double padX, double usableWidth, out bool overlap, out int laneCount)
+        double viewStart, double span, double padX, double usableWidth, out bool overlap)
     {
         var boxes = new List<TimelineSegmentBox>();
         overlap = segments is not null && segments.Count > 0 && HasAnyOverlap(segments);
-        laneCount = overlap ? 2 : 1;
         if (segments is null || segments.Count == 0) return boxes;
-        double laneHeight = overlap ? TrackLaneHeight : areaH;
-        double maxX = areaX + areaW, maxHandleX = Math.Max(areaX, maxX - HandleHalfWidth * 2);
-        var laneIntervals = new List<(double Start, double End)>[laneCount];
-        for (int lane = 0; lane < laneCount; lane++) laneIntervals[lane] = new List<(double, double)>();
+        double boxHeight = areaH, maxX = areaX + areaW, maxHandleX = Math.Max(areaX, maxX - HandleHalfWidth * 2);
         for (int i = 0; i < segments.Count; i++)
         {
             SegmentRange seg = segments[i];
-            int lane = 0;
-            if (overlap && OverlapsAny(laneIntervals[0], seg))
-                lane = 1;
-            laneIntervals[lane].Add((seg.Start, seg.End));
             double rawX1 = SecondsToX(seg.Start, viewStart, span, padX, usableWidth),
                 rawX2 = SecondsToX(seg.End, viewStart, span, padX, usableWidth);
             double x1 = Math.Max(areaX, rawX1), x2 = Math.Min(maxX, rawX2);
             bool visible = seg.End > seg.Start && (x2 - x1) >= MinBoxWidth;
-            double boxY = areaY + lane * laneHeight;
-            bool showLabel = visible && laneHeight >= MinLabelBandHeight && rawX2 - rawX1 >= MinLabelRawWidth
+            bool showLabel = visible && boxHeight >= MinLabelBandHeight && rawX2 - rawX1 >= MinLabelRawWidth
                 && rawX1 >= areaX - LabelStartTolerance && rawX1 <= maxX - LabelRightMargin;
             double? startHandle = null, endHandle = null;
             if (visible && seg.IsSelected)
@@ -340,33 +328,51 @@ public static class TimelineLayout
                 LabelIndex = seg.Index,
                 GenerationIndex = seg.GenerationIndex,
                 ColorSlot = seg.ColorSlot,
-                Lane = lane,
                 IsSelected = seg.IsSelected,
                 Visible = visible,
                 RawX1 = rawX1,
                 RawX2 = rawX2,
                 BoxX = Math.Min(x1, maxX),
-                BoxY = boxY,
+                BoxY = areaY,
                 BoxWidth = visible ? x2 - x1 : 0,
-                BoxHeight = laneHeight,
+                BoxHeight = boxHeight,
                 ShowLabel = showLabel,
                 LabelX = rawX1 + LabelOffsetX,
-                LabelY = boxY + LabelOffsetY,
+                LabelY = areaY + LabelOffsetY,
                 StartHandleX = startHandle,
                 EndHandleX = endHandle,
             });
         }
+        int[] zOrder = RankCoverageOrder(boxes);
+        for (int i = 0; i < boxes.Count; i++)
+            boxes[i] = boxes[i] with { Z = zOrder[i], ShowLabel = boxes[i].ShowLabel && !LeftEndCovered(boxes, i, zOrder) };
         return boxes;
     }
 
-    private static bool OverlapsAny(List<(double Start, double End)> intervals, SegmentRange seg)
+    /// <summary>覆盖次序：生成序号升序排名（同级按列表位置），排名越大越靠上；绘制顺序与标签可见性共用这一份次序。</summary>
+    private static int[] RankCoverageOrder(List<TimelineSegmentBox> boxes)
     {
-        foreach (var (start, end) in intervals)
-            if (seg.Start < end - HitTolerance && start < seg.End - HitTolerance) return true;
+        var ranks = new int[boxes.Count];
+        var order = Enumerable.Range(0, boxes.Count)
+            .OrderBy(i => boxes[i].GenerationIndex).ThenBy(i => boxes[i].SegmentIndex).ToList();
+        for (int rank = 0; rank < order.Count; rank++) ranks[order[rank]] = rank;
+        return ranks;
+    }
+
+    /// <summary>框左端是否被更高层框盖住：标签画在框左端，被盖住时只显示最高层片段的序号，避免叠字与半截数字。</summary>
+    private static bool LeftEndCovered(List<TimelineSegmentBox> boxes, int index, int[] zOrder)
+    {
+        double labelLeft = boxes[index].BoxX, labelRight = labelLeft + MinLabelRawWidth;
+        for (int j = 0; j < boxes.Count; j++)
+        {
+            if (j == index || zOrder[j] <= zOrder[index] || !boxes[j].Visible) continue;
+            if (boxes[j].BoxX <= labelRight && boxes[j].BoxX + boxes[j].BoxWidth >= labelLeft) return true;
+        }
         return false;
     }
 
-    private static bool HasAnyOverlap(IReadOnlyList<SegmentRange> segs)
+    /// <summary>是否存在片段重叠：重叠片段在时间轴上互相覆盖，导出仍按排列顺序拼接，重叠内容会重复出现。</summary>
+    public static bool HasAnyOverlap(IReadOnlyList<SegmentRange> segs)
     {
         for (int i = 0; i < segs.Count; i++)
             for (int j = i + 1; j < segs.Count; j++)

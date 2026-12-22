@@ -564,17 +564,22 @@ public sealed class EditWorkspace
             }
             _vm.SelectedSegment = effectiveSelect is int si ? _vm.Segments[si] : null;
             _vm.NotifySegmentsChanged();
-            _vm.SegmentCountText = _plan.SegmentCount == 0 ? "片段 0 个" : $"片段 {_plan.SegmentCount} 个 · 合计 {_plan.TotalDurationSeconds:0.00}s";
             var sel = _vm.SelectedSegment;
+            var ranges = _editing
+                ? _plan.Segments.Select(s => new SegmentRange(
+                    s.StartSeconds, s.EndSeconds, s.Index, ReferenceEquals(s, sel), s.GenerationIndex, s.ColorSlot)).ToList()
+                : null;
+            bool hasOverlap = ranges != null && TimelineLayout.HasAnyOverlap(ranges);
+            _vm.SegmentCountText = _plan.SegmentCount == 0
+                ? "片段 0 个"
+                : $"片段 {_plan.SegmentCount} 个 · 合计 {_plan.TotalDurationSeconds:0.00}s"
+                  + (hasOverlap ? " · 含重叠（导出会重复）" : "");
             (_vm.EditStartText, _vm.EditEndText, _vm.EditModeText) = !_editing ? ("—", "—", "")
                 : sel != null ? (FormatEditSeconds(sel.StartSeconds), FormatEditSeconds(sel.EndSeconds),
                     $"已选中{SegmentLabel(sel)} · 按 I / O 只调整该片段起止，S 在光标处分割，Esc 取消选中后可新建")
                 : _pendingStart is double pending ? (FormatEditSeconds(pending), "待定", $"待定起点 {FormatEditSeconds(pending)}s · 按 O 设终点完成片段，Esc 取消")
                 : ("—", "—", "未选中片段 · 在播放头按 I 设起点、O 设终点新建片段");
-            _ui.UpdateTimelineSegments(_editing
-                ? _plan.Segments.Select(s => new SegmentRange(
-                    s.StartSeconds, s.EndSeconds, s.Index, ReferenceEquals(s, sel), s.GenerationIndex, s.ColorSlot)).ToList()
-                : null, _editing ? _pendingStart : null);
+            _ui.UpdateTimelineSegments(ranges, _editing ? _pendingStart : null);
         }
         finally
         {

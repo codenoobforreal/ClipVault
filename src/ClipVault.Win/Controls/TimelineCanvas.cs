@@ -485,10 +485,10 @@ public sealed partial class TimelineCanvas : UserControl
             FontFamily = "Segoe UI",
             VerticalAlignment = CanvasVerticalAlignment.Top,
         };
+        // 覆盖显示：单轨叠画，z 序由布局层给出（生成序号升序排名，选中片段临时置顶）
         foreach (TimelineSegmentBox box in layout.Segments
             .OrderBy(b => b.IsSelected)
-            .ThenBy(b => b.GenerationIndex)
-            .ThenBy(b => b.SegmentIndex))
+            .ThenBy(b => b.Z))
         {
             if (!box.Visible) continue;
             float fx = (float)box.BoxX, fy = (float)box.BoxY, fw = (float)box.BoxWidth, fh = (float)box.BoxHeight;

@@ -81,7 +81,6 @@ public sealed class TimelineLayoutTests
             (52, result.TrackY),
             (44, result.TrackTop),
             (60, result.TrackBottom),
-            (1, result.TrackLaneCount),
             (44, result.SegmentAreaY),
             (16, result.SegmentAreaHeight),
             (44, result.DraftAreaY),
@@ -183,35 +182,57 @@ public sealed class TimelineLayoutTests
         Assert.IsFalse(result.HasOverlap);
         Assert.AreEqual(3, result.Segments.Count);
         var first = result.Segments[0];
-        Eq((0, first.SegmentIndex), (0, first.Lane), (true, first.Visible), (1, result.TrackLaneCount));
+        Eq((0, first.SegmentIndex), (0, first.Z), (true, first.Visible));
         Close((44, first.BoxY), (16, first.BoxHeight), (12, first.BoxX));
         Close(1e-6, (976.0 * 10 / 60, first.BoxWidth));
         var second = result.Segments[1];
-        Eq((1, second.SegmentIndex), (0, second.Lane), (true, second.Visible));
+        Eq((1, second.SegmentIndex), (1, second.Z), (true, second.Visible));
         Close((44, second.BoxY), (16, second.BoxHeight));
         Close(1e-6, (12 + 976.0 * 20 / 60, second.BoxX), (976.0 * 10 / 60, second.BoxWidth));
         var offscreen = result.Segments[2];
-        Eq((2, offscreen.SegmentIndex), (0, offscreen.Lane), (false, offscreen.Visible));
+        Eq((2, offscreen.SegmentIndex), (2, offscreen.Z), (false, offscreen.Visible));
         Close(1e-6, (988, offscreen.BoxX), (0, offscreen.BoxWidth));
     }
 
     [TestMethod]
-    public void OverlappingSegmentsSplitIntoTwoTrackLanesAndHideLabelsWhenLaneTooThin()
+    public void OverlappingSegmentsShareSingleTrackAndKeepLabelsWhenLeftEndsVisible()
     {
         SegmentRange[] segments = [new(0, 30, 0, false, 1, 1), new(10, 20, 1, false, 2, 2), new(40, 50, 2, false, 3, 3)];
         var result = Compute(FitView(), NoStrip(), segments: segments);
         Assert.IsTrue(result.HasOverlap);
-        Assert.AreEqual(2, result.TrackLaneCount);
         Assert.AreEqual(3, result.Segments.Count);
         var segs = result.Segments;
-        Eq((0, segs[0].Lane), (1, segs[1].Lane), (0, segs[2].Lane));
-        Close((8, segs[0].BoxHeight), (8, segs[1].BoxHeight), (8, segs[2].BoxHeight),
-            (44, segs[0].BoxY), (52, segs[1].BoxY), (44, segs[2].BoxY));
-        Assert.IsFalse(segs[0].ShowLabel || segs[1].ShowLabel || segs[2].ShowLabel, "8px 子带高度不足显示序号标签");
+        // 覆盖显示：所有框同高同 Y，占满 16px 轨道，不再分上下子带
+        Close((16, segs[0].BoxHeight), (16, segs[1].BoxHeight), (16, segs[2].BoxHeight),
+            (44, segs[0].BoxY), (44, segs[1].BoxY), (44, segs[2].BoxY));
+        Eq((0, segs[0].Z), (1, segs[1].Z), (2, segs[2].Z));
+        Assert.IsTrue(segs[0].ShowLabel && segs[1].ShowLabel && segs[2].ShowLabel, "左端未被更高层盖住时应保留序号标签");
         Eq((1, segs[0].GenerationIndex), (2, segs[1].GenerationIndex), (2, segs[1].ColorSlot));
         // 片段框整体位于进度轨道内，不进入缩略图/声波带
         foreach (var box in segs)
             Assert.IsTrue(box.BoxY >= result.TrackTop - 1e-9 && box.BoxY + box.BoxHeight <= result.TrackBottom + 1e-9);
+    }
+
+    [TestMethod]
+    public void CoveredLeftEndHidesLabelSoOnlyTopmostSegmentShowsItsNumber()
+    {
+        // 第 2 段（生成序号更大）从片头开始，盖住第 1 段左端：只显示上层序号，避免叠字
+        SegmentRange[] segments = [new(0, 30, 0, false, 1, 1), new(0, 10, 1, false, 2, 2)];
+        var result = Compute(FitView(), NoStrip(), segments: segments);
+        Assert.IsTrue(result.HasOverlap);
+        Assert.IsFalse(result.Segments[0].ShowLabel, "被覆盖的左端不画序号");
+        Assert.IsTrue(result.Segments[1].ShowLabel);
+        Close((16, result.Segments[0].BoxHeight), (16, result.Segments[1].BoxHeight), (44, result.Segments[1].BoxY));
+    }
+
+    [TestMethod]
+    public void CoverageOrderRanksByGenerationSoNewestDrawsOnTop()
+    {
+        SegmentRange[] segments = [new(0, 30, 0, false, 5, 1), new(10, 20, 1, false, 1, 2)];
+        var result = Compute(FitView(), NoStrip(), segments: segments);
+        Eq((1, result.Segments[0].Z), (0, result.Segments[1].Z));
+        Assert.IsTrue(result.Segments[0].ShowLabel);
+        Assert.IsFalse(result.Segments[1].ShowLabel, "低层片段左端被高层盖住时不画序号");
     }
 
     [TestMethod]
@@ -237,15 +258,16 @@ public sealed class TimelineLayoutTests
     {
         SegmentRange[] segments = [new(0, 30, 0, false, 1, 1), new(10, 20, 1, false, 5, 2), new(40, 50, 2, false, 2, 3)];
         var result = Compute(FitView(), NoStrip(), segments: segments);
-        // 同一点同时落在 gen1 与 gen5 的 X 范围：命中生成序号更大的（最新创建）
+        // 单轨覆盖：同一点同时落在 gen1 与 gen5 的 X 范围，命中覆盖次序靠上的（最新创建）；Y 不再区分层
         Eq(
             (1, result.HitSegment(250, 52)),
-            (0, result.HitSegment(250, 46)),
+            (1, result.HitSegment(250, 46)),
             (1, result.HitSegment(250, 57)),
             (-1, result.HitSegment(250, 40)),
             (-1, result.HitSegment(250, 65)),
             (-1, result.HitSegment(600, 46)),
-            (2, result.HitSegment(700, 46)));
+            (2, result.HitSegment(700, 46)),
+            (0, result.HitSegment(50, 52)));
         // 旧片段被选中时优先命中选中片段；选中片段未覆盖、但未选中片段覆盖的位置仍命中未选中片段
         SegmentRange[] withSelected = [new(0, 30, 0, true, 1, 1), new(10, 40, 1, false, 5, 2)];
         var selectedResult = Compute(FitView(), NoStrip(), segments: withSelected);

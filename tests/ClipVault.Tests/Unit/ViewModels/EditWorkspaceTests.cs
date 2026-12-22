@@ -273,6 +273,18 @@ public sealed class EditWorkspaceTests
     }
 
     [TestMethod]
+    public void SegmentCountTextFlagsOverlapBecauseExportRepeatsOverlappedContent()
+    {
+        var ws = NewWorkspace(out var vm, out var ui);
+        ws.ClearSegments();
+        AddSegments(ws, ui, (2.0, 6.0), (8.0, 10.0));
+        StringAssert.Contains(vm.SegmentCountText, "片段 2 个");
+        Assert.IsFalse(vm.SegmentCountText.Contains("含重叠"), vm.SegmentCountText);
+        AddSegment(ws, ui, 4.0, 9.0); // 与原第 1 段重叠：导出会重复这段内容，计数栏给出提示
+        StringAssert.Contains(vm.SegmentCountText, "含重叠（导出会重复）");
+    }
+
+    [TestMethod]
     public void UndoStackIsBoundedAtMaxUndoSteps()
     {
         var ws = NewWorkspace(out var vm, out var ui);
