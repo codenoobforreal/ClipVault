@@ -11,6 +11,7 @@
 //   dotnet run scripts/make-testdata.cs -- --force      # 忽略缓存重新下载
 //   dotnet run scripts/make-testdata.cs -- --offline    # 只允许用本地缓存（CI/断网）
 //   dotnet run scripts/make-testdata.cs -- --only 4k    # 只派生某一档（4k|hevc|2k|1080p）
+//   dotnet run scripts/make-testdata.cs -- --source <本地 4K 素材>  # 换画面来源，派生规格不变
 //
 // 产物（testdata/ 已被 .gitignore 忽略，不入库）：
 //   clip_4k_h264.mp4    3840×2160 H.264 High yuv420p 29.97fps 2s GOP AAC 48k 单声道
@@ -34,13 +35,15 @@ const string SourceName = "Neon1224_3840x2160_30fps.mp4";
 const string SourceSha256 = "9f45ba9e09ae60b20d37ae450398fe77a5436f213ebd485d6688fd332e396a41";
 
 bool force = false, offline = false;
+string? localSourcePath = null;
 string only = "all";
 for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])
     {
         case "-h" or "--help":
-            Console.WriteLine("用法: dotnet run scripts/make-testdata.cs -- [--force] [--offline] [--only all|4k|hevc|2k|1080p]");
+            Console.WriteLine("用法: dotnet run scripts/make-testdata.cs -- [--force] [--offline] [--only all|4k|hevc|2k|1080p] [--source <本地素材路径>]");
+            Console.WriteLine("  --source  用本地已下载的素材代替内置 URL（跳过下载与 SHA256 校验），派生规格不变");
             return 0;
         case "--force":
             force = true;
@@ -56,6 +59,14 @@ for (int i = 0; i < args.Length; i++)
             }
             only = args[i];
             break;
+        case "--source":
+            if (++i >= args.Length)
+            {
+                Console.Error.WriteLine("[testdata] 错误：--source 需要文件路径");
+                return 2;
+            }
+            localSourcePath = args[i];
+            break;
         default:
             Console.Error.WriteLine($"[testdata] 错误：未知参数 {args[i]}（--help 查看用法）");
             return 2;
@@ -66,10 +77,23 @@ string ffmpeg = ResolveTool(root, "ffmpeg.exe");
 string ffprobe = ResolveTool(root, "ffprobe.exe");
 Console.WriteLine($"[testdata] ffmpeg: {ffmpeg}");
 
-// ---- 1. 真实源素材（固定 URL + SHA256，命中缓存不重复下载）
-string source = Path.Combine(cacheDir, SourceName);
-if (force || !File.Exists(source) || !Sha256Matches(source, SourceSha256))
+// ---- 1. 源素材：--source 指定本地文件（手工下载的大素材）优先，否则固定 URL + SHA256 缓存
+string source;
+if (localSourcePath is not null)
 {
+    source = Path.GetFullPath(localSourcePath);
+    if (!File.Exists(source))
+    {
+        Console.Error.WriteLine($"[testdata] 错误：--source 指向的文件不存在 {localSourcePath}");
+        return 1;
+    }
+    Console.WriteLine($"[testdata] 使用本地源 {Rel(root, source)}（跳过下载与 SHA256 校验；{new FileInfo(source).Length / 1024.0 / 1024.0:0.0} MB）");
+}
+else
+{
+    source = Path.Combine(cacheDir, SourceName);
+    if (force || !File.Exists(source) || !Sha256Matches(source, SourceSha256))
+    {
     if (offline)
     {
         Console.Error.WriteLine($"[testdata] 错误：--offline 但没有可用缓存 {Rel(root, source)}；先联网跑一次 dotnet run scripts/make-testdata.cs");
@@ -86,8 +110,9 @@ if (force || !File.Exists(source) || !Sha256Matches(source, SourceSha256))
         Console.Error.WriteLine($"[testdata] 错误：{SourceName} 的 SHA256 与固定值不符（文件被替换或下载损坏）；删除该文件后重试");
         return 1;
     }
+    }
+    Console.WriteLine($"[testdata] 源素材 {Rel(root, source)}（{new FileInfo(source).Length / 1024.0 / 1024.0:0.0} MB，SHA256 校验通过）");
 }
-Console.WriteLine($"[testdata] 源素材 {Rel(root, source)}（{new FileInfo(source).Length / 1024.0 / 1024.0:0.0} MB，SHA256 校验通过）");
 
 // ---- 2. 派生：内容来自真实序列，编码参数固定，便于断言时长/关键帧/硬解
 // 音轨：源序列无声，播放/剪辑台自测需要真实可解码的音轨，这里补一条 440Hz 正弦 AAC（内容与画面无关）。
