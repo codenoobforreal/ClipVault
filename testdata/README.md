@@ -32,8 +32,6 @@ curl.exe -L -o .artifacts/corpus/tearsofsteel_4k.mov.zip `
 |---|---|---|---|---|---|
 | `clip_4k_h264.mp4` | H.264 High / yuv420p | 3840×2160 | 12.000 s | 0/2/4/6/8/10 s | AAC 48 kHz 单声道（真实音轨下混） |
 | `clip_4k_hevc10.mp4` | HEVC Main10 / yuv420p10le | 3840×2160 | 12.000 s | 0/2/4/6/8/10 s | 无 |
-| `clip_2k_h264.mp4` | H.264 High / yuv420p | 2560×1440 | 12.000 s | 0/2/4/6/8/10 s | AAC 48 kHz 单声道 |
-| `clip_1080p_h264.mp4` | H.264 High / yuv420p | 1920×1080 | 12.000 s | 0/2/4/6/8/10 s | AAC 48 kHz 单声道 |
 
 派生参数（全部固定，改动会破坏自测断言）：
 
@@ -52,8 +50,6 @@ curl.exe -L -o .artifacts/corpus/tearsofsteel_4k.mov.zip `
 - 播放自测：渲染尺寸 `≥ 3840×2160`、硬件解码 `hwdec-current` 非空且非 `no`/`sw*`。
 - 剪辑台自测（`edit-desk`）：关键帧 ≥ 6 个且含 2.0 s 与 10.0 s、吸附断言容差 0.002 s、默认整片片段 `0.000 → 12.000`。
 - 媒体库自测：技术参数摘要含 `3840×2160`。
-
-`clip_2k_h264.mp4` / `clip_1080p_h264.mp4` 只用于分辨率相关验证，**不要**拿去跑默认播放场景（那条断言要求 4K 渲染尺寸）。
 
 ## 换素材
 

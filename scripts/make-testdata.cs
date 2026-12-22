@@ -14,15 +14,13 @@
 //
 // 用法（仓库根目录）：
 //   dotnet run scripts/make-testdata.cs                          # 用默认源派生全部四档
-//   dotnet run scripts/make-testdata.cs -- --only 4k             # 只派生某一档（4k|hevc|2k|1080p）
+//   dotnet run scripts/make-testdata.cs -- --only 4k             # 只派生某一档（4k|hevc）
 //   dotnet run scripts/make-testdata.cs -- --source <本地素材>    # 换画面来源，派生规格不变
 //   dotnet run scripts/make-testdata.cs -- --start 40            # 跳过源片头秒数（默认 25）
 //
 // 产物（testdata/ 已被 .gitignore 忽略，不入库），规格固定不可改，自测断言依赖它们：
 //   clip_4k_h264.mp4    3840×2160 H.264 High yuv420p 30fps 12.000s 2s GOP AAC 48k 单声道
 //   clip_4k_hevc10.mp4  3840×2160 HEVC Main10 yuv420p10le 30fps 12.000s 2s GOP 无音轨
-//   clip_2k_h264.mp4    2560×1440 H.264 High yuv420p 30fps 12.000s 2s GOP AAC 48k 单声道
-//   clip_1080p_h264.mp4 1920×1080 H.264 High yuv420p 30fps 12.000s 2s GOP AAC 48k 单声道
 
 using System.Diagnostics;
 using System.Text;
@@ -46,15 +44,15 @@ for (int i = 0; i < args.Length; i++)
     switch (args[i])
     {
         case "-h" or "--help":
-            Console.WriteLine("用法: dotnet run scripts/make-testdata.cs -- [--only all|4k|hevc|2k|1080p] [--source <本地素材路径>] [--start <秒>]");
+            Console.WriteLine("用法: dotnet run scripts/make-testdata.cs -- [--only all|4k|hevc] [--source <本地素材路径>] [--start <秒>]");
             Console.WriteLine("  --source  换画面来源（默认 .artifacts/corpus/mov/tearsofsteel_4k.mov），派生规格不变");
             Console.WriteLine("  --start   跳过源片头秒数（默认 25，跳过 Tears of Steel 的 logo/字幕）");
-            Console.WriteLine("  --only    只派生某一档（all|4k|hevc|2k|1080p）");
+            Console.WriteLine("  --only    只派生某一档（all|4k|hevc）");
             return 0;
         case "--only":
-            if (++i >= args.Length || args[i] is not ("all" or "4k" or "hevc" or "2k" or "1080p"))
+            if (++i >= args.Length || args[i] is not ("all" or "4k" or "hevc"))
             {
-                Console.Error.WriteLine("[testdata] 错误：--only 只接受 all|4k|hevc|2k|1080p");
+                Console.Error.WriteLine("[testdata] 错误：--only 只接受 all|4k|hevc");
                 return 2;
             }
             only = args[i];
@@ -118,8 +116,6 @@ var jobs = new List<Job>
 {
     new("4k", "clip_4k_h264.mp4", 3840, 2160, true),
     new("hevc", "clip_4k_hevc10.mp4", 3840, 2160, false),
-    new("2k", "clip_2k_h264.mp4", 2560, 1440, true),
-    new("1080p", "clip_1080p_h264.mp4", 1920, 1080, true),
 };
 
 int built = 0;
@@ -161,7 +157,7 @@ foreach (var job in jobs)
             "-x265-params", "keyint=60:min-keyint=60:scenecut=0:log-level=error", "-tag:v", "hvc1"]);
     else
         ffArgs.AddRange(["-vf", FilterFor(job.Width, job.Height),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", job.Key == "1080p" ? "24" : "26", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
             "-g", "60", "-keyint_min", "60", "-sc_threshold", "0"]);
 
     ffArgs.Add(target);

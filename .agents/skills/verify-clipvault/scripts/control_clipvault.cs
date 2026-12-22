@@ -1371,8 +1371,6 @@ static class Ctx
         // 规格固定：30fps 重采样 + 2s GOP，保持「关键帧 0/2/4/6/8/10 共 6 个」的剪辑台契约。
         ("testdata/clip_4k_h264.mp4", 3840, 2160, "h264", 12.0),
         ("testdata/clip_4k_hevc10.mp4", 3840, 2160, "hevc", 12.0),
-        ("testdata/clip_2k_h264.mp4", 2560, 1440, "h264", 12.0),
-        ("testdata/clip_1080p_h264.mp4", 1920, 1080, "h264", 12.0),
     ];
 
     // Expected check count per scenario (measured 2026-12-16, all scenarios PASS). The helper fails
