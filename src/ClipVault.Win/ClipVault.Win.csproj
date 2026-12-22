@@ -15,7 +15,7 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <AssemblyName>ClipVault</AssemblyName>
     <RootNamespace>ClipVault.Win</RootNamespace>
-    <Version>0.10.3</Version>
+    <Version>0.10.4</Version>
     <!-- NativeAOT 发布：放在工程属性而不是命令行 -p:，避免全局属性传播到 Core 并把 ILCompiler 写进 Core 的锁文件 -->
     <PublishAot>true</PublishAot>
     <ApplicationManifest>app.manifest</ApplicationManifest>
