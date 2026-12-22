@@ -240,7 +240,9 @@ public sealed partial class LibraryView : UserControl
 
     // ---------------------------------------------------------------- 自测接缝
 
-    internal bool HasNamedControl(string name) => FindName(name) is not null;
+    internal bool HasNamedControl(string name) => FindName(name) is not null || EntryEditForm.HasControl(name);
+
+    internal int MetadataFormFieldCount => EntryEditForm.WiredFieldCount();
 
     internal bool OpenVideoButtonPassive => !OpenVideoButton.AllowFocusOnInteraction;
 
@@ -249,7 +251,7 @@ public sealed partial class LibraryView : UserControl
 
     internal double DetailEditScrollOffset => EntryDetailScroll.VerticalOffset;
 
-    internal void SimulateRatingClickForSelfTest(double x) => RatingStars.ApplyPointerAt(x);
+    internal void SimulateRatingClickForSelfTest(double x) => EntryEditForm.SimulateRatingClick(x);
 
     internal double ViewportWidth => ActualWidth;
 
@@ -1274,34 +1276,7 @@ public sealed partial class LibraryView : UserControl
                 if (box.Text != value)
                     box.Text = value;
             }
-            var draft = Vm.EditDraft;
-            int? draftRating = int.TryParse(draft.GetText("Rating"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedRating)
-                ? parsedRating : null;
-            if (RatingStars.Value != draftRating)
-                RatingStars.Value = draftRating;
-            foreach (var field in EntryMetadataDraft.Fields)
-            {
-                if (field.Kind == MetadataFieldKind.Flag)
-                {
-                    if (FindName(field.Key + "Check") is CheckBox check)
-                    {
-                        bool flag = draft.GetFlag(field.Key);
-                        if (check.IsChecked != flag)
-                            check.IsChecked = flag;
-                    }
-                    continue;
-                }
-                string value = draft.GetText(field.Key);
-                if (FindName(field.Key + "Box") is TextBox box)
-                {
-                    if (box.Text != value)
-                        box.Text = value;
-                }
-                else if (FindName(field.Key + "Box") is ComboBox combo)
-                {
-                    SelectTaggedCombo(combo, value);
-                }
-            }
+            EntryEditForm.PushValues(Vm.EditDraft);
         }
         finally
         {
@@ -1309,18 +1284,6 @@ public sealed partial class LibraryView : UserControl
         }
     }
 
-    private static void SelectTaggedCombo(ComboBox box, string? tag)
-    {
-        for (int i = 0; i < box.Items.Count; i++)
-        {
-            if (box.Items[i] is ComboBoxItem { Tag: string value } && value == tag)
-            {
-                box.SelectedIndex = i;
-                return;
-            }
-        }
-        box.SelectedIndex = 0;
-    }
 
     private static Visibility Vis(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1329,85 +1292,13 @@ public sealed partial class LibraryView : UserControl
 
     private void InitEditFieldControls()
     {
-        RatingStars.ValueChanged += (_, _) =>
-        {
-            if (_syncingVm) return;
-            int? rating = RatingStars.Value;
-            Vm.SetEditField("Rating", rating is int v ? v.ToString(CultureInfo.InvariantCulture) : "");
-        };
-        foreach (var field in EntryMetadataDraft.Fields)
-        {
-            if (field.Kind == MetadataFieldKind.Flag)
-            {
-                if (FindName(field.Key + "Check") is CheckBox check)
-                {
-                    check.Checked += OnEditCheckChanged;
-                    check.Unchecked += OnEditCheckChanged;
-                }
-                continue;
-            }
-            if (FindName(field.Key + "Box") is TextBox box)
-            {
-                box.TextChanged += OnEditBoxTextChanged;
-            }
-            else if (FindName(field.Key + "Box") is ComboBox combo)
-            {
-                combo.SelectionChanged += OnEditComboSelectionChanged;
-            }
-        }
+        // 表单实现收在共享控件里：这里只把编辑事件接到工作台草稿上
+        EntryEditForm.CategoryNamesAsync = async () => (IReadOnlyList<string>)await Workspace.GetCategoryNamesWithAliasesAsync();
+        EntryEditForm.TextEdited += (key, value) => Vm.SetEditField(key, value);
+        EntryEditForm.FlagEdited += (key, flag) => Vm.SetEditFlag(key, flag);
     }
-
-    private async void OnCategorySuggestTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
-    {
-        if (_syncingVm || args.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
-        string query = (sender.Text ?? "").Trim();
-        var names = await Workspace.GetCategoryNamesWithAliasesAsync();
-        sender.ItemsSource = query.Length == 0
-            ? names.Take(20).ToList()
-            : names.Where(n => n.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(20).ToList();
-    }
-
-    private void OnCategorySuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
-    {
-        if (args.SelectedItem is string name) AppendCategory(name);
-        sender.Text = "";
-    }
-
-    private void OnCategorySuggestQuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
-    {
-        string name = (args.QueryText ?? sender.Text ?? "").Trim();
-        if (name.Length > 0) AppendCategory(name);
-        sender.Text = "";
-    }
-
-    private void AppendCategory(string name)
-    {
-        if (_syncingVm || string.IsNullOrWhiteSpace(name)) return;
-        CategoriesBox.Text = NameListRules.Append(CategoriesBox.Text, name);
-        Vm.SetEditField("Categories", CategoriesBox.Text);
-    }
-
-    private static string EditFieldKeyOf(string controlName, string suffix)
-        => controlName.EndsWith(suffix, StringComparison.Ordinal) ? controlName[..^suffix.Length] : "";
 
     private void OnFilterBoxTextChanged(object sender, TextChangedEventArgs e) => OnInputTextChanged((TextBox)sender);
-
-    private void OnReleaseDateLostFocus(object sender, RoutedEventArgs e)
-    {
-        if (sender is not TextBox box || _syncingVm) return;
-        string text = box.Text ?? "";
-        if (text.Trim().Length == 0) return;
-        if (MetadataModule.TryNormalizeReleaseDate(text, out string normalized, out _) && normalized != text)
-            box.Text = normalized;
-    }
-
-    private void OnEditBoxTextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_syncingVm || sender is not TextBox box) return;
-        string key = EditFieldKeyOf(box.Name, "Box");
-        if (key.Length == 0) return;
-        Vm.SetEditField(key, box.Text);
-    }
 
     private void OnInputTextChanged(TextBox box)
     {
@@ -1437,22 +1328,6 @@ public sealed partial class LibraryView : UserControl
                 Vm.FilterMaxDuration = text;
                 break;
         }
-    }
-
-    private void OnEditCheckChanged(object sender, RoutedEventArgs e)
-    {
-        if (_syncingVm || sender is not CheckBox check) return;
-        string key = EditFieldKeyOf(check.Name, "Check");
-        if (key.Length == 0) return;
-        Vm.SetEditFlag(key, check.IsChecked == true);
-    }
-
-    private void OnEditComboSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingVm || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: string mode } } combo) return;
-        string key = EditFieldKeyOf(combo.Name, "Box");
-        if (key.Length == 0) return;
-        Vm.SetEditField(key, mode);
     }
 
     private void SyncListSelection()
@@ -1663,7 +1538,10 @@ public sealed partial class LibraryView : UserControl
                 : (await picker.PickMultipleFilesAsync()).Where(f => f.Path.Length > 0).Select(f => f.Path).ToList();
 
         public async Task<ManualEntryInput?> CreateManualEntryAsync() =>
-            HasOwner ? await ManualEntryDialog.ShowAsync(_view.OwnerHwnd) : null;
+            HasOwner
+                ? await ManualEntryDialog.ShowAsync(_view.OwnerHwnd,
+                    async () => (IReadOnlyList<string>)await _view.Workspace.GetCategoryNamesWithAliasesAsync())
+                : null;
 
         public async Task<string?> PickLinkFileAsync() =>
             CreateOpenPicker(VideoFormats.Extensions, PickerViewMode.List) is not { } picker

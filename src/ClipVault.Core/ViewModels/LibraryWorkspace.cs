@@ -474,10 +474,8 @@ public sealed class LibraryWorkspace
             if (!await ConfirmDiscardDraftAsync()) return;
             var input = await _ui.CreateManualEntryAsync();
             if (input == null) return;
-            List<string> actors = LibraryStore.ParseNameList(input.Actors);
-            List<string> directors = LibraryStore.ParseNameList(input.Directors);
-            List<string> categories = LibraryStore.ParseNameList(input.Categories);
-            var entry = await Task.Run(() => store.CreateManual(input.Code, input.Title, actors, directors, categories));
+            // 对话框已按字段表校验并规范化，这里只负责单事务落库（含人员、类别、系列/出版商与条目关系）
+            var entry = await Task.Run(() => store.CreateManual(input.Metadata));
             await ReloadCoreAsync(entry.Id);
             _vm.StatusText = $"已新建条目：{entry.TitleDisplay}（待关联原片）";
         }

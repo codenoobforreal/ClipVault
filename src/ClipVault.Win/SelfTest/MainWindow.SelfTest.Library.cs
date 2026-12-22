@@ -304,6 +304,33 @@ public sealed partial class MainWindow
                 $"ActivityList存在={hasActivityList}，RecentEntries存在={hasRecentEntries}，" +
                 $"FavoriteCheck存在={hasFavoriteCheck}，RatingBox存在={hasRatingBox}，RatingStars存在={hasRatingStars}");
 
+            // ---------- 8b3. 新建条目表单与详情页共用同一份元数据表单 ----------
+            int detailFormFields = LibraryView.MetadataFormFieldCount;
+            int manualFormFields = 0;
+            string manualFormError = "";
+            try
+            {
+                var manualDialog = new ManualEntryDialog();
+                manualFormFields = manualDialog.FieldCount;
+                try
+                {
+                    manualDialog.Close();
+                }
+                catch
+                {
+                    /* 未显示的窗口关闭失败不影响检查 */
+                }
+            }
+            catch (Exception ex)
+            {
+                manualFormError = ex.Message;
+            }
+            int metadataFieldCount = EntryMetadataDraft.Fields.Count;
+            report.AddCheck("新建条目表单与详情页共用同一份元数据表单（全部字段可填）",
+                manualFormError.Length == 0 && detailFormFields == metadataFieldCount && manualFormFields == metadataFieldCount,
+                $"字段表={metadataFieldCount}，详情页表单接线={detailFormFields}，新建对话框表单接线={manualFormFields}" +
+                (manualFormError.Length > 0 ? $"，构造异常={manualFormError}" : ""));
+
             // ---------- 8b2. 媒体库为根：播放选中/返回媒体库/剪辑当前视频/编辑布局 ----------
             await _videoOpener.PlaySelectedEntryAsync(afterReprobe);
             await WaitUntilAsync(() => _nav.Page == ShellPage.Player && _player is { IsInitialized: true, IsPaused: false }, 5000, 30);

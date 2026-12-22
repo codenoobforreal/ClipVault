@@ -1380,7 +1380,7 @@ static class Ctx
     {
         ["playback"] = 23,
         ["proxy-failure"] = 6,
-        ["library"] = 36,
+        ["library"] = 37,
         ["search-relocate"] = 22,
         ["backup-restore"] = 11,
         ["edit-desk"] = 27,

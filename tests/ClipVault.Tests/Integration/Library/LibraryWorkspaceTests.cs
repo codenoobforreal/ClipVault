@@ -49,7 +49,11 @@ public sealed class LibraryWorkspaceTests
         var store = TestPaths.NewStore("workspace");
         var ui = new FakeLibraryWorkspaceUi
         {
-            OnCreateManualEntry = () => Task.FromResult<ManualEntryInput?>(new ManualEntryInput("", "", "演员乙", "导演乙", ""))
+            OnCreateManualEntry = () => Task.FromResult<ManualEntryInput?>(new ManualEntryInput(new EntryMetadata
+            {
+                Actors = ["演员乙"],
+                Directors = ["导演乙"],
+            }))
         };
         var workspace = new LibraryWorkspace(ui, "", TestPaths.NewAssets());
         workspace.AttachStore(store);
@@ -59,6 +63,51 @@ public sealed class LibraryWorkspaceTests
         Assert.AreEqual(PlaceholderTitle.Format(1), workspace.ViewModel.SelectedEntry?.Title);
         Assert.AreEqual("演员乙", workspace.ViewModel.SelectedEntry?.Actors.Single());
         Assert.IsFalse(workspace.ViewModel.HasOriginalFile);
+        StringAssert.Contains(workspace.ViewModel.StatusText, "待关联原片");
+    }
+
+    [TestMethod]
+    public async Task WorkspaceManualEntryWritesEveryDialogFieldInOneStep()
+    {
+        var store = TestPaths.NewStore("workspace-full");
+        var ui = new FakeLibraryWorkspaceUi
+        {
+            OnCreateManualEntry = () => Task.FromResult<ManualEntryInput?>(new ManualEntryInput(new EntryMetadata
+            {
+                Code = "W-FULL-1",
+                Title = "工作台全字段",
+                TitleZh = "中文标题",
+                Rating = 6,
+                Series = "系列乙",
+                Publisher = "出版商乙",
+                ReleaseDate = "2026-01-02",
+                Magnet = "magnet:?xt=urn:btih:def",
+                SubtitleMode = "no",
+                Watched = true,
+                Notes = "录入备注",
+                Content = "内容描述",
+                AudioLanguage = "zh",
+                SubtitleLanguages = "zh,en",
+                Actors = ["演员丙"],
+                Directors = ["导演丙"],
+                Categories = ["测试类别"],
+            }))
+        };
+        var workspace = new LibraryWorkspace(ui, "", TestPaths.NewAssets());
+        workspace.AttachStore(store);
+        await workspace.ReloadAsync();
+        await workspace.CreateManualEntryAsync();
+        var created = workspace.ViewModel.SelectedEntry!;
+        Assert.AreEqual(("W-FULL-1", "工作台全字段", "中文标题", 6, true),
+            (created.Code, created.Title, created.TitleZh, created.Rating, created.Watched));
+        Assert.AreEqual(("系列乙", "出版商乙", "2026-01-02", "no"),
+            (created.SeriesName, created.PublisherName, created.ReleaseDate, created.SubtitleMode));
+        Assert.AreEqual(("录入备注", "内容描述", "zh", "zh,en"),
+            (created.Notes, created.Content, created.AudioLanguage, created.SubtitleLanguages));
+        Assert.AreEqual("演员丙", created.Actors.Single());
+        Assert.AreEqual("导演丙", created.Directors.Single());
+        Assert.AreEqual("测试类别", created.Categories.Single());
+        Assert.IsTrue(created.IsPending, "手工新建的条目仍为待关联");
         StringAssert.Contains(workspace.ViewModel.StatusText, "待关联原片");
     }
 

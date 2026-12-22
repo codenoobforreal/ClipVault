@@ -388,28 +388,63 @@ public sealed partial class LibraryStore
         ("$sourceEntryId", DBNull.Value),
     ];
 
+    /// <summary>兼容旧调用的手工新建：只填编号/标题/人员/类别，其余扩展字段走 EntryMetadata 默认值。</summary>
     internal LibraryEntry CreateManual(string? code, string? title,
         IEnumerable<string>? actors, IEnumerable<string>? directors, IEnumerable<string>? categories)
+        => CreateManual(new EntryMetadata
+        {
+            Code = code ?? "",
+            Title = title ?? "",
+            Actors = NormalizeNames(actors),
+            Directors = NormalizeNames(directors),
+            Categories = NormalizeNames(categories),
+        });
+
+    /// <summary>按完整元数据手工新建条目（无原片、状态待关联）：单事务写入全部字段与人员/类别/关系，标题留空写占位标题。</summary>
+    internal LibraryEntry CreateManual(EntryMetadata meta)
     {
-        (code, title) = ((code ?? "").Trim(), (title ?? "").Trim());
+        if (!MetadataModule.TryNormalize(meta, out EntryMetadata normalized, out IReadOnlyList<MetadataFieldError> errors))
+            throw new InvalidOperationException(errors.Count > 0 ? errors[0].Message : "元数据校验失败");
+        string code = normalized.Code;
+        string title = normalized.Title;
         var now = NowIso();
         using var conn = Open();
         using var tx = conn.BeginTransaction();
         ThrowIfCodeExists(conn, tx, code);
         long placeholderNo = title.Length == 0 ? NextPlaceholderNo(conn, tx) : 0;
         if (placeholderNo > 0) title = PlaceholderTitle.Format(placeholderNo);
+        long? seriesId = EnsureNamedEntity(conn, tx, "series", normalized.Series);
+        long? publisherId = EnsureNamedEntity(conn, tx, "publishers", normalized.Publisher);
         using var ins = Cmd(conn, tx, InsertEntrySql, [
-            .. FileParams(null, "", "", StatusPending, ""),
-            .. DefaultMetadataParams(),
+            // FileParams 会带出空的音轨/字幕语言占位，这里换成用户填写的值，避免同名参数重复
+            .. FileParams(null, "", "", StatusPending, "").Where(p => p.Name is not ("$audioLang" or "$subLangs")),
             ("$code", code),
             ("$title", title),
+            ("$titleZh", normalized.TitleZh),
+            ("$rating", normalized.Rating is int rating ? rating : DBNull.Value),
+            ("$seriesId", seriesId is long sid ? sid : DBNull.Value),
+            ("$publisherId", publisherId is long pid ? pid : DBNull.Value),
+            ("$releaseDate", normalized.ReleaseDate),
+            ("$magnet", normalized.Magnet),
+            ("$subtitleMode", normalized.SubtitleMode),
+            ("$watched", normalized.Watched ? 1 : 0),
+            ("$lastWatchedAt", ""),
+            ("$watchCount", 0),
+            ("$notes", normalized.Notes),
+            ("$content", normalized.Content),
+            ("$sourceEntryId", DBNull.Value),
+            ("$watchProgress", 0.0),
+            ("$lastEditedAt", ""),
+            ("$audioLang", normalized.AudioLanguage),
+            ("$subLangs", normalized.SubtitleLanguages),
             ("$placeholderNo", placeholderNo),
             ("$isPlaceholder", placeholderNo > 0 ? 1 : 0),
             ("$created", now),
             ("$updated", now),
         ]);
         long id = (long)ins.ExecuteScalar()!;
-        SyncAll(conn, tx, id, actors, directors, categories);
+        SyncAll(conn, tx, id, normalized.Actors, normalized.Directors, normalized.Categories);
+        ApplyRelationMetadata(conn, tx, id, normalized);
         CleanupOrphans(conn, tx);
         AddActivity(conn, tx, ActivityIngest, id, $"入库：{DisplayTitle(title, code)}");
         tx.Commit();

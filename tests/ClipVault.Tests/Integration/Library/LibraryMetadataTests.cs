@@ -437,6 +437,54 @@ public sealed class LibraryMetadataTests
         Assert.AreEqual("来源标题（合并）", duplicate.Title);
     }
 
+    [TestMethod]
+    public void ManualCreationWritesEveryMetadataFieldAndRelationsInOneStep()
+    {
+        var store = TestPaths.NewStore("manual-full");
+        var related = store.CreateManual("REL-1", "相关条目", [], [], []);
+        var entry = store.CreateManual(new EntryMetadata
+        {
+            Code = "FULL-1",
+            Title = "全字段标题",
+            TitleZh = "中文标题",
+            Rating = 9,
+            Series = "系列甲",
+            Publisher = "出版商甲",
+            ReleaseDate = "2026-12-19",
+            Magnet = "magnet:?xt=urn:btih:abc",
+            SubtitleMode = "yes",
+            Watched = true,
+            Notes = "录入备注",
+            Content = "内容描述文本",
+            AudioLanguage = "ja",
+            SubtitleLanguages = "zh,en",
+            ContentGroupCodes = ["REL-1"],
+            SegmentMatchText = "REL-1|overlap|10|30|45|65|同一片段",
+            Actors = ["演员甲", "演员乙"],
+            Directors = ["导演甲"],
+            Categories = ["剧情"],
+        });
+        var got = store.GetById(entry.Id)!;
+        Assert.AreEqual(("FULL-1", "全字段标题", "中文标题", 9, true),
+            (got.Code, got.Title, got.TitleZh, got.Rating, got.Watched));
+        Assert.AreEqual(("系列甲", "出版商甲", "2026-12-19", "yes", "magnet:?xt=urn:btih:abc"),
+            (got.SeriesName, got.PublisherName, got.ReleaseDate, got.SubtitleMode, got.Magnet));
+        Assert.AreEqual(("录入备注", "内容描述文本", "ja", "zh,en"),
+            (got.Notes, got.Content, got.AudioLanguage, got.SubtitleLanguages));
+        Assert.IsTrue(got.IsPending && !got.HasOriginalFile, "手工新建的条目没有原片，状态待关联");
+        Assert.AreEqual(("演员甲|演员乙", "导演甲", "剧情"),
+            (string.Join('|', got.Actors), string.Join('|', got.Directors), string.Join('|', got.Categories)));
+        Assert.AreEqual("REL-1", got.ContentGroupCodes.Single());
+        Assert.AreEqual(related.Id, got.ContentGroupMemberIds.Single());
+        var match = got.SegmentMatches.Single();
+        Assert.AreEqual((related.Id, "overlap", 10.0, 65.0),
+            (match.RelatedEntryId, match.MatchKind, match.FromStart, match.ToEnd));
+        Assert.AreEqual("同一片段", match.Note);
+        Assert.AreEqual(2, store.GetStats().TotalEntries, "一次创建只落一条条目");
+        StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(
+            () => store.CreateManual(new EntryMetadata { Code = "FULL-1", Title = "重复编号" })).Message, "编号已存在");
+    }
+
     private static object? Scalar(string db, string sql)
     {
         using var conn = new SqliteConnection($"Data Source={db}");
